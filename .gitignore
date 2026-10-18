@@ -1,0 +1,7 @@
+# Local design-tool working records
+.impeccable/
+
+# OS and editor temporary files
+Thumbs.db
+.DS_Store
+*.tmp
