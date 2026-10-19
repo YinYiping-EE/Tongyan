@@ -10,6 +10,7 @@
   let busy = false;
   let toastTimer;
   const saved = new Set();
+  const i18n = window.TongyanI18n;
   const iconPaths = {
     sparkles:'<path d="m12 3 2.5 6.5L21 12l-6.5 2.5L12 21l-2.5-6.5L3 12l6.5-2.5L12 3Z"/><path d="m20 2 .6 1.4L22 4l-1.4.6L20 6l-.6-1.4L18 4l1.4-.6L20 2Z"/>',
     compass:'<circle cx="12" cy="12" r="8.5"/><path d="m16 8-2.5 5.5L8 16l2.5-5.5L16 8Z"/>',
@@ -37,21 +38,59 @@
   function hydrateIcons(root = document) {
     root.querySelectorAll('[data-icon]').forEach(el => { el.innerHTML = icon(el.dataset.icon); });
   }
-  const projects = [
-    {id:'plant',title:'校园植物识别原型',direction:'ai',category:'人工智能 · 学生科研',club:'AI 实践社 · 示例社团',color:'green',icon:'leaf',description:'用图像识别，认识校园里的一草一木。',foundation:'Python 语法、列表与文件读写',duty:'数据整理与基础模型实验',hours:6,places:2,deadline:'10.25 23:59',beginner:true,tags:['Python','计算机视觉'],reason:'Python 基础相符，每周 6 小时满足岗位要求。',prepare:'了解数据集划分与标注规范。'},
-    {id:'campus',title:'校园活动信息站',direction:'web',category:'软件与 Web · 课程项目',club:'开发者社 · 示例社团',color:'blue',icon:'browser',description:'把校园活动变成一个好用的信息入口。',foundation:'HTML 与 CSS 入门',duty:'页面组件开发与手机端适配',hours:6,places:2,deadline:'10.25 23:59',beginner:true,tags:['Web 开发','页面设计'],reason:'想尝试前端开发？先了解页面基础与组件分工。',prepare:'熟悉 HTML 结构、CSS 布局与响应式页面。'},
-    {id:'sensor',title:'校园微环境观测',direction:'hardware',category:'嵌入式与硬件 · 实践项目',club:'创客社 · 示例社团',color:'purple',icon:'cpu',description:'从一枚传感器开始，观察身边的环境。',foundation:'C 语言基础、简单电路知识',duty:'传感器数据采集与实验记录',hours:4,places:1,deadline:'10.28 23:59',beginner:true,tags:['嵌入式','数据采集'],reason:'适合对硬件感兴趣的同学，加入前需确认电路基础。',prepare:'掌握开发板接线与串口读取的基本操作。'},
-  ];
+  const projects = window.TongyanData.projects;
   const prompts = {
     projects:[['Python 新手能参加什么？','我会 Python，每周可以投入 6 小时，想参加接收新手的 AI 项目。'],['想试试 Web 开发','我了解 HTML 和 CSS，每周能投入 6 小时，想参加 Web 开发项目。'],['每周只有 4 小时','我有 C 语言和电路基础，每周能投入 4 小时，想试试嵌入式项目。']],
     knowledge:[['加入 AI 项目要准备什么？','我只有 Python 基础，参加植物识别项目要准备什么？'],['新手能从哪些任务开始？','新手参加植物识别项目，可以从哪些任务开始？'],['如何判断项目适不适合我？','如何判断植物识别项目适不适合我？']],
   };
   const input = $('#ai-input');
+  // Suggestions are placeholders only: never write animation text to the draft.
+  let suggestionTimer;
+  let suggestionIndex = 0;
+  function stopSuggestions() { clearTimeout(suggestionTimer); }
+  function startSuggestions(reset = false) {
+    stopSuggestions();
+    if (reset) suggestionIndex = 0;
+    if (input.value || document.activeElement === input) {
+      input.placeholder = i18n.text('输入你的问题，或点击下方建议');
+      return;
+    }
+    const suggestions = prompts[mode].map(([,question]) => i18n.text(question));
+    if (capture || reducedMotion.matches) { input.placeholder = suggestions[0]; return; }
+    if (document.hidden) return;
+    let letters = [...suggestions[suggestionIndex % suggestions.length]];
+    let length = 0;
+    let deleting = false;
+    input.placeholder = '';
+    function tick() {
+      if (input.value || document.activeElement === input || document.hidden) return;
+      length += deleting ? -1 : 1;
+      input.placeholder = letters.slice(0, length).join('');
+      let delay = deleting ? 18 : (i18n.language === 'en' ? 32 : 65);
+      if (!deleting && length === letters.length) { deleting = true; delay = 2200; }
+      else if (deleting && length === 0) {
+        deleting = false;
+        suggestionIndex = (suggestionIndex + 1) % suggestions.length;
+        letters = [...suggestions[suggestionIndex]];
+        delay = 350;
+      }
+      suggestionTimer = setTimeout(tick, delay);
+    }
+    suggestionTimer = setTimeout(tick, 400);
+  }
+  input.addEventListener('focus', () => { stopSuggestions(); input.placeholder = i18n.text('输入你的问题，或点击下方建议'); });
+  input.addEventListener('input', () => { stopSuggestions(); });
+  input.addEventListener('compositionstart', stopSuggestions);
+  input.addEventListener('blur', () => startSuggestions());
+  document.addEventListener('visibilitychange', () => { if (document.hidden) stopSuggestions(); else startSuggestions(); });
+  document.addEventListener('tongyan:languagechange', () => startSuggestions(true));
+  reducedMotion.addEventListener('change', () => startSuggestions(true));
   function renderPrompts() {
     $('#prompt-list').innerHTML = prompts[mode].map(([label], index) => `<button type="button" data-prompt="${index}">${label}${icon('arrow-up-right')}</button>`).join('');
     $$('#prompt-list button').forEach(button => { button.style.display='inline-flex'; button.style.alignItems='center'; button.style.gap='5px'; button.querySelector('svg').style.width='12px'; button.querySelector('svg').style.height='12px'; });
+    i18n.localize($('#prompt-list'));
   }
-  function setMode(next, changeInput = true) {
+  function setMode(next) {
     mode = next;
     $$('[data-mode]').forEach(button => {
       const selected = button.dataset.mode === mode;
@@ -59,17 +98,18 @@
       button.setAttribute('aria-pressed', String(selected));
     });
     $('#ask-label').textContent = mode === 'projects' ? '开始探索' : '提问同研';
-    $('#composer-label-text').textContent = mode === 'projects' ? '和同研聊聊，你想从哪里开始？' : '有不懂的地方，问问走过这条路的人。';
-    if (changeInput) input.value = prompts[mode][0][1];
+    $('#composer-label-text').textContent = mode === 'projects' ? '描述你的基础与时间' : '输入项目名称与问题';
     renderPrompts();
+    i18n.localize($('.hero-content'));
+    startSuggestions(true);
   }
   document.body.dataset.view = view;
   $(`[data-nav="${view}"]`).setAttribute('aria-current', 'page');
   $('#discover-view').hidden = view !== 'discover';
   $('#knowledge-view').hidden = view !== 'knowledge';
+  $('.partner-strip').hidden = view === 'discover';
   if (view === 'knowledge') {
     document.title = '经验与问答 · 同研 Tongyan';
-    $('#eyebrow-text').textContent = 'AI × 学长学姐的实践经验';
     $('#hero-title').innerHTML = '每一个起步的问题，<span>都值得认真回答。</span>';
     $('#hero-description').textContent = '从项目要求到学习准备，让有来源的经验帮你走好下一步。';
   }
@@ -90,12 +130,14 @@
       <div class="match-note ${project.id === 'plant' ? '' : 'neutral'}"><strong>${icon(project.id === 'plant'?'sparkles':'compass')}${project.id === 'plant' ? '推荐理由 · 基于示例画像' : '探索提示'}</strong>${project.reason}</div>
       <div class="card-footer"><span class="deadline">${project.deadline} 截止 · 示例</span><button type="button" data-project="${project.id}">查看项目${icon('arrow-up-right')}</button></div>
     </article>`).join('');
+    i18n.localize($('#discover-view'));
   }
   renderProjects();
   hydrateIcons();
   function notify(text) {
     clearTimeout(toastTimer);
     $('#toast').textContent = text;
+    i18n.localize($('#toast'));
     $('#toast').hidden = false;
     toastTimer = setTimeout(() => { $('#toast').hidden = true; }, 3200);
   }
@@ -122,6 +164,7 @@
   function openDialog(kicker, body) {
     $('#dialog-kicker').textContent = kicker;
     $('#dialog-body').innerHTML = body;
+    i18n.localize(dialog);
     if (!dialog.open) dialog.showModal();
     dialog.scrollTop = 0;
     const title = $('#dialog-title');
@@ -141,17 +184,16 @@
       openDialog('来源详情 · 项目招募信息', `<h2 id="dialog-title">${project.title} · 新手岗位</h2><p>这是用于演示“回答可追溯”的本地招募条目。</p><dl><dt>版本</dt><dd>v1.2</dd><dt>更新时间</dt><dd>2026.10.16</dd><dt>发布方</dt><dd>${project.club}</dd><dt>原始来源</dt><dd>同研本地原型 · 项目招募示例</dd><dt>使用范围</dt><dd>仅用于界面演示，不代表真实招募</dd></dl><h3>引用内容</h3><p>项目接收具备${project.foundation}的新手，每周投入约 ${project.hours} 小时，参与${project.duty}。</p><p>当前剩余名额、招募状态以项目详情中的业务数据为准；知识文章不作为实时名额依据。</p><div class="dialog-actions"><button type="button" class="primary-button" data-project="${project.id}">打开项目详情${icon('arrow-up-right')}</button></div>`);
     } else openDialog('来源详情 · 学长学姐经验', `<h2 id="dialog-title">从数据整理开始的 AI 项目入门</h2><dl><dt>作者</dt><dd>同研示例编辑组</dd><dt>版本 / 更新</dt><dd>v1.0 / 2026.10.15</dd><dt>原始来源</dt><dd>本地原型自编的经验条目</dd><dt>授权说明</dt><dd>演示用内容；未引用真实学长学姐投稿</dd></dl><h3>先做一件可以完成的小事</h3><p>学习标签一致性与训练集、验证集划分的概念，再读取一个图片文件夹，统计每类图片数量，并记录异常样本。</p><h3>带着问题与团队沟通</h3><p>把已有技能、每周可投入时间和练习过程中遇到的问题整理成简短说明。确认实际任务后，再有针对性地补充知识。</p><p>本文是学习建议示例，不保证录取或完成项目，也不替代具体团队的要求。</p><div class="dialog-actions"><button type="button" class="secondary-button" data-action="followup">向同研继续提问${icon('message')}</button></div>`);
   }
-  function showClubs() {
-    openDialog('社团支持 · 演示名录', `<h2 id="dialog-title">找到愿意带你开始的团队</h2><p>社团入口连接招募项目、入门资料和经验支持。以下均为示例社团，未表示已建立真实合作。</p><div class="club-grid">${projects.map(project=>`<div class="club-row"><span class="support-icon ${project.color}">${icon('people')}</span><div><strong>${project.club.split(' · ')[0]}</strong><p>${project.category} · 新手任务与入门资料</p></div><button type="button" class="secondary-button" data-project="${project.id}">查看项目</button></div>`).join('')}</div>`);
-  }
-  function showLibrary() {
-    openDialog('经验库 · 本地示例', `<h2 id="dialog-title">让经验成为下一次出发的起点</h2><p>按项目方向沉淀可引用的资料，并记录作者、来源、授权范围、版本和更新时间。</p><button type="button" class="source-card" data-source="guide"><span class="source-type">入门指南 · AI 项目</span><strong>从数据整理开始的 AI 项目入门</strong><p>同研示例编辑组 · v1.0 · 2026.10.15 更新</p><span class="source-meta">阅读示例文章${icon('arrow-up-right')}</span></button><p>原型只收录这一篇自编演示条目，不展示未经授权的真实投稿。</p>`);
+  function openPage(name) {
+    const url = new URL(name, location.href);
+    url.searchParams.set('lang', i18n.language);
+    location.href = url.href;
   }
   document.addEventListener('click', event => {
     const button = event.target.closest('button');
     if (!button) return;
-    if (button.dataset.mode) { setMode(button.dataset.mode); input.focus(); }
-    if (button.dataset.prompt !== undefined) { input.value = prompts[mode][Number(button.dataset.prompt)][1]; input.focus(); }
+    if (button.dataset.mode) { setMode(button.dataset.mode); }
+    if (button.dataset.prompt !== undefined) { input.value = i18n.text(prompts[mode][Number(button.dataset.prompt)][1]); input.focus(); }
     if (button.dataset.project) showProject(button.dataset.project);
     if (button.dataset.source) showSource(button.dataset.source);
     if (button.dataset.save) {
@@ -171,29 +213,29 @@
       openDialog('流程演示结果', `<h2 id="dialog-title">已完成申请确认演示</h2><div class="confirmation-box"><h3>${project.title}</h3><p>模拟状态：已申请，等待团队确认。</p></div><p>没有发送真实申请或个人资料。正式产品中，提交后仍需团队审核并确认，AI 不会代替你做决定。</p><div class="dialog-actions"><button type="button" class="secondary-button" data-project="${project.id}">返回项目</button></div>`);
     }
     const action = button.dataset.action;
-    if (action === 'clubs') showClubs();
-    if (action === 'library') showLibrary();
-    if (action === 'followup') { dialog.close(); setMode('knowledge'); input.value = '新手参加植物识别项目，可以从哪些任务开始？'; input.focus(); $('#ai-form').scrollIntoView({behavior:reducedMotion.matches?'instant':'smooth',block:'center'}); }
+    if (action === 'clubs') openPage('./clubs.html');
+    if (action === 'library') openPage('./library.html');
+    if (action === 'followup') { dialog.close(); setMode('knowledge'); input.value = i18n.text('新手参加植物识别项目，可以从哪些任务开始？'); input.focus(); $('#ai-form').scrollIntoView({behavior:reducedMotion.matches?'instant':'smooth',block:'center'}); }
     if (action === 'explain') { setMode('projects'); input.focus(); $('#ai-form').scrollIntoView({behavior:reducedMotion.matches?'instant':'smooth',block:'center'}); }
     if (action === 'dismiss-response') $('#ai-response').hidden = true;
   });
   function answerHeader() { return `<div class="response-title"><span class="assistant-icon">${icon('sparkles')}</span><strong>同研 AI</strong><span class="sample-badge">本地示例回答</span><button type="button" class="text-button" data-action="dismiss-response" aria-label="收起回答">${icon('close')}</button></div>`; }
   function buildProjectAnswer(question) {
-    const hoursMatch = question.match(/(\d+(?:\.\d+)?)\s*(?:个)?\s*(?:小时|h\b)/i);
+    const hoursMatch = question.match(/(\d+(?:\.\d+)?)\s*(?:个)?\s*(?:小时|hours?\b|hrs?\b|h\b)/i);
     if (!hoursMatch) return '<p>你每周大约能投入多少小时？补充可投入时间和已有基础后，才能判断岗位要求是否适合你。</p><p class="response-footnote">例如：我会 Python，每周能投入 6 小时，想尝试 AI 项目。</p>';
     const hours = Number(hoursMatch[1]);
     if (hours <= 0 || hours > 168) return '<p>请填写合理的每周投入时间（大于 0 且不超过 168 小时），再继续查找项目。</p>';
     const skills = [];
-    if (/python/i.test(question) && !/(?:不会|不懂|没有|没学过)\s*python/i.test(question)) skills.push('ai');
-    if (/(?:html|css)/i.test(question) && !/(?:不会|不懂|没学过)\s*(?:html|css)/i.test(question)) skills.push('web');
-    if (/(?:C\s*语言|电路)/i.test(question) && !/(?:不会|不懂|没学过)\s*(?:C\s*语言|电路)/i.test(question)) skills.push('hardware');
+    if (/python/i.test(question) && !/(?:不会|不懂|没有|没学过|don't know|do not know|never learned|no experience with|no)\s*python/i.test(question)) skills.push('ai');
+    if (/(?:html|css)/i.test(question) && !/(?:不会|不懂|没学过|don't know|do not know|never learned|no experience with|no)\s*(?:html|css)/i.test(question)) skills.push('web');
+    if (/(?:C\s*语言|电路|\bC programming\b|\bcircuits?\b)/i.test(question) && !/(?:不会|不懂|没学过|don't know|do not know|never learned|no experience with|no)\s*(?:C\s*语言|电路|C programming|circuits?)/i.test(question)) skills.push('hardware');
     if (!skills.length) return '<p>已经了解你的时间安排。请再说说学过哪些技能，例如 Python、HTML / CSS，或 C 语言与电路基础。我会据此解释你与岗位的匹配点。</p><p class="response-footnote">本地演示按关键词匹配三个示例岗位，不是真实模型推理。</p>';
     const matched = projects.filter(project => skills.includes(project.direction) && project.hours <= hours);
     if (!matched.length) return '<p>当前示例中，没有同时满足你的基础与时间条件的岗位。可以先浏览项目要求或询问准备方向，不建议为了匹配而夸大可投入时间。</p><p class="response-footnote">结论仅覆盖本地 3 个示例项目，不代表校内没有其他机会。</p>';
     return `<p>在当前示例项目中，找到 ${matched.length} 个可以进一步了解的机会。以下理由基于你刚填写的基础与时间，请核对完整岗位要求。</p>${matched.slice(0,3).map(project=>`<div class="response-recommendation"><div><strong>${project.title}</strong><p>匹配依据：你提到的技能与岗位方向相关，每周 ${hours} 小时满足 ${project.hours} 小时的投入要求。</p><p>仍需核对：${project.foundation}。准备建议：${project.prepare}</p></div><button type="button" class="secondary-button" data-project="${project.id}">核对岗位要求${icon('arrow-up-right')}</button></div>`).join('')}<p class="response-footnote">候选结果来自本地规则演示；不提供录取承诺，也不自动提交申请。</p>`;
   }
   function buildKnowledgeAnswer(question) {
-    if (!/(?:植物|Python|数据整理)/i.test(question) || /(?:Web|HTML|CSS|硬件|电路|嵌入式)/i.test(question)) return '<p>当前本地知识库只有“植物识别项目入门”示例，暂时没有足够依据回答这个问题。</p><p>可以查看已有来源，或补充更具体的项目名称和问题。正式产品应在依据不足时明确说明，不生成没有来源的结论。</p><button type="button" class="secondary-button" data-action="library">查看已有示例资料'+icon('book')+'</button>';
+    if (!/(?:植物|Python|数据整理|plant|data preparation)/i.test(question) || /(?:Web|HTML|CSS|硬件|电路|嵌入式|hardware|circuit|embedded)/i.test(question)) return '<p>当前本地知识库只有“植物识别项目入门”示例，暂时没有足够依据回答这个问题。</p><p>可以查看已有来源，或补充更具体的项目名称和问题。正式产品应在依据不足时明确说明，不生成没有来源的结论。</p><button type="button" class="secondary-button" data-action="library">查看已有示例资料'+icon('book')+'</button>';
     return '<p><strong>可以先从数据整理开始。</strong>示例项目需要 Python 语法、列表与文件读写基础，每周投入约 6 小时。<button type="button" class="citation" data-source="project" aria-label="查看项目引用">1</button></p><p>建议先了解数据标注、训练集与验证集划分，再做“读取图片文件夹并统计数量”的小练习，把遇到的问题带给团队负责人。<button type="button" class="citation" data-source="guide" aria-label="查看经验引用">2</button></p><p class="response-footnote">项目要求与学习建议分别标明来源；实时招募名额需查看项目详情。此为本地固定示例回答。</p><div class="answer-actions"><button type="button" class="secondary-button" data-source="guide">阅读经验来源'+icon('book')+'</button><button type="button" class="text-button" data-project="plant">核对项目要求'+icon('arrow-up-right')+'</button></div>';
   }
   $('#ai-form').addEventListener('submit', async event => {
@@ -209,10 +251,12 @@
     const output = $('#ai-response');
     output.hidden = false;
     output.innerHTML = answerHeader()+'<p>正在整理示例项目与来源 <span class="loading-dots" aria-hidden="true"><i></i><i></i><i></i></span></p>';
+    i18n.localize(output);
     output.scrollIntoView({behavior:reducedMotion.matches?'instant':'smooth',block:'center'});
     try {
       await new Promise(resolve => setTimeout(resolve, capture || reducedMotion.matches ? 20 : 520));
       output.innerHTML = answerHeader()+(selectedMode === 'projects' ? buildProjectAnswer(question) : buildKnowledgeAnswer(question));
+      i18n.localize(output);
     } finally { busy=false;button.disabled=false;button.removeAttribute('aria-busy'); }
   });
   input.addEventListener('keydown', event => { if((event.ctrlKey||event.metaKey)&&event.key==='Enter'){ event.preventDefault();$('#ai-form').requestSubmit(); } });
@@ -255,5 +299,8 @@
   new ResizeObserver(()=>{fitCanvas();updateMotion();}).observe(canvas.parentElement);
   reducedMotion.addEventListener('change',updateMotion);
   document.addEventListener('visibilitychange',updateMotion);
+  i18n.init();
+  if (params.has('project')) showProject(params.get('project'));
+  if (params.get('ask') === 'plant') { setMode('knowledge'); input.value = i18n.text(prompts.knowledge[0][1]); input.focus(); }
   fitCanvas();updateMotion();
 })();
