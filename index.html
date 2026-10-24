@@ -6,22 +6,19 @@
   <meta name="theme-color" content="#f8fbff">
   <title>同研 Tongyan · 找到同伴，一起成长</title>
   <link rel="stylesheet" href="./styles.css?v=a7ed0dfe3103">
-  <script defer src="./i18n.js?v=ef81423034aa"></script>
+  <script defer src="./i18n.js?v=ca78c8edff48"></script>
   <script defer src="./data.js?v=8c0c4dbf546a"></script>
-  <script defer src="./app.js?v=7f609ecc24d0"></script>
+  <script defer src="./store.js?v=a513001f837f"></script>
+  <script defer src="./app.js?v=128211b58534"></script>
+  <link rel="stylesheet" href="./work.css?v=ecdf3092d8ce">
 </head>
 <body>
   <a class="skip-link" href="#main">跳到主要内容</a>
   <header class="site-header">
     <div class="header-inner">
       <a class="brand" href="./index.html" aria-label="同研 Tongyan 首页"><span class="logo-window"><img src="./assets/tongyan-logo.png" alt="同研 Tongyan" width="1774" height="887"></span></a>
-      <nav aria-label="主导航">
-        <a href="./index.html" data-nav="discover">发现项目</a>
-        <a href="./clubs.html" data-nav="clubs">社团</a>
-        <a href="./library.html" data-nav="library">经验库</a>
-        <a href="./index.html?view=knowledge" data-nav="knowledge">AI 问答</a>
-      </nav>
-      <div class="header-status"><span class="status-dot"></span><span class="prototype-label">交互原型</span><button type="button" id="language-toggle" class="language-toggle" aria-label="Switch to English" lang="en">EN</button><span class="avatar" aria-hidden="true">T</span></div>
+      <nav aria-label="主导航"><a href="./index.html" data-nav="discover">首页</a><a href="./projects.html" data-nav="projects">项目库</a><a href="./clubs.html" data-nav="clubs">社团</a><a href="./library.html" data-nav="library">经验库</a></nav>
+      <div class="header-status"><span class="status-dot"></span><span class="prototype-label">交互原型</span><button type="button" id="language-toggle" class="language-toggle" aria-label="Switch to English" lang="en">EN</button><a class="workspace-link" href="./workspace.html" aria-label="我的工作台"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21v-2a8 8 0 0 1 16 0v2"/></svg><span>工作台</span></a></div>
     </div>
   </header>
   <main id="main">
@@ -47,8 +44,8 @@
     <div class="content-wrap">
       <section id="ai-response" class="ai-response" aria-label="同研 AI 回答" aria-live="polite" hidden></section>
       <section id="discover-view" aria-labelledby="projects-title">
-        <div class="section-heading"><div><h2 id="projects-title">项目招募<span class="count-badge" id="project-count">3 个示例项目</span></h2></div></div>
-        <form id="filter-form" class="filter-bar" aria-label="项目筛选">
+        <div class="section-heading"><div><h2 id="projects-title">推荐项目<span class="count-badge" id="project-count">3 个示例项目</span></h2></div><a class="text-button" href="./projects.html">浏览项目库<span data-icon="arrow-right"></span></a></div>
+        <form id="filter-form" class="filter-bar" hidden aria-label="项目筛选">
           <div class="filter-options"><button type="button" id="beginner-filter" class="filter-chip active" aria-pressed="true"><span data-icon="check"></span>接收新手</button><label class="select-wrap"><span class="sr-only">项目方向</span><select id="direction-filter"><option value="all">全部方向</option><option value="ai">人工智能</option><option value="web">软件与 Web</option><option value="hardware">嵌入式与硬件</option></select><span data-icon="chevron-down"></span></label><label class="select-wrap"><span class="sr-only">每周可投入时间</span><select id="time-filter"><option value="all">每周投入时间</option><option value="4">不超过 4 小时</option><option value="6">不超过 6 小时</option></select><span data-icon="chevron-down"></span></label></div>
           <button type="reset" class="text-button"><span data-icon="rotate"></span>重置筛选</button>
         </form>
@@ -66,27 +63,7 @@
           <article class="article-preview"><div class="article-preview-content"><span class="article-topic">AI 项目 · 入门指南</span><h3><a href="./library.html#ai-starter">从数据整理开始的 AI 项目入门</a></h3><p>从标注规范、数据划分到一次图片整理练习，了解加入项目之前可以做哪些准备。</p><div class="article-meta">同研示例编辑组 · v1.0 · 2026.10.15 更新</div></div><a class="secondary-button" href="./library.html#ai-starter">阅读全文<span data-icon="arrow-up-right"></span></a></article>
         </section>
       </section>
-      <section id="knowledge-view" aria-labelledby="knowledge-title" hidden>
-        <div class="section-heading"><div><h2 id="knowledge-title">经验与问答</h2></div><span class="quiet-label"><span data-icon="shield"></span>区分项目事实与学习建议</span></div>
-        <div class="knowledge-layout">
-          <article class="answer-card">
-            <div class="answer-topline"><span class="assistant-icon" data-icon="sparkles"></span><strong>同研 AI · 知识答疑</strong><span class="sample-badge">示例回答</span></div>
-            <div class="user-question"><span data-icon="message"></span>我只有 Python 基础，参加植物识别项目要准备什么？</div>
-            <p class="answer-lead">可以先从数据整理做起。项目接收新手，但建议你在加入前补充两项基础。</p>
-            <div class="fact-box"><span class="fact-label">项目要求</span><p>掌握 Python 语法、列表与文件读写；每周投入约 6 小时，先参与数据整理与基础实验。<button type="button" class="citation" data-source="project" aria-label="查看引用1">1</button></p></div>
-            <div class="answer-step"><span class="step-number">01</span><div><h3>先理解数据标注与划分</h3><p>了解标签一致性，以及训练集、验证集的区别，再尝试整理一小份样本。<button type="button" class="citation" data-source="guide" aria-label="查看引用2">2</button></p></div></div>
-            <div class="answer-step"><span class="step-number">02</span><div><h3>用一个小练习确认自己的起点</h3><p>读取图片文件夹，统计每类图片数量，把不确定的地方记下来，再向项目负责人确认分工。<button type="button" class="citation" data-source="guide" aria-label="查看引用2">2</button></p></div></div>
-            <div class="answer-caveat"><span data-icon="info"></span><p>以上学习路径是准备建议；能否加入由团队确认。知识库不代替当前招募状态，请查看项目详情。</p></div>
-            <div class="answer-actions"><button type="button" class="secondary-button" data-project="plant">查看对应项目<span data-icon="arrow-up-right"></span></button><button type="button" class="text-button" data-action="followup">继续追问<span data-icon="message"></span></button></div>
-          </article>
-          <aside class="source-panel" aria-label="回答依据与来源">
-            <div class="source-panel-heading"><h3><span data-icon="layers"></span>本次回答依据</h3><span>2 条来源</span></div>
-            <button type="button" class="source-card" data-source="project"><span class="source-type"><span class="source-index">01</span>项目招募信息</span><strong>校园植物识别原型 · 新手岗位</strong><p>基础要求 / 时间投入 / 工作内容</p><span class="source-meta">v1.2 · 2026.10.16 更新<span data-icon="arrow-up-right"></span></span></button>
-            <button type="button" class="source-card" data-source="guide"><span class="source-type"><span class="source-index">02</span>学长学姐经验</span><strong>从数据整理开始的 AI 项目入门</strong><p>同研示例编辑组 · 授权状态示例</p><span class="source-meta">v1.0 · 2026.10.15 更新<span data-icon="arrow-up-right"></span></span></button>
-            <div class="knowledge-note"><span class="support-icon green" data-icon="book"></span><h3>经验资料</h3><p>查看文章来源、版本与更新时间。</p><a class="text-button" href="./library.html">浏览示例知识库<span data-icon="arrow-up-right"></span></a></div>
-          </aside>
-        </div>
-      </section>
+
       <section class="partner-strip" aria-label="合作单位"><span class="partner-label">合作单位</span><img src="./assets/smartcar-team.png" alt="福州大学206智能车队标志" width="56" height="56"><strong>福州大学206智能车队</strong></section>
       <footer class="page-footer"><span>同研 Tongyan · 校园科研竞赛与项目组队平台<span class="footer-demo">交互原型 · 示例数据</span></span></footer>
     </div>

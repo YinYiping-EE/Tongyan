@@ -3,13 +3,13 @@
   const $ = selector => document.querySelector(selector);
   const $$ = selector => [...document.querySelectorAll(selector)];
   const params = new URLSearchParams(location.search);
-  const view = params.get('view') === 'knowledge' ? 'knowledge' : 'discover';
+  const view = 'discover';
   const capture = params.get('capture') === '1';
   const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
-  let mode = view === 'knowledge' ? 'knowledge' : 'projects';
+  let mode = (params.get('mode') === 'knowledge' || params.get('view') === 'knowledge') ? 'knowledge' : 'projects';
   let busy = false;
   let toastTimer;
-  const saved = new Set();
+  const saved = new Set(window.TongyanStore.get().saved);
   const i18n = window.TongyanI18n;
   const iconPaths = {
     sparkles:'<path d="m12 3 2.5 6.5L21 12l-6.5 2.5L12 21l-2.5-6.5L3 12l6.5-2.5L12 3Z"/><path d="m20 2 .6 1.4L22 4l-1.4.6L20 6l-.6-1.4L18 4l1.4-.6L20 2Z"/>',
@@ -106,13 +106,7 @@
   document.body.dataset.view = view;
   $(`[data-nav="${view}"]`).setAttribute('aria-current', 'page');
   $('#discover-view').hidden = view !== 'discover';
-  $('#knowledge-view').hidden = view !== 'knowledge';
-  $('.partner-strip').hidden = view === 'discover';
-  if (view === 'knowledge') {
-    document.title = '经验与问答 · 同研 Tongyan';
-    $('#hero-title').innerHTML = '每一个起步的问题，<span>都值得认真回答。</span>';
-    $('#hero-description').textContent = '从项目要求到学习准备，让有来源的经验帮你走好下一步。';
-  }
+  $('.partner-strip').hidden = true;
   setMode(mode);
   function renderProjects() {
     const beginner = $('#beginner-filter').getAttribute('aria-pressed') === 'true';
@@ -198,20 +192,15 @@
     if (button.dataset.source) showSource(button.dataset.source);
     if (button.dataset.save) {
       const id = button.dataset.save;
+      const changed=window.TongyanStore.change(s=>{s.saved=s.saved.includes(id)?s.saved.filter(v=>v!==id):[...s.saved,id];});
+      if(!changed){notify('浏览器无法保存，请允许网站存储后重试。');return;}
       if(saved.has(id))saved.delete(id);else saved.add(id);
       renderProjects();
       const replacement = $(`[data-save="${id}"]`);
       if(replacement)replacement.focus({preventScroll:true});
-      notify(saved.has(id) ? '已加入本次体验的收藏，刷新页面后清除。' : '已取消本次体验的收藏。');
+      notify(saved.has(id) ? '已收藏，可在工作台继续查看。' : '已取消收藏。');
     }
-    if (button.dataset.apply) {
-      const project = projects.find(item => item.id === button.dataset.apply);
-      openDialog('确认申请 · 本地流程演示', `<h2 id="dialog-title">确认申请「${project.title}」？</h2><p>你需要具备${project.foundation}，每周可投入约 ${project.hours} 小时。请先核对条件，再由你主动确认。</p><div class="fact-box"><span class="fact-label">这次体验会发生什么</span><p>点击确认仅展示模拟结果，不向团队发送资料，不产生真实申请，也不会自动加入团队。</p></div><div class="dialog-actions"><button type="button" class="secondary-button" data-project="${project.id}">返回查看</button><button type="button" class="primary-button" data-confirm="${project.id}">确认模拟申请${icon('check')}</button></div>`);
-    }
-    if (button.dataset.confirm) {
-      const project = projects.find(item => item.id === button.dataset.confirm);
-      openDialog('流程演示结果', `<h2 id="dialog-title">已完成申请确认演示</h2><div class="confirmation-box"><h3>${project.title}</h3><p>模拟状态：已申请，等待团队确认。</p></div><p>没有发送真实申请或个人资料。正式产品中，提交后仍需团队审核并确认，AI 不会代替你做决定。</p><div class="dialog-actions"><button type="button" class="secondary-button" data-project="${project.id}">返回项目</button></div>`);
-    }
+    if (button.dataset.apply) openPage('./apply.html?project='+encodeURIComponent(button.dataset.apply));
     const action = button.dataset.action;
     if (action === 'clubs') openPage('./clubs.html');
     if (action === 'library') openPage('./library.html');

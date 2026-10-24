@@ -3,6 +3,10 @@
 (() => {
   'use strict';
   const en = {
+    '首页':'Home','项目库':'Projects','浏览项目库':'Browse projects','推荐项目':'Recommended projects','工作台':'Workspace','我的工作台':'My workspace',
+    '已收藏，可在工作台继续查看。':'Saved. You can find it in your workspace.','已取消收藏。':'Removed from saved projects.',
+    '浏览器无法保存，请允许网站存储后重试。':'Unable to save. Allow browser storage and try again.',
+
     '嵌入式 · 机器视觉 · AI 边缘部署':'Embedded systems · Computer vision · Edge AI',
     '基础培训 · 设备场地 · 学长学姐答疑':'Training · Lab facilities · Student mentoring',
     '车队围绕智能汽车与电子设计竞赛开展实践，提供基础培训、实验设备与学长学姐答疑。':'The team works on smart-car and electronic-design competitions, with foundational training, lab equipment and mentoring from experienced students.',
@@ -207,7 +211,7 @@
     toggle.setAttribute('aria-label',language==='en'?'切换为中文':'Switch to English');
     document.querySelectorAll('a[href]').forEach(link=>{
       const url=new URL(link.getAttribute('href'),location.href);
-      if(/\/(?:index|clubs|library)\.html$/.test(url.pathname)){url.searchParams.set('lang',language);link.href=url.href;}
+      if(/\/(?:index|clubs|library|projects|profile|workspace|apply|publish|team)\.html$/.test(url.pathname)){url.searchParams.set('lang',language);link.href=url.href;}
     });
     document.dispatchEvent(new Event('tongyan:languagechange'));
   }
