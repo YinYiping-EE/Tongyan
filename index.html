@@ -9,8 +9,8 @@
   <script defer src="./i18n.js?v=ca78c8edff48"></script>
   <script defer src="./data.js?v=8c0c4dbf546a"></script>
   <script defer src="./store.js?v=a513001f837f"></script>
-  <script defer src="./app.js?v=128211b58534"></script>
-  <link rel="stylesheet" href="./work.css?v=5d7a8477f83c">
+  <script defer src="./app.js?v=7a654cd343aa"></script>
+  <link rel="stylesheet" href="./work.css?v=016623585b42">
 </head>
 <body>
   <a class="skip-link" href="#main">跳到主要内容</a>
@@ -27,10 +27,11 @@
       <div class="hero-grid" aria-hidden="true"></div>
       <div class="hero-content">
 
-        <h1 id="hero-title">找到同伴，<span>让兴趣开始生长。</span></h1>
-        <p class="hero-description" id="hero-description">从你的基础与时间出发，发现接收新手的项目，读懂推荐背后的理由。</p>
+        <div class="hero-intro"><h1 id="hero-title">找到同伴，<span>让兴趣开始生长。</span></h1>
+        <p class="hero-description" id="hero-description">从你的基础与时间出发，发现接收新手的项目，读懂推荐背后的理由。</p></div>
+        <div class="hero-search">
         <form id="ai-form" class="composer" aria-label="AI 对话搜索">
-          <label class="composer-label" for="ai-input"><span class="assistant-icon" data-icon="sparkles"></span><span id="composer-label-text">和同研聊聊，你想从哪里开始？</span><span class="ai-badge">同研 AI</span></label>
+          <label class="composer-label" for="ai-input"><span class="assistant-icon" data-icon="sparkles"></span><span id="composer-label-text">和同研聊聊，你想从哪里开始？</span></label>
           <textarea id="ai-input" rows="2" maxlength="500" aria-describedby="ai-note" data-rotating-prompt placeholder="输入你的问题，或点击下方建议"></textarea>
           <div class="composer-bottom">
             <div class="mode-switch" role="group" aria-label="对话类型"><button type="button" data-mode="projects" class="selected" aria-pressed="true"><span data-icon="compass"></span>找项目</button><button type="button" data-mode="knowledge" aria-pressed="false"><span data-icon="book"></span>问经验</button></div>
@@ -38,7 +39,7 @@
           </div>
         </form>
         <div class="prompt-list" id="prompt-list" aria-label="试试这样问"></div>
-        <p class="demo-note" id="ai-note"><span class="status-dot"></span>示例数据 · 本地交互演示，输入不会发送至 AI 服务</p>
+        <p class="demo-note" id="ai-note"><span class="status-dot"></span>示例数据 · 本地交互演示，输入不会发送至 AI 服务</p></div>
       </div>
     </section>
     <div class="content-wrap">
