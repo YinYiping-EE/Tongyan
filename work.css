@@ -67,36 +67,78 @@ body[data-page] .page-footer,body[data-page] .page-footer>span:first-child{color
 .primary-button { background: var(--blue); border-radius: 8px; box-shadow: none; }
 #discover-view > .section-heading { margin-top: 33px; }
 .section-heading h2 { font-size: 26px; letter-spacing: -.025em; }
-#project-grid { gap: 18px; align-items: stretch; }
-#project-grid .project-card {
-  padding: 24px;
-  overflow: hidden;
-  border: 1px solid #d7e1ee;
-  border-radius: 13px;
-  box-shadow: none;
-  background: #fff;
+#project-grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 20px;
+  align-items: start;
 }
-#project-grid .project-card:hover { border-color: #9cb8dc; box-shadow: 0 8px 22px #102c520b; }
-.project-identity .card-top { align-items: center; gap: 10px; margin-bottom: 15px; }
-.project-identity .project-symbol { background: #eef5fd; border: 0; border-radius: 9px; width: 38px; height: 38px; }
-.project-identity .project-category { font-size: 13px; color: #394f6d; font-weight: 600; }
-.project-identity .club-name { font-size: 12px; color: #586d85; margin-top: 2px; }
-.project-identity .bookmark { margin-left: auto; flex-shrink: 0; }
-.project-identity h3 { font-size: clamp(21px, 1.7vw, 26px); letter-spacing: -.025em; }
-.project-identity .project-description { color: var(--muted); font-size: 14px; line-height: 1.65; margin: 0; }
-.project-topics { display: flex; flex-wrap: wrap; gap: 5px 12px; margin: 13px 0; font-size: 12px; color: #415b76; }
-.project-topics span:first-child { color: #13735a; font-weight: 600; }
-.project-brief .requirements { font-size: 13px; line-height: 1.7; }
-.project-brief .requirements > span, .project-brief .card-meta { font-size: 12px; color: #576d85; }
-.project-brief .match-note { min-height: 0; background: #f4f7fc; color: #415a75; font-size: 13px; }
-.project-actions { margin-top: auto; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 12px; }
-.project-actions .deadline { font-size: 12px; color: #556b83; }
-.project-actions .card-footer { margin: 0 0 0 auto; }
-.project-actions .card-footer button { min-height: 44px; font-size: 14px; color: #185dbd; }
+#project-grid .project-card {
+  display: grid;
+  grid-template-columns: minmax(0, .86fr) minmax(0, 1.14fr);
+  padding: 0;
+  min-height: 224px;
+  overflow: hidden;
+  border: 1px solid #dce4ed;
+  border-radius: 16px;
+  background: #fff;
+  box-shadow: 0 3px 14px #102c5208;
+}
+#project-grid .project-card:hover { transform: none; border-color: #b7cadc; }
+.project-cover {
+  display: block;
+  position: relative;
+  align-self: stretch;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  overflow: hidden;
+  background: #e6edf2;
+}
+.project-cover img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.project-cover:focus-visible { outline-offset: -4px; z-index: 1; }
+.recommendation-info { display: flex; flex-direction: column; min-width: 0; padding: 15px 18px 4px; }
+.recommendation-title { display: flex; align-items: flex-start; justify-content: space-between; gap: 4px; }
+.recommendation-title h3 { font-size: 20px; line-height: 1.4; margin: 2px 0 7px; overflow-wrap: anywhere; }
+.recommendation-title .bookmark { flex-shrink: 0; margin: -4px -8px 0 0; }
+.recommendation-info .club-name, .recommendation-deadline {
+  display: flex; align-items: center; gap: 6px; margin: 2px 0; font-size: 12px; color: #526780;
+}
+.recommendation-info .club-name svg, .recommendation-deadline svg { width: 14px; height: 14px; flex: none; }
+.project-topics { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; margin: 10px 0; }
+.project-topics span {
+  display: inline-flex; align-items: center; min-height: 23px; padding: 1px 8px;
+  border: 1px solid #afc8eb; border-radius: 999px;
+  color: #21529a; background: #f1f6ff; font-size: 12px; line-height: 1.5;
+}
+.project-topics span:first-child { color: #0a6c58; background: #ebf8f3; border-color: #a5d8c6; }
+.project-topics span:nth-child(2) { color: #884430; background: #fff3ed; border-color: #e9bcac; }
+.recommendation-detail { font-size: 12px; color: #536a82; padding-bottom: 9px; }
+.recommendation-detail summary { cursor: pointer; width: fit-content; }
+.recommendation-detail p { margin: 5px 0; line-height: 1.7; }
+.recommendation-footer {
+  display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap;
+  gap: 0 8px; margin-top: auto; border-top: 1px dashed #dce4ed; color: #556b83; font-size: 12px;
+}
+.recommendation-footer button { min-height: 40px; color: #086b5d; }
+@media (max-width: 900px) {
+  #project-grid { grid-template-columns: minmax(0, 1fr); }
+  #project-grid .project-card { grid-template-columns: minmax(0, 39%) minmax(0, 1fr); }
+}
+@media (max-width: 520px) {
+  #project-grid .project-card { grid-template-columns: minmax(0, 1fr); }
+  .project-cover { aspect-ratio: 2.15; }
+  .recommendation-info { padding: 15px 18px 4px; }
+}
 .club-preview, .article-preview, .work-panel, .directory-club, .partner-feature { border-radius: 13px; border-color: #d8e2ed; }
 @media (min-width: 841px) and (max-width: 1030px) {
   #project-grid { gap: 12px; }
-  #project-grid .project-card { padding: 18px; }
+
 }
 @media (max-width: 840px) {
   #hero-title { font-size: clamp(32px, 5.8vw, 46px) !important; }
@@ -111,5 +153,5 @@ body[data-page] .page-footer,body[data-page] .page-footer>span:first-child{color
   .hero-search .prompt-list { justify-content: center; gap: 1px 11px; }
   .hero-search .prompt-list button { flex: 0 1 auto; min-height: 36px; font-size: 12px; }
   .section-heading h2 { font-size: 22px; }
-  #project-grid .project-card { padding: 20px; }
+
 }

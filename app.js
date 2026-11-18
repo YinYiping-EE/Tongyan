@@ -116,27 +116,29 @@
     $('#project-count').textContent = `${filtered.length} 个示例项目`;
     $('#empty-state').hidden = filtered.length > 0;
     $('#project-grid').innerHTML = filtered.map(project => `<article class="project-card" data-card="${project.id}">
-      <div class="project-identity">
-        <div class="card-top">
-          <span class="project-symbol ${project.color}">${icon(project.icon)}</span>
-          <div><div class="project-category">${project.category}</div><p class="club-name">${project.club}</p></div>
+      <button class="project-cover" type="button" data-project="${project.id}">
+        <img src="./assets/projects/${project.id}.webp" alt="" width="640" height="480" decoding="async">
+        <span class="sr-only">${project.title}</span>
+      </button>
+      <div class="recommendation-info">
+        <div class="recommendation-title">
+          <h3>${project.title}</h3>
           <button class="bookmark" type="button" data-save="${project.id}" aria-pressed="${saved.has(project.id)}" aria-label="${saved.has(project.id)?'取消收藏':'收藏'}${project.title}">${icon('bookmark')}</button>
         </div>
-        <h3>${project.title}</h3>
-        <p class="project-description">${project.description}</p>
-      </div>
-      <div class="project-brief">
+        <p class="club-name">${icon('people')}${project.club}</p>
+        <p class="recommendation-deadline">${icon('clock')}${project.deadline} 截止 · 示例</p>
         <div class="project-topics">
           <span>接收新手</span>
           ${project.tags.map(tag => `<span>${tag}</span>`).join('')}
         </div>
-        <div class="requirements"><span>所需基础</span><div>${project.foundation}</div></div>
-        <div class="card-meta"><span>${icon('clock')}每周 ${project.hours} 小时</span><span>${icon('people')}剩余 ${project.places} 个名额</span></div>
-        <div class="match-note"><strong>${project.id === 'plant' ? '推荐理由 · 基于示例画像' : '探索提示'}</strong>${project.reason}</div>
-      </div>
-      <div class="project-actions">
-        <span class="deadline">${project.deadline} 截止 · 示例</span>
-        <div class="card-footer"><button type="button" data-project="${project.id}">查看项目${icon('arrow-up-right')}</button></div>
+        <details class="recommendation-detail">
+          <summary>${project.id === 'plant' ? '推荐理由 · 基于示例画像' : '探索提示'}</summary>
+          <p>${project.reason}</p>
+        </details>
+        <div class="recommendation-footer">
+          <span>每周 ${project.hours} 小时</span>
+          <button class="text-button" type="button" data-project="${project.id}">查看项目${icon('arrow-up-right')}</button>
+        </div>
       </div>
     </article>`).join('');
     i18n.localize($('#discover-view'));

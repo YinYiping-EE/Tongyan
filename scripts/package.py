@@ -11,6 +11,7 @@ ROOT = Path(__file__).resolve().parents[1]
 FILES = ['index.html', 'clubs.html', 'library.html', 'styles.css',
          'data.js', 'i18n.js', 'app.js', 'pages.js',
          'assets/tongyan-logo.png', 'assets/smartcar-team.png',
+         'assets/projects/plant.webp', 'assets/projects/campus.webp', 'assets/projects/sensor.webp',
          'projects.html', 'profile.html', 'apply.html', 'workspace.html',
          'publish.html', 'team.html', 'work.js', 'store.js', 'work.css']
 
