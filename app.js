@@ -117,9 +117,12 @@
     $('#empty-state').hidden = filtered.length > 0;
     $('#project-grid').innerHTML = filtered.map(project => `<article class="project-card" data-card="${project.id}">
       <div class="project-identity">
-        <div class="project-category">${project.category}</div>
+        <div class="card-top">
+          <span class="project-symbol ${project.color}">${icon(project.icon)}</span>
+          <div><div class="project-category">${project.category}</div><p class="club-name">${project.club}</p></div>
+          <button class="bookmark" type="button" data-save="${project.id}" aria-pressed="${saved.has(project.id)}" aria-label="${saved.has(project.id)?'取消收藏':'收藏'}${project.title}">${icon('bookmark')}</button>
+        </div>
         <h3>${project.title}</h3>
-        <p class="club-name">${project.club}</p>
         <p class="project-description">${project.description}</p>
       </div>
       <div class="project-brief">
@@ -132,7 +135,6 @@
         <div class="match-note"><strong>${project.id === 'plant' ? '推荐理由 · 基于示例画像' : '探索提示'}</strong>${project.reason}</div>
       </div>
       <div class="project-actions">
-        <button class="bookmark" type="button" data-save="${project.id}" aria-pressed="${saved.has(project.id)}" aria-label="${saved.has(project.id)?'取消收藏':'收藏'}${project.title}">${icon('bookmark')}</button>
         <span class="deadline">${project.deadline} 截止 · 示例</span>
         <div class="card-footer"><button type="button" data-project="${project.id}">查看项目${icon('arrow-up-right')}</button></div>
       </div>
@@ -285,9 +287,9 @@
       const alpha=edge?.46:.11;
       for(let j=i+1;j<particles.length;j++){
         const q=particles[j],distance=Math.hypot(p.x-q.x,p.y-q.y);
-        if(distance<115){ctx.beginPath();ctx.moveTo(p.x,p.y);ctx.lineTo(q.x,q.y);ctx.strokeStyle=`rgba(75,142,185,${(1-distance/115)*(edge?.16:.035)})`;ctx.lineWidth=.7;ctx.stroke();}
+        if(distance<115){ctx.beginPath();ctx.moveTo(p.x,p.y);ctx.lineTo(q.x,q.y);ctx.strokeStyle=`rgba(151,212,255,${(1-distance/115)*(edge?.42:.12)})`;ctx.lineWidth=.7;ctx.stroke();}
       }
-      ctx.beginPath();ctx.arc(p.x,p.y,p.r,0,Math.PI*2);ctx.fillStyle=p.teal?`rgba(17,162,148,${alpha})`:`rgba(72,132,215,${alpha})`;ctx.fill();
+      ctx.beginPath();ctx.arc(p.x,p.y,p.r,0,Math.PI*2);ctx.fillStyle=p.teal?`rgba(142,244,225,${alpha})`:`rgba(173,218,255,${alpha})`;ctx.fill();
     }
   }
   function animate(time){
