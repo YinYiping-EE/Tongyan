@@ -41,7 +41,14 @@ def add_live_catalog(contents, compiler):
         subprocess.run(['node', str(compiler), '-p', str(source / 'tsconfig.json'),
                         '--outDir', staging], check=True)
         contents['catalog-client.js'] = (Path(staging) / 'client.js').read_bytes()
-    modules = ('live-ui.js', 'catalog.js', 'live-workspace.js')
+    pages = {
+        'projects.html': 'catalog.js',
+        'workspace.html': 'live-workspace.js',
+        'publish.html': 'live-publish.js',
+        'apply.html': 'live-apply.js',
+        'team.html': 'live-team.js',
+    }
+    modules = ('live-ui.js', *pages.values())
     imports = {'catalog-client.js': hashlib.sha256(contents['catalog-client.js']).hexdigest()[:12]}
     for module in modules:
         data = (ROOT / 'integration/live-catalog' / module).read_bytes()
@@ -50,7 +57,7 @@ def add_live_catalog(contents, compiler):
             data = data.replace(f"'{path}'".encode(), f"'{path}?v={digest}'".encode())
         contents[module] = data
         imports[module] = hashlib.sha256(data).hexdigest()[:12]
-    for page, module in (('projects.html', 'catalog.js'), ('workspace.html', 'live-workspace.js')):
+    for page, module in pages.items():
         contents[page] = switch_to_live_module(contents[page], page, module)
 
 

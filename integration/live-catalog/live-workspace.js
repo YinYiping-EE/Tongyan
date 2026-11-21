@@ -1,14 +1,23 @@
-import { api, directions, escape, i18n, isUnauthorized, linkTo, requestError, showMessage, t } from './live-ui.js'
+import { api, applicationStatus, beijingDate, directions, escape, i18n, isUnauthorized, linkTo, pageLink,
+  projectStatus, requestError, showMessage, t } from './live-ui.js'
 
 const root = document.querySelector('#work-root')
 const params = new URLSearchParams(location.search)
-const tab = params.get('tab') === 'profile' ? 'profile' : 'saved'
+const tabs = {
+  saved: ['我的收藏', 'Saved projects'],
+  profile: ['个人资料', 'My profile'],
+  applications: ['我的申请', 'My applications'],
+  manage: ['我发起的项目', 'My projects'],
+}
+const tab = Object.hasOwn(tabs, params.get('tab')) ? params.get('tab') : 'saved'
 let mode = params.get('mode') === 'register' ? 'register' : 'login'
 let ready = false
 let loadFailed = false
 let saving = false
 let profile = null
 let favorites = []
+let applications = []
+let projects = []
 let notice = null
 
 function returnAddress() {
@@ -16,8 +25,10 @@ function returnAddress() {
   if (!value) return null
   try {
     const address = new URL(value, location.href)
+    const pages = ['projects.html', 'publish.html', 'apply.html', 'team.html']
+    const allowed = pages.some((page) => address.pathname === new URL('./' + page, location.href).pathname)
     if (address.origin !== location.origin || address.username || address.password ||
-        address.pathname !== new URL('./projects.html', location.href).pathname) return null
+        !allowed) return null
     address.searchParams.set('lang', i18n.language)
     return address.pathname + address.search
   } catch {
@@ -93,6 +104,7 @@ function profileForm(draft) {
       </div>
       <div class="form-actions">
         <button class="primary-button" type="submit">${saving ? t('正在保存…', 'Saving…') : t('保存资料', 'Save profile')}</button>
+        ${returnAddress() ? `<a class="secondary-button" href="${escape(returnAddress())}">${t('返回上一页', 'Return to previous page')}</a>` : ''}
       </div>
     </fieldset>
   </form>`
@@ -124,6 +136,54 @@ function savedProjects() {
   </section>`
 }
 
+function myApplications() {
+  if (!applications.length) return `<section class="work-panel work-empty">
+    <h2>${t('还没有申请', 'No applications yet')}</h2>
+    ${pageLink('projects.html', t('浏览项目库', 'Browse projects'))}
+  </section>`
+  return `<section class="work-panel work-list">
+    ${applications.map((entry) => `<article class="work-row">
+      <div class="row-content">
+        <h3>${escape(entry.project_title ?? t('项目已下架', 'Project removed'))}</h3>
+        <span class="work-status ${entry.status === 'joined' ? 'joined' : ''}">${applicationStatus(entry.status)}</span>
+        <p>${escape(entry.role_name)} · ${entry.weekly_hours} ${t('小时 / 周', 'hours / week')}</p>
+        <p>${escape(entry.intent)}</p>
+        ${entry.reason ? `<p>${escape(entry.reason)}</p>` : ''}
+        ${entry.status === 'awaiting_confirmation' && entry.invitation_expires_at
+          ? `<p>${t('邀请有效至（北京时间）', 'Invitation expires (China time)')} · ${beijingDate(entry.invitation_expires_at)}</p>` : ''}
+      </div>
+      <div class="row-actions">
+        ${entry.status === 'pending_review' ? `<button type="button" class="text-button"
+          data-withdraw="${entry.id}" ${saving ? 'disabled' : ''}>${t('撤回申请', 'Withdraw application')}</button>` : ''}
+        ${entry.status === 'awaiting_confirmation' && entry.project_title
+          ? pageLink('apply.html', t('查看邀请', 'Review invitation'), { invitation: entry.invitation_id }, 'primary-button') : ''}
+        ${entry.status === 'joined' && entry.project_title
+          ? pageLink('team.html', t('进入团队', 'Open team'), { project: entry.project_id }) : ''}
+      </div>
+    </article>`).join('')}
+  </section>`
+}
+
+function myProjects() {
+  return `<section class="work-panel work-list">
+    <header><h2>${t('招募管理', 'Recruitment')}</h2>
+      ${pageLink('publish.html', t('发布招募', 'Create a project'), {}, 'primary-button')}</header>
+    ${projects.map((project) => `<article class="work-row">
+      <div class="row-content"><h3>${escape(project.title)}</h3>
+        <span class="work-status ${project.status === 'published' && !project.hidden_at ? 'published' : ''}">${project.hidden_at
+          ? t('已下架', 'Removed') : projectStatus(project.status)}</span>
+        <p>${escape(project.goal)}</p>
+      </div>
+      <div class="row-actions">
+        ${!project.hidden_at ? pageLink('publish.html', project.status === 'draft'
+          ? t('编辑草稿', 'Edit draft') : t('管理招募', 'Manage recruitment'), { id: project.id }) : ''}
+        ${project.status !== 'draft' && !project.hidden_at
+          ? pageLink('team.html', t('审核与团队', 'Review and team'), { project: project.id }) : ''}
+      </div>
+    </article>`).join('') || `<p class="work-note">${t('还没有发起项目。', 'You have not created any projects.')}</p>`}
+  </section>`
+}
+
 function workBody(draft) {
   const account = api.auth.account()
   if (loadFailed) return `<button type="button" class="secondary-button" data-retry>${t('重试', 'Retry')}</button>`
@@ -131,10 +191,11 @@ function workBody(draft) {
   if (!account) return authForm(draft)
   return `<div class="work-layout">
     <nav class="work-nav" aria-label="${t('工作台导航', 'Workspace navigation')}">
-      <a href="${workspaceLink({ tab: 'saved' })}" ${tab === 'saved' ? 'aria-current="page"' : ''}>${t('我的收藏', 'Saved projects')}</a>
-      <a href="${workspaceLink({ tab: 'profile' })}" ${tab === 'profile' ? 'aria-current="page"' : ''}>${t('个人资料', 'My profile')}</a>
+      ${Object.entries(tabs).map(([key, label]) => `<a href="${workspaceLink({ tab: key })}"
+        ${tab === key ? 'aria-current="page"' : ''}>${t(...label)}</a>`).join('')}
     </nav>
-    <div class="work-body">${tab === 'profile' ? profileForm(draft) : savedProjects()}</div>
+    <div class="work-body">${({ saved: savedProjects, profile: () => profileForm(draft),
+      applications: myApplications, manage: myProjects }[tab])()}</div>
   </div>`
 }
 
@@ -145,7 +206,7 @@ function render(keepDraft = true) {
   ) : {}
   const account = ready ? api.auth.account() : null
   const heading = !ready ? t('我的工作台', 'My workspace')
-    : account ? (tab === 'profile' ? t('个人资料', 'My profile') : t('我的收藏', 'Saved projects'))
+    : account ? t(...tabs[tab])
       : (mode === 'register' ? t('注册同研账号', 'Create a Tongyan account') : t('登录同研', 'Sign in to Tongyan'))
   document.title = `${heading} · 同研 Tongyan`
   root.innerHTML = `<div class="work-heading">
@@ -164,6 +225,8 @@ function render(keepDraft = true) {
 function clearPrivateData() {
   profile = null
   favorites = []
+  applications = []
+  projects = []
 }
 
 async function load() {
@@ -175,6 +238,8 @@ async function load() {
   try {
     if (await api.auth.restoreSession()) {
       if (tab === 'profile') profile = await api.profile.get()
+      else if (tab === 'applications') applications = (await api.applications.mine()).items
+      else if (tab === 'manage') projects = await api.projects.mine()
       else favorites = (await api.favorites.list()).items
     }
   } catch (error) {
@@ -275,6 +340,10 @@ async function updateAccountData(action, id) {
       clearPrivateData()
       mode = 'login'
       notice = { text: t('已退出登录。', 'Signed out.') }
+    } else if (action === 'withdraw') {
+      const updated = await api.applications.withdraw(id)
+      applications = applications.map((entry) => entry.id === id ? { ...entry, status: updated.status } : entry)
+      notice = { text: t('已撤回申请。', 'Application withdrawn.') }
     } else {
       await api.favorites.remove(id)
       favorites = favorites.filter((item) => item.project_id !== id)
@@ -308,5 +377,7 @@ root.addEventListener('click', (event) => {
   if (event.target.closest('[data-logout]')) updateAccountData('logout')
   const remove = event.target.closest('[data-remove]')
   if (remove) updateAccountData('remove', Number(remove.dataset.remove))
+  const withdraw = event.target.closest('[data-withdraw]')
+  if (withdraw) updateAccountData('withdraw', Number(withdraw.dataset.withdraw))
 })
 load()

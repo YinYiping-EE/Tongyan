@@ -1,0 +1,203 @@
+import { api, applicationStatus, beijingDate, drawPage, escape, isUnauthorized, pageLink, readId,
+  requestError, setupPage, signInLink, t } from './live-ui.js'
+
+const root = document.querySelector('#work-root')
+const params = new URLSearchParams(location.search)
+const isInvitation = params.has('invitation')
+const invitationId = readId(params.get('invitation'))
+const projectId = readId(params.get('project'))
+let loading = true
+let pending = false
+let notice
+let missing = false
+let project
+let profile
+let application
+let member
+let draft = {}
+
+const workspace = () => pageLink('workspace.html', t('查看我的申请', 'My applications'), { tab: 'applications' })
+const teamLink = () => pageLink('team.html', t('进入团队', 'Open team'), { project: project.id }, 'primary-button')
+
+function roleDetails(role) {
+  return `<section class="work-panel">
+    <h2>${escape(role.name)}</h2>
+    <p><strong>${t('所需基础', 'Prerequisites')}</strong> · ${escape(role.prerequisites)}</p>
+    <p><strong>${t('岗位职责', 'Responsibilities')}</strong> · ${escape(role.responsibilities)}</p>
+    <p>${role.min_hours} ${t('小时 / 周', 'hours / week')} · ${role.accepts_beginners
+      ? t('接收新手', 'Beginners welcome') : t('要求相关基础', 'Prior knowledge required')}</p>
+    <p>${t('招募截止（北京时间）', 'Application deadline (China time)')} · ${beijingDate(project.deadline)}</p>
+  </section>`
+}
+
+function activeRoles() {
+  return project.status === 'published' && Date.parse(project.deadline) > Date.now()
+    ? project.roles.filter((role) => role.is_open && role.remaining_capacity > 0) : []
+}
+
+function applyForm() {
+  if (member) return teamLink()
+  if (application) return `<p class="work-note">${applicationStatus(application.status)}</p>${workspace()}`
+  const roles = activeRoles()
+  if (!roles.length) return `<p class="work-note">${t('该项目当前没有可申请岗位。', 'This project has no open roles.')}</p>`
+  if (!profile) {
+    return `<p class="work-note">${t('提交申请前请先填写个人资料。', 'Complete your profile before applying.')}</p>
+      ${pageLink('workspace.html', t('完善个人资料', 'Complete my profile'), {
+        tab: 'profile', return: location.pathname + location.search,
+      }, 'primary-button')}`
+  }
+  const selected = roles.find((role) => role.id === Number(draft.role_id)) ?? roles[0]
+  return `<div class="work-split">
+    <form class="work-panel work-form" method="post" data-action="apply">
+      <fieldset ${pending ? 'disabled' : ''}>
+        <label class="field">${t('申请岗位', 'Role')}
+          <select name="role_id" required>${roles.map((role) => `<option value="${role.id}" ${role.id === selected.id ? 'selected' : ''}>${escape(role.name)}</option>`).join('')}</select>
+        </label>
+        <label class="field">${t('每周可投入时间（小时）', 'Available hours per week')}
+          <input type="number" name="weekly_hours" min="0.5" max="40" step="any" required value="${escape(draft.weekly_hours ?? profile.weekly_hours)}">
+        </label>
+        <label class="field">${t('申请意向', 'Application statement')}
+          <textarea name="intent" minlength="20" maxlength="1000" required>${escape(draft.intent)}</textarea>
+          <small>${t('写明为什么想参加，以及你可以从什么工作开始。至少 20 个字。', 'Describe why you want to join and what you can contribute. Use at least 20 characters.')}</small>
+        </label>
+        <div class="form-actions"><button type="submit" class="primary-button">${t('提交申请', 'Submit application')}</button>
+          ${pageLink('projects.html', t('返回项目详情', 'Back to project details'), { project: project.id })}</div>
+      </fieldset>
+    </form>
+    <div data-role-details>${roleDetails(selected)}</div>
+  </div>`
+}
+
+function invitationForm() {
+  if (application.status === 'joined') return teamLink()
+  if (application.status !== 'awaiting_confirmation') {
+    return `<p class="work-note">${applicationStatus(application.status)}</p>${workspace()}`
+  }
+  const role = project.roles.find((item) => item.id === application.role_id)
+  const changed = project.recruitment_revision !== application.invitation_recruitment_revision
+  return `${changed && !notice?.termsReloaded ? `<p class="work-note">${t('邀请发出后招募条件有变化，请核对下方最新条件。',
+    'The terms changed after this invitation was sent. Review the current terms below.')}</p>` : ''}
+  ${role ? roleDetails(role) : ''}
+  <p class="work-note">${t('邀请有效至（北京时间）', 'Invitation expires (China time)')} · ${beijingDate(application.invitation_expires_at)}</p>
+  ${role && activeRoles().some((item) => item.id === role.id) ? `<form class="work-panel work-form" method="post" data-action="accept">
+    <fieldset ${pending ? 'disabled' : ''}>
+      <label class="consent"><input name="consent" type="checkbox" required ${draft.consent ? 'checked' : ''}>
+        ${t('我已核对目前的招募条件，确认加入团队。', 'I have reviewed the current requirements and agree to join the team.')}</label>
+      <div class="form-actions"><button class="primary-button" type="submit">${t('确认加入', 'Confirm and join')}</button></div>
+    </fieldset>
+  </form>` : `<p class="work-note">${t('该岗位当前不可加入。', 'This role is currently unavailable.')}</p>`}
+  <details class="work-panel" ${draft.reason ? 'open' : ''}>
+    <summary>${t('拒绝邀请', 'Decline invitation')}</summary>
+    <form class="work-form" method="post" data-action="decline">
+      <fieldset ${pending ? 'disabled' : ''}>
+        <label class="field">${t('拒绝原因', 'Reason for declining')}<textarea name="reason" required maxlength="500">${escape(draft.reason)}</textarea></label>
+        <div class="form-actions"><button type="submit" class="secondary-button">${t('确认拒绝', 'Confirm decline')}</button></div>
+      </fieldset>
+    </form>
+  </details>${workspace()}`
+}
+
+function storeDraft() {
+  for (const input of root.querySelectorAll('form [name]')) {
+    draft[input.name] = input.type === 'checkbox' ? input.checked : input.value
+  }
+}
+
+function draw() {
+  const title = isInvitation ? t('确认团队邀请', 'Review team invitation') : t('申请加入', 'Apply to join')
+  let body = `<p class="work-note" role="status">${t('正在加载…', 'Loading…')}</p>`
+  if (!loading) {
+    if (missing) body = `<p class="work-note">${t('项目或邀请不可访问。', 'This project or invitation is not available.')}</p>${workspace()}`
+    else if (!api.auth.account()) body = signInLink()
+    else if (project) body = `<h2>${escape(project.title)}</h2>` + (isInvitation ? invitationForm() : applyForm())
+  }
+  drawPage(root, title, body, notice)
+}
+
+async function read() {
+  if (isInvitation) {
+    if (!invitationId) { missing = true; return }
+    application = (await api.applications.mine()).items.find((item) => item.invitation_id === invitationId)
+    if (!application) { missing = true; return }
+    project = await api.projects.details(application.project_id)
+  } else {
+    if (!projectId) { missing = true; return }
+    const [details, basics, entries, teams] = await Promise.all([
+      api.projects.details(projectId), api.profile.get(), api.applications.mine(), api.teams.mine(),
+    ])
+    project = details
+    profile = basics
+    application = entries.items.find((item) => item.project_id === project.id &&
+      ['pending_review', 'awaiting_confirmation'].includes(item.status))
+    member = teams.items.some((item) => item.project_id === project.id)
+  }
+}
+
+async function load() {
+  try {
+    if (await api.auth.restoreSession()) await read()
+  } catch (error) {
+    missing = !isUnauthorized(error)
+    if (missing && error.status !== 404) notice = { text: t('加载失败，请刷新后重试。', 'Could not load. Reload and try again.'), error: true }
+  } finally {
+    loading = false
+    draw()
+  }
+}
+
+async function submit(action) {
+  if (pending || !api.auth.account()) return
+  storeDraft()
+  pending = true
+  notice = null
+  draw()
+  try {
+    if (action === 'apply') {
+      application = await api.applications.submit(project.id, {
+        role_id: Number(draft.role_id), weekly_hours: Number(draft.weekly_hours), intent: draft.intent.trim(),
+      })
+      notice = { text: t('申请已提交，等待负责人审核。', 'Application submitted for review.') }
+    } else if (action === 'accept') {
+      await api.applications.accept(invitationId, project.recruitment_revision)
+      application = { ...application, status: 'joined' }
+      notice = { text: t('已加入团队。', 'You joined the team.') }
+    } else {
+      await api.applications.decline(invitationId, draft.reason.trim())
+      application = { ...application, status: 'rejected' }
+      notice = { text: t('已拒绝邀请。', 'Invitation declined.') }
+    }
+    draft = {}
+  } catch (error) {
+    if (action === 'accept' && error.code === 'RECRUITMENT_CHANGED') {
+      draft.consent = false
+      try {
+        await read()
+        notice = { text: t('招募条件已更新，请核对后重新确认。', 'The terms changed. Review them and confirm again.'),
+          error: true, termsReloaded: true }
+      } catch {
+        missing = true
+      }
+    } else {
+      const fallback = t('操作未完成，请核对当前招募状态与填写内容。', 'Could not complete the action. Check current recruitment and your details.')
+      notice = { text: requestError(error, fallback), error: true }
+    }
+  } finally {
+    pending = false
+    draw()
+    if (notice) root.querySelector('[data-feedback]').focus()
+  }
+}
+
+setupPage(root, () => { storeDraft(); draw() })
+root.addEventListener('submit', (event) => {
+  event.preventDefault()
+  submit(event.target.dataset.action)
+})
+root.addEventListener('change', (event) => {
+  if (event.target.name === 'role_id') {
+    const role = activeRoles().find((item) => item.id === Number(event.target.value))
+    if (role) root.querySelector('[data-role-details]').innerHTML = roleDetails(role)
+  }
+})
+draw()
+load()

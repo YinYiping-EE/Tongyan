@@ -1,0 +1,251 @@
+import { api, directions, drawPage, escape, isUnauthorized, pageLink, projectStatus, readId, requestError,
+  setupPage, signInLink, t } from './live-ui.js'
+
+const root = document.querySelector('#work-root')
+const requestedId = new URLSearchParams(location.search).get('id')
+let projectId = readId(requestedId)
+let project = null
+let draft
+let roles
+let loading = true
+let unavailable = false
+let saving = false
+let dirty = false
+let notice
+
+function blankRole() {
+  return { name: '', capacity: 1, min_hours: 4, accepts_beginners: false, prerequisites: '',
+    responsibilities: '', required_skills: [], is_open: true }
+}
+
+const dateFields = {
+  starts_at: ['开始时间', 'Start date'],
+  ends_at: ['结束时间', 'End date'],
+  deadline: ['招募截止', 'Application deadline'],
+}
+const categories = {
+  学生科研: ['学生科研', 'Student research'], 学科竞赛: ['学科竞赛', 'Competition'],
+  大创: ['大创', 'Student innovation project'], 课程项目: ['课程项目', 'Course project'],
+}
+
+function localTime(value) {
+  return value ? new Date(Date.parse(value) + 8 * 3600000).toISOString().slice(0, 16) : ''
+}
+
+function useProject(next) {
+  project = next
+  draft = {
+    title: next?.title ?? '', category: next?.category ?? '学生科研', direction: next?.direction ?? 'ai',
+    goal: next?.goal ?? '', expected_output: next?.expected_output ?? '',
+    ...Object.fromEntries(Object.keys(dateFields).map((key) => [key, localTime(next?.[key])])),
+  }
+  roles = next?.roles ?? [blankRole()]
+  dirty = false
+}
+
+function select(name, label, options, value) {
+  const choices = Object.entries(options)
+  if (!Object.hasOwn(options, value)) choices.push([value, [value, value]])
+  return `<label class="field">${label}<select name="${name}" required>
+    ${choices.map(([key, text]) => `<option value="${escape(key)}" ${key === value ? 'selected' : ''}>
+      ${escape(t(...text))}</option>`).join('')}
+  </select></label>`
+}
+
+function textInput(name, label, value, attributes = '', wide = false) {
+  return `<label class="field ${wide ? 'wide' : ''}">${label}
+    <input name="${name}" ${attributes} value="${escape(value)}">
+  </label>`
+}
+
+function textArea(name, label, value) {
+  return `<label class="field wide">${label}<textarea name="${name}" maxlength="2000" required>${escape(value)}</textarea></label>`
+}
+
+function renderRole(role, index, revise) {
+  const count = index + 1
+  return `<fieldset class="work-panel form-grid" data-role>
+    <legend>${t(`岗位 ${count}`, `Role ${count}`)}</legend>
+    ${textInput('name', t('岗位名称', 'Role name'), role.name, 'required minlength="2" maxlength="30"', true)}
+    ${textInput('capacity', t('招募名额', 'Places'), role.capacity, 'type="number" required min="1" max="20"')}
+    ${textInput('min_hours', t('每周最低投入（小时）', 'Minimum hours per week'), role.min_hours, 'type="number" required min="0.5" max="40" step="any"')}
+    <label class="check-option"><input name="accepts_beginners" type="checkbox" ${role.accepts_beginners ? 'checked' : ''}>
+      ${t('接收新手', 'Beginners welcome')}</label>
+    ${revise ? `<label class="check-option"><input name="is_open" type="checkbox" ${role.is_open ? 'checked' : ''}>
+      ${t('继续招募此岗位', 'Keep this role open')}</label>` : ''}
+    ${textArea('prerequisites', t('必要基础', 'Prerequisites'), role.prerequisites)}
+    ${textArea('responsibilities', t('主要职责', 'Responsibilities'), role.responsibilities)}
+    ${textInput('required_skills', t('技能标签（逗号分隔，选填）', 'Skill tags (comma-separated, optional)'), role.required_skills.join(', '), '', true)}
+    ${roles.length > 1 && (!revise || !role.id) ? `<div class="wide"><button type="button" class="text-button" data-remove-role="${index}">
+      ${t('移除此岗位', 'Remove role')}</button></div>` : ''}
+  </fieldset>`
+}
+
+function stateActions() {
+  if (!project) return ''
+  const manage = pageLink('workspace.html', t('返回招募管理', 'Back to my projects'), { tab: 'manage' })
+  let actions = ''
+  if (project.status === 'draft') {
+    actions = `<button class="primary-button" type="button" data-state="publish" ${dirty || saving ? 'disabled' : ''}>
+      ${t('确认发布', 'Publish project')}</button>`
+  } else {
+    actions = pageLink('team.html', t('审核与团队', 'Review and team'), { project: project.id })
+    if (project.status !== 'ended') {
+      const pause = project.status === 'published'
+      actions += `<button type="button" class="secondary-button" data-state="${pause ? 'paused' : 'published'}" ${saving ? 'disabled' : ''}>
+        ${pause ? t('暂停招募', 'Pause recruitment') : t('恢复招募', 'Resume recruitment')}</button>
+        <button type="button" class="text-button" data-state="ended" ${saving ? 'disabled' : ''}>${t('结束招募', 'End recruitment')}</button>`
+    }
+  }
+  return `<div class="work-shortcuts"><span class="work-status">${projectStatus(project.status)}</span>${actions}${manage}</div>`
+}
+
+function projectForm() {
+  if (project?.status === 'ended') return stateActions()
+  const revision = project && project.status !== 'draft'
+  return `<form method="post" class="work-form" data-project-form>
+    <fieldset ${saving ? 'disabled' : ''}>
+      <section class="work-panel form-grid" data-project-fields>
+        ${textInput('title', t('项目名称', 'Project name'), draft.title, 'required minlength="5" maxlength="60"', true)}
+        ${select('category', t('项目类别', 'Category'), categories, draft.category)}
+        ${select('direction', t('项目方向', 'Project focus'), directions, draft.direction)}
+        ${textArea('goal', t('项目目标', 'Project goal'), draft.goal)}
+        ${textArea('expected_output', t('预期成果', 'Expected outcome'), draft.expected_output)}
+        <h2 class="wide">${t('时间安排（北京时间）', 'Schedule (China time)')}</h2>
+        ${Object.entries(dateFields).map(([name, label]) => textInput(name, t(...label), draft[name], 'type="datetime-local" required')).join('')}
+      </section>
+      <h2>${t('招募岗位', 'Recruiting roles')}</h2>
+      ${roles.map((role, index) => renderRole(role, index, revision)).join('')}
+      <div class="work-shortcuts">
+        <button type="button" class="secondary-button" data-add-role ${roles.length >= 50 ? 'disabled' : ''}>${t('添加岗位', 'Add role')}</button>
+        <button type="submit" class="primary-button">${revision ? t('保存招募条件', 'Save recruitment changes') : t('保存草稿', 'Save draft')}</button>
+      </div>
+    </fieldset>
+  </form>${stateActions()}`
+}
+
+function storeDraft() {
+  const fields = root.querySelector('[data-project-fields]')
+  if (!fields) return
+  for (const input of fields.querySelectorAll('[name]')) draft[input.name] = input.value
+  roles = Array.from(root.querySelectorAll('[data-role]'), (group, index) => {
+    const value = (name) => group.querySelector(`[name="${name}"]`).value
+    const flag = (name) => group.querySelector(`[name="${name}"]`)?.checked
+    const original = roles[index]
+    const tags = value('required_skills')
+    return {
+      ...original, name: value('name'), capacity: Number(value('capacity')), min_hours: Number(value('min_hours')),
+      accepts_beginners: flag('accepts_beginners'), is_open: flag('is_open') ?? original.is_open,
+      prerequisites: value('prerequisites'), responsibilities: value('responsibilities'),
+      required_skills: tags === original.required_skills.join(', ') ? original.required_skills
+        : tags.split(/[,，]/).map((tag) => tag.trim()).filter(Boolean),
+    }
+  })
+}
+
+function draw() {
+  const title = project && project.status !== 'draft' ? t('管理招募', 'Manage recruitment') : t('发布招募', 'Create a project')
+  let body = `<p class="work-note" role="status">${t('正在加载…', 'Loading…')}</p>`
+  if (!loading) {
+    if (unavailable) body = pageLink('workspace.html', t('返回招募管理', 'Back to my projects'), { tab: 'manage' })
+    else body = api.auth.account() ? projectForm() : signInLink()
+  }
+  drawPage(root, title, body, notice)
+}
+
+async function load() {
+  try {
+    if (await api.auth.restoreSession() && requestedId !== null) {
+      const own = (await api.projects.mine()).find((item) => item.id === projectId && !item.hidden_at)
+      unavailable = !own
+      if (unavailable) notice = { text: t('该项目不可编辑。', 'This project is not available to edit.'), error: true }
+      if (own) useProject(own)
+    }
+  } catch (error) {
+    unavailable = !isUnauthorized(error)
+    if (unavailable) notice = { text: t('加载失败，请稍后重试。', 'Could not load the project. Try again.'), error: true }
+  } finally {
+    loading = false
+    draw()
+  }
+}
+
+function payload() {
+  const revised = project && project.status !== 'draft'
+  return {
+    ...draft,
+    ...Object.fromEntries(Object.keys(dateFields).map((key) => [key,
+      localTime(project?.[key]) === draft[key] ? project[key] : draft[key] + ':00+08:00'])),
+    club_id: project?.club_id ?? null,
+    ...(revised ? { revision: project.recruitment_revision } : {}),
+    roles: roles.map(({ id, is_open, name, capacity, min_hours, accepts_beginners, prerequisites, responsibilities, required_skills }) => ({
+      name, capacity, min_hours, accepts_beginners, prerequisites, responsibilities, required_skills,
+      ...(revised ? { id, is_open } : {}),
+    })),
+  }
+}
+
+async function change(state) {
+  if (saving || !api.auth.account() || (state === 'publish' && dirty)) return
+  if (state === 'ended' && !window.confirm(t('结束后无法恢复招募。确定结束？', 'Recruitment cannot resume after it ends. Continue?'))) return
+  storeDraft()
+  saving = true
+  notice = null
+  draw()
+  try {
+    if (!state) {
+      const input = payload()
+      const next = !project ? await api.projects.create(input)
+        : project.status === 'draft' ? await api.projects.editDraft(project.id, input)
+          : await api.projects.revise(project.id, input)
+      useProject(next)
+      projectId = next.id
+      const address = new URL(location.href)
+      address.searchParams.set('id', projectId)
+      history.replaceState(null, '', address)
+      notice = { text: next.status === 'draft' ? t('已保存草稿。核对后可确认发布。', 'Draft saved. Review it before publishing.')
+        : t('已保存招募条件。', 'Recruitment changes saved.') }
+    } else {
+      const result = state === 'publish' ? await api.projects.publish(project.id) : await api.projects.status(project.id, state)
+      project = { ...project, status: result.status }
+      notice = { text: state === 'publish' ? t('项目已发布。', 'Project published.')
+        : t('招募状态已更新。', 'Recruitment status updated.') }
+    }
+  } catch (error) {
+    const fallback = error.code === 'RECRUITMENT_REVISION_CONFLICT'
+      ? t('招募条件已由其他会话更新。刷新页面后核对再保存。', 'Recruitment changed in another session. Reload and review before saving.')
+      : t('保存失败，请检查项目和岗位设置后重试。', 'Could not save. Check the project and role details.')
+    notice = { text: requestError(error, fallback), error: true }
+  } finally {
+    saving = false
+    draw()
+    root.querySelector('[data-feedback]').focus()
+  }
+}
+
+useProject(null)
+setupPage(root, () => { storeDraft(); draw() })
+root.addEventListener('input', () => {
+  dirty = true
+  const publish = root.querySelector('[data-state="publish"]')
+  if (publish) publish.disabled = true
+})
+root.addEventListener('submit', (event) => { event.preventDefault(); change() })
+root.addEventListener('click', (event) => {
+  const button = event.target.closest('button')
+  if (!button || saving) return
+  if (button.dataset.state) {
+    change(button.dataset.state)
+  } else if (button.hasAttribute('data-add-role') || button.hasAttribute('data-remove-role')) {
+    storeDraft()
+    if (button.hasAttribute('data-add-role')) roles.push(blankRole())
+    else roles.splice(Number(button.dataset.removeRole), 1)
+    dirty = true
+    draw()
+    const items = root.querySelectorAll('[data-role]')
+    const index = button.hasAttribute('data-add-role') ? items.length - 1 : Math.min(items.length - 1, Number(button.dataset.removeRole))
+    items[index]?.querySelector('[name="name"]').focus()
+  }
+})
+draw()
+load()

@@ -1,5 +1,5 @@
 import { TongyanApiError } from './catalog-client.js'
-import { api, directions, escape, i18n, isUnauthorized, linkTo, requestError, showMessage, t } from './live-ui.js'
+import { api, directions, escape, i18n, isUnauthorized, linkTo, pageLink, requestError, showMessage, t } from './live-ui.js'
 
 const root = document.querySelector('#work-root')
 const params = new URLSearchParams(location.search)
@@ -127,7 +127,9 @@ function renderDetail() {
       <p><strong>${t('岗位职责', 'Responsibilities')}</strong> · ${escape(role.responsibilities)}</p>
       ${role.required_skills.length ? `<p><strong>${t('技能', 'Skills')}</strong> · ${escape(role.required_skills.join(' / '))}</p>` : ''}
     </section>`).join('')}
-  </div><div class="work-shortcuts">${back}${favoriteAction(project)}</div>`
+  </div><div class="work-shortcuts">
+    ${stillRecruiting ? pageLink('apply.html', t('申请加入', 'Apply to join'), { project: project.id }, 'primary-button') : ''}
+    ${back}${favoriteAction(project)}</div>`
 }
 
 function favoriteAction(project) {
@@ -159,7 +161,8 @@ function render() {
     ? result?.title ?? t('项目详情', 'Project details')
     : t('项目库', 'Project directory')
   document.title = `${heading} · 同研 Tongyan`
-  root.innerHTML = `<div class="work-heading"><h1>${escape(heading)}</h1></div>
+  root.innerHTML = `<div class="work-heading"><h1>${escape(heading)}</h1>
+    ${projectId === null ? pageLink('publish.html', t('发布招募', 'Create a project'), {}, 'primary-button') : ''}</div>
     <div class="work-feedback" id="catalog-feedback" role="status"></div>
     ${favoritesUnavailable ? `<p class="work-note">${t('暂时无法读取收藏。', 'Saved projects are temporarily unavailable.')}
       <button type="button" class="text-button" data-retry-favorites>${t('重试读取收藏', 'Retry saved projects')}</button></p>` : ''}`

@@ -33,3 +33,57 @@ export function requestError(error, fallback) {
   if (!(error instanceof TongyanApiError) || error.status >= 500 || i18n.language === 'en') return fallback
   return error.message
 }
+
+export function readId(value) {
+  return /^\d{1,15}$/.test(value ?? '') && Number(value) > 0 ? Number(value) : null
+}
+
+export function pageLink(page, text, params = {}, style = 'secondary-button') {
+  return `<a href="${escape(linkTo(page, params))}" class="${style}">${text}</a>`
+}
+
+export function signInLink() {
+  return pageLink('workspace.html', t('登录同研', 'Sign in to Tongyan'),
+    { return: location.pathname + location.search }, 'primary-button')
+}
+
+export function projectStatus(status) {
+  switch (status) {
+    case 'draft': return t('草稿', 'Draft')
+    case 'published': return t('招募中', 'Recruiting')
+    case 'paused': return t('暂停招募', 'Recruitment paused')
+    case 'ended': return t('已结束', 'Recruitment ended')
+    default: return t('项目不可用', 'Project unavailable')
+  }
+}
+
+export function applicationStatus(status) {
+  switch (status) {
+    case 'pending_review': return t('待审核', 'In review')
+    case 'awaiting_confirmation': return t('等待确认', 'Awaiting confirmation')
+    case 'joined': return t('已加入', 'Joined')
+    case 'withdrawn': return t('已撤回', 'Withdrawn')
+    case 'expired': return t('邀请已过期', 'Invitation expired')
+    default: return t('已拒绝', 'Declined')
+  }
+}
+
+export function beijingDate(value) {
+  return new Intl.DateTimeFormat(t('zh-CN', 'en-GB'), {
+    timeZone: 'Asia/Shanghai', dateStyle: 'medium', timeStyle: 'short',
+  }).format(new Date(value))
+}
+
+export function setupPage(root, draw) {
+  i18n.init()
+  root.style.overflowWrap = 'anywhere'
+  document.addEventListener('tongyan:languagechange', draw)
+  window.addEventListener('pageshow', (event) => { if (event.persisted) location.reload() })
+}
+
+export function drawPage(root, title, body, notice) {
+  document.title = `${title} · 同研 Tongyan`
+  root.innerHTML = `<div class="work-heading"><h1>${escape(title)}</h1></div>
+    <div class="work-feedback" data-feedback tabindex="-1" role="status"></div>${body}`
+  if (notice) showMessage(root.querySelector('[data-feedback]'), notice.text, notice.error)
+}
