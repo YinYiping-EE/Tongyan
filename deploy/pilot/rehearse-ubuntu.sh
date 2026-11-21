@@ -18,11 +18,20 @@ cd "$scratch"
 
 pg_started=0
 api_pid=''
-cleanup() {
+nginx_pid=''
+stop_api() {
     if [[ -n "$api_pid" ]]; then
         kill "$api_pid" 2>/dev/null || true
         wait "$api_pid" 2>/dev/null || true
+        api_pid=''
     fi
+}
+cleanup() {
+    if [[ -n "$nginx_pid" ]]; then
+        kill -QUIT "$nginx_pid" 2>/dev/null || true
+        wait "$nginx_pid" 2>/dev/null || true
+    fi
+    stop_api
     if [[ "$pg_started" == 1 ]]; then
         runuser -u nobody --preserve-environment -- "$pg_bin/pg_ctl" -D "$scratch/data" -m fast -w stop >/dev/null
     fi
@@ -78,8 +87,8 @@ export DATABASE_URL="postgresql+psycopg:///$PGDATABASE?host=$PGHOST"
 export PYTHONDONTWRITEBYTECODE=1
 export JWT_SECRET
 JWT_SECRET=$(python3 -c 'import secrets; print(secrets.token_urlsafe(48))')
-if [[ -n "$(ss -H -ltn 'sport = :18114')" ]]; then
-    printf 'Loopback rehearsal port 18114 is occupied.\n' >&2
+if [[ -n "$(ss -H -ltn '( sport = :18114 or sport = :18443 )')" ]]; then
+    printf 'A loopback rehearsal port (18114 or 18443) is occupied.\n' >&2
     exit 2
 fi
 export APP_ORIGIN=http://127.0.0.1:18114
@@ -92,24 +101,25 @@ py="$PWD/.venv/bin/python"
 runuser -u nobody --preserve-environment -- "$py" -m alembic upgrade head
 runuser -u nobody --preserve-environment -- "$py" -m app.seed_catalog --database "$PGDATABASE"
 api=("$py" -m uvicorn app.main:app --host 127.0.0.1 --port 18114 --workers 1 --no-access-log)
-runuser -u nobody --preserve-environment -- "${api[@]}" >"$scratch/logs/api.log" 2>&1 &
-api_pid=$!
 
-ready=0
-for _ in $(seq 1 20); do
-    if curl -fsS --max-time 2 "$APP_ORIGIN/tongyan/api/v1/health" -o "$scratch/logs/ready.json" 2>/dev/null; then
-        ready=1
-        break
-    fi
-    if ! kill -0 "$api_pid" 2>/dev/null; then
-        break
-    fi
-    sleep 1
-done
-if [[ "$ready" != 1 ]]; then
-    printf 'Rehearsal server did not become ready. See api.log.\n' >&2
-    exit 1
-fi
+start_api() {
+    runuser -u nobody --preserve-environment -- "${api[@]}" >"$scratch/logs/$1.log" 2>&1 &
+    api_pid=$!
+    local health=(curl -fsS --max-time 2 http://127.0.0.1:18114/tongyan/api/v1/health)
+    for _ in $(seq 1 20); do
+        if "${health[@]}" -o "$scratch/logs/ready.json" 2>/dev/null; then
+            return
+        fi
+        if ! kill -0 "$api_pid" 2>/dev/null; then
+            break
+        fi
+        sleep 1
+    done
+    printf 'Rehearsal API did not become ready. See %s.log.\n' "$1" >&2
+    return 1
+}
+
+start_api api-http
 printf 'Rehearsal health: '
 cat "$scratch/logs/ready.json"
 printf '\n'
@@ -122,3 +132,70 @@ runuser -u nobody --preserve-environment -- createdb tongyan_restored_cloud
 restore=(pg_restore --exit-on-error --single-transaction --no-owner --no-acl --dbname=tongyan_restored_cloud "$backup")
 runuser -u nobody --preserve-environment -- "${restore[@]}"
 runuser -u nobody --preserve-environment -- "$py" ../scripts/check_restore.py "$PGDATABASE" tongyan_restored_cloud
+
+# Rerun the pilot flow with a real HTTPS reverse proxy. Bind only to loopback.
+stop_api
+export APP_ORIGIN=https://127.0.0.1:18443
+start_api api-https
+
+mkdir "$scratch/proxy"
+cat >"$scratch/proxy/tls.cnf" <<'EOF'
+[req]
+prompt = no
+distinguished_name = name
+x509_extensions = extensions
+[name]
+CN = Tongyan loopback rehearsal
+[extensions]
+basicConstraints = critical,CA:TRUE
+keyUsage = critical,keyCertSign,digitalSignature,keyEncipherment
+subjectKeyIdentifier = hash
+subjectAltName = IP:127.0.0.1
+EOF
+tls_args=(req -x509 -newkey rsa:2048 -nodes -days 1 -config "$scratch/proxy/tls.cnf"
+          -keyout "$scratch/proxy/test-key.pem" -out "$scratch/proxy/test-cert.pem")
+openssl "${tls_args[@]}" 2>"$scratch/logs/tls.log"
+chmod 0600 "$scratch/proxy/test-key.pem"
+
+export TONGYAN_SMOKE_BASIC_USER=pilot
+export TONGYAN_SMOKE_BASIC_PASSWORD
+TONGYAN_SMOKE_BASIC_PASSWORD=$("$py" -c 'import secrets; print(secrets.token_urlsafe(28))')
+basic_hash=$(printf '%s\n' "$TONGYAN_SMOKE_BASIC_PASSWORD" | openssl passwd -apr1 -stdin)
+printf '%s:%s\n' "$TONGYAN_SMOKE_BASIC_USER" "$basic_hash" >"$scratch/proxy/users.htpasswd"
+chown root:nogroup "$scratch/proxy/users.htpasswd"
+chmod 0640 "$scratch/proxy/users.htpasswd"
+route_edits=(-e "s#/etc/nginx/tongyan-pilot.htpasswd#$scratch/proxy/users.htpasswd#"
+             -e 's#127.0.0.1:8014#127.0.0.1:18114#')
+sed "${route_edits[@]}" ../deploy/pilot/nginx-api.conf >"$scratch/proxy/route.conf"
+
+cat >"$scratch/proxy/nginx.conf" <<EOF
+daemon off;
+user nobody nogroup;
+worker_processes 1;
+pid $scratch/logs/nginx.pid;
+events { worker_connections 256; }
+http {
+    access_log off;
+    client_body_temp_path $scratch/run/client;
+    proxy_temp_path $scratch/run/proxy;
+    fastcgi_temp_path $scratch/run/fastcgi;
+    uwsgi_temp_path $scratch/run/uwsgi;
+    scgi_temp_path $scratch/run/scgi;
+    server {
+        listen 127.0.0.1:18443 ssl;
+        server_name 127.0.0.1;
+        ssl_certificate $scratch/proxy/test-cert.pem;
+        ssl_certificate_key $scratch/proxy/test-key.pem;
+        include $scratch/proxy/route.conf;
+    }
+}
+EOF
+nginx_args=(-p "$scratch/proxy/" -c nginx.conf -e "$scratch/logs/nginx.log")
+nginx "${nginx_args[@]}" -t
+nginx "${nginx_args[@]}" &
+nginx_pid=$!
+
+export TONGYAN_SMOKE_OWNER_CODE TONGYAN_SMOKE_STUDENT_CODE
+TONGYAN_SMOKE_OWNER_CODE=$(runuser -u nobody --preserve-environment -- "$py" -m app.invites)
+TONGYAN_SMOKE_STUDENT_CODE=$(runuser -u nobody --preserve-environment -- "$py" -m app.invites)
+"$py" ../scripts/check_pilot_proxy.py "$APP_ORIGIN" --ca "$scratch/proxy/test-cert.pem"
