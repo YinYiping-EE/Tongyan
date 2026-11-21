@@ -1,10 +1,14 @@
-"""Build a clean static release with Python 3 standard library only."""
+"""Build the static prototype, with an optional compiled catalog client."""
+import argparse
 from pathlib import Path
 from datetime import datetime, timezone
 from html.parser import HTMLParser
 from urllib.parse import urlsplit, unquote
 import hashlib
 import json
+import re
+import subprocess
+from tempfile import TemporaryDirectory
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -16,6 +20,10 @@ FILES = ['index.html', 'clubs.html', 'library.html', 'styles.css',
          'publish.html', 'team.html', 'work.js', 'store.js', 'work.css']
 
 class Links(HTMLParser):
+    def __init__(self, files):
+        super().__init__()
+        self.files = files
+
     def handle_starttag(self, tag, attrs):
         for key, value in attrs:
             if key not in ('src', 'href') or not value:
@@ -24,27 +32,50 @@ class Links(HTMLParser):
             if url.scheme or url.netloc or not url.path:
                 continue
             target = (ROOT / unquote(url.path)).resolve()
-            if not target.is_relative_to(ROOT) or target.relative_to(ROOT).as_posix() not in FILES:
+            if not target.is_relative_to(ROOT) or target.relative_to(ROOT).as_posix() not in self.files:
                 raise ValueError(f'Unpackaged local resource: {value}')
 
-def main():
+def add_live_catalog(contents, compiler):
+    source = ROOT / 'integration/tongyan-client'
+    module = ROOT / 'integration/live-catalog/catalog.js'
+    with TemporaryDirectory() as staging:
+        subprocess.run(['node', str(compiler), '-p', str(source / 'tsconfig.json'),
+                        '--outDir', staging], check=True)
+        client = (Path(staging) / 'client.js').read_bytes()
+    client_digest = hashlib.sha256(client).hexdigest()[:12]
+    contents['catalog-client.js'] = client
+    contents['catalog.js'] = module.read_bytes().replace(
+        b'./catalog-client.js', f'./catalog-client.js?v={client_digest}'.encode()
+    )
+    html = contents['projects.html'].decode('utf-8')
+    html, count = re.subn(r'<script defer src="\./(?:data|store|work)\.js\?v=[a-z0-9-]+"></script>', '', html)
+    if count != 3 or html.count('</head>') != 1:
+        raise ValueError('Could not identify the original project directory script tags.')
+    html = html.replace('</head>', '<script type="module" src="./catalog.js?v=live"></script></head>')
+    html = html.replace('交互原型 · 示例数据', '项目库 · 同研')
+    contents['projects.html'] = html.encode('utf-8')
+
+
+def main(live_catalog=False, compiler=None):
     contents = {name: (ROOT / name).read_bytes() for name in FILES}
-    for name in FILES:
+    if live_catalog:
+        add_live_catalog(contents, compiler or ROOT / 'frontend/node_modules/typescript/bin/tsc')
+    for name in contents:
         if name.endswith('.html'):
             html = contents[name].decode('utf-8')
             # Refresh cache keys in release HTML without changing source files.
-            import re
-            for asset in FILES:
+            for asset in contents:
                 if asset.endswith(('.css', '.js')):
                     digest = hashlib.sha256(contents[asset]).hexdigest()[:12]
                     html = re.sub(re.escape(asset) + r'\?v=[a-z0-9-]+', asset + '?v=' + digest, html)
-            Links().feed(html)
+            Links(contents).feed(html)
             contents[name] = html.encode('utf-8')
     manifest = {'builtAt': datetime.now(timezone.utc).isoformat(),
                 'files': {n: hashlib.sha256(v).hexdigest() for n, v in contents.items()}}
     output = ROOT / 'dist'
     output.mkdir(exist_ok=True)
-    archive = output / 'tongyan-static.zip'
+    archive_name = 'tongyan-live-catalog.zip' if live_catalog else 'tongyan-static.zip'
+    archive = output / archive_name
     with zipfile.ZipFile(archive, 'w', zipfile.ZIP_DEFLATED) as package:
         for name, data in contents.items():
             package.writestr('site/' + name, data)
@@ -54,4 +85,8 @@ def main():
     print(f'Validated {len(contents)} site files. Release: {archive}')
 
 if __name__ == '__main__':
-    main()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--live-catalog', action='store_true', help='Build a separate server-backed catalog release')
+    parser.add_argument('--tsc', type=Path, help='Path to the TypeScript compiler for the live catalog')
+    args = parser.parse_args()
+    main(args.live_catalog, args.tsc)

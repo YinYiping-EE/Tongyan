@@ -1,0 +1,198 @@
+import { createTongyanClient, TongyanApiError } from './catalog-client.js'
+
+const api = createTongyanClient()
+const root = document.querySelector('#work-root')
+const i18n = window.TongyanI18n
+const params = new URLSearchParams(location.search)
+const t = (zh, en) => i18n.language === 'en' ? en : zh
+
+const directions = {
+  ai: ['人工智能', 'Artificial intelligence'],
+  web: ['软件与 Web', 'Software & Web'],
+  hardware: ['嵌入式与硬件', 'Embedded systems'],
+}
+const direction = (value) => Object.hasOwn(directions, value) ? t(...directions[value]) : value
+const hours = ['4', '6', '8', '12']
+const projectId = params.get('project')
+const page = Number(params.get('page')) || 1
+const pageNumber = Number.isInteger(page) && page >= 1 && page <= 100000 ? page : 1
+const filter = {
+  q: (params.get('q') ?? '').trim().slice(0, 100),
+  direction: Object.hasOwn(directions, params.get('direction')) ? params.get('direction') : '',
+  max_hours: hours.includes(params.get('max_hours')) ? params.get('max_hours') : '',
+  beginners: params.get('beginners') === '1',
+}
+let result
+let failure
+
+function escape(value) {
+  return String(value ?? '').replace(/[&<>"']/g, (character) => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
+  })[character])
+}
+
+function directoryLink(changes = {}) {
+  const query = new URLSearchParams()
+  for (const [key, value] of Object.entries({
+    ...filter, beginners: filter.beginners ? '1' : '', page: pageNumber, ...changes, lang: i18n.language,
+  })) {
+    if (value && !(key === 'page' && value === 1)) query.set(key, value)
+  }
+  return escape('./projects.html?' + query)
+}
+
+function date(value) {
+  return escape(new Intl.DateTimeFormat(t('zh-CN', 'en-GB'), {
+    timeZone: 'Asia/Shanghai', dateStyle: 'medium', timeStyle: 'short',
+  }).format(new Date(value)))
+}
+
+function roleSummary(role) {
+  const admission = role.accepts_beginners ? t('接收新手', 'Beginners welcome') : t('要求相关基础', 'Prior knowledge required')
+  const availability = role.is_open
+    ? t(`剩余 ${role.remaining_capacity} 个名额`, `${role.remaining_capacity} places left`)
+    : t('岗位已关闭', 'Role closed')
+  return `${role.min_hours} ${t('小时 / 周', 'hours / week')} · ${admission} · ${availability}`
+}
+
+function listCard(project) {
+  return `<article class="project-card">
+    <p class="project-category">${escape(direction(project.direction))} · ${escape(project.category)}</p>
+    <h2>${escape(project.title)}</h2>
+    <p class="project-description">${escape(project.goal)}</p>
+    <ul class="plain-list">${project.roles.map((role) => `<li><strong>${escape(role.name)}</strong>
+      <span class="work-note"> · ${roleSummary(role)}</span></li>`).join('')}</ul>
+    <p class="work-muted">${t('招募截止', 'Application deadline')} · ${date(project.deadline)}</p>
+    <div class="form-actions"><a class="primary-button" href="${directoryLink({ project: project.id })}"
+      aria-label="${t('查看项目详情', 'View project details')} · ${escape(project.title)}">${t('查看项目详情', 'View project details')}</a></div>
+  </article>`
+}
+
+function renderFilters(draft) {
+  return `<form class="directory-filters" id="catalog-filters" method="get" action="./projects.html">
+    <input type="hidden" name="lang" value="${i18n.language}">
+    <label class="directory-search"><span class="sr-only">${t('搜索项目', 'Search projects')}</span>
+      <input type="search" name="q" value="${escape(draft.q)}" maxlength="100" placeholder="${t('搜索项目名称或目标', 'Search by project name or goal')}">
+    </label>
+    <label class="field"><span class="sr-only">${t('项目方向', 'Project focus')}</span>
+      <select name="direction">
+        <option value="">${t('全部方向', 'All focuses')}</option>
+        ${Object.entries(directions).map(([value, label]) => `<option value="${value}" ${draft.direction === value ? 'selected' : ''}>${t(...label)}</option>`).join('')}
+      </select>
+    </label>
+    <label class="field"><span class="sr-only">${t('每周可投入时间', 'Weekly availability')}</span>
+      <select name="max_hours">
+        <option value="">${t('不限投入时间', 'Any time commitment')}</option>
+        ${hours.map((value) => `<option value="${value}" ${draft.max_hours === value ? 'selected' : ''}>${t(`不超过 ${value} 小时`, `Up to ${value} hours`)}</option>`).join('')}
+      </select>
+    </label>
+    <label class="check-option"><input type="checkbox" name="beginners" value="1" ${draft.beginners ? 'checked' : ''}>
+      ${t('只看接收新手的岗位', 'Beginners welcome only')}
+    </label>
+    <button class="primary-button" type="submit">${t('筛选', 'Filter')}</button>
+  </form>`
+}
+
+function renderList(draft) {
+  const filters = renderFilters(draft)
+  if (!result) return filters + renderStatus()
+  const items = result.items
+  const pagination = pageNumber > 1 || result.has_more ? `<nav class="work-shortcuts" aria-label="${t('项目分页', 'Project pages')}">
+    ${pageNumber > 1 ? `<a class="secondary-button" href="${directoryLink({ page: pageNumber - 1 })}">${t('上一页', 'Previous page')}</a>` : ''}
+    <span class="work-note">${t(`第 ${pageNumber} 页`, `Page ${pageNumber}`)}</span>
+    ${result.has_more && pageNumber < 100000 ? `<a class="secondary-button" href="${directoryLink({ page: pageNumber + 1 })}">${t('下一页', 'Next page')}</a>` : ''}
+  </nav>` : ''
+  const content = items.length
+    ? `<div class="project-grid">${items.map(listCard).join('')}</div>`
+    : `<section class="work-panel work-empty"><h2>${t('没有符合条件的项目', 'No matching projects')}</h2>
+      <a href="./projects.html?lang=${i18n.language}" class="secondary-button">${t('重置筛选', 'Reset filters')}</a></section>`
+  return filters + content + pagination
+}
+
+function renderDetail() {
+  const back = `<a class="secondary-button" href="${directoryLink()}">${t('返回项目库', 'Back to projects')}</a>`
+  if (!result) return back + renderStatus()
+  const project = result
+  const stillRecruiting = project.status === 'published'
+    && Date.parse(project.deadline) > Date.now()
+    && project.roles.some((role) => role.is_open && role.remaining_capacity > 0)
+  return `<section class="work-panel">
+    <header>
+      <p class="work-note">${escape(direction(project.direction))} · ${escape(project.category)}</p>
+      <span class="work-status ${stillRecruiting ? 'published' : 'ended'}">${stillRecruiting
+        ? t('招募中', 'Recruiting') : t('当前不招募', 'Recruitment closed')}</span>
+    </header>
+    <h2>${t('项目目标', 'Project goal')}</h2><p>${escape(project.goal)}</p>
+    <h2>${t('预期成果', 'Expected outcome')}</h2><p>${escape(project.expected_output)}</p>
+    <p class="work-note">${t('项目周期', 'Project dates')} · ${date(project.starts_at)} – ${date(project.ends_at)}</p>
+    <p class="work-note">${t('招募截止（北京时间）', 'Application deadline (China time)')} · ${date(project.deadline)}</p>
+  </section>
+  <h2>${t('招募岗位', 'Recruiting roles')}</h2>
+  <div class="project-grid">
+    ${project.roles.map((role) => `<section class="work-panel">
+      <h3>${escape(role.name)}</h3><p class="work-note">${roleSummary(role)}</p>
+      <p><strong>${t('所需基础', 'Prerequisites')}</strong> · ${escape(role.prerequisites)}</p>
+      <p><strong>${t('岗位职责', 'Responsibilities')}</strong> · ${escape(role.responsibilities)}</p>
+      ${role.required_skills.length ? `<p><strong>${t('技能', 'Skills')}</strong> · ${escape(role.required_skills.join(' / '))}</p>` : ''}
+    </section>`).join('')}
+  </div>${back}`
+}
+
+function renderStatus() {
+  if (!failure) return `<p class="work-note" role="status">${t('正在读取项目…', 'Loading projects…')}</p>`
+  if (failure === 'not-found') {
+    return `<p class="work-feedback error" role="alert">${t('找不到这个项目。', 'This project is unavailable.')}</p>`
+  }
+  return `<p class="work-feedback error" role="alert">${t('暂时无法读取项目，请重试。', 'Projects are temporarily unavailable. Try again.')}</p>
+    <button class="secondary-button" type="button" data-retry>${t('重试', 'Retry')}</button>`
+}
+
+function render() {
+  const form = root.querySelector('#catalog-filters')
+  const draft = form ? Object.fromEntries(new FormData(form)) : filter
+  const heading = projectId !== null
+    ? result?.title ?? t('项目详情', 'Project details')
+    : t('项目库', 'Project directory')
+  document.title = `${heading} · 同研 Tongyan`
+  root.innerHTML = `<div class="work-heading"><h1>${escape(heading)}</h1></div>`
+    + (projectId !== null ? renderDetail() : renderList(draft))
+}
+
+function labelWorkspace() {
+  const link = document.querySelector('.workspace-link')
+  const label = t('演示工作台', 'Demo workspace')
+  link.setAttribute('aria-label', label)
+  link.querySelector('span').textContent = label
+}
+
+async function load() {
+  failure = null
+  render()
+  try {
+    if (projectId === null) {
+      result = await api.projects.list({
+        ...filter, max_hours: filter.max_hours ? Number(filter.max_hours) : undefined, page: pageNumber,
+      })
+    } else if (/^\d{1,15}$/.test(projectId) && Number(projectId) > 0) {
+      result = await api.projects.details(Number(projectId))
+    } else {
+      failure = 'not-found'
+    }
+  } catch (error) {
+    failure = error instanceof TongyanApiError && error.status === 404 && projectId !== null
+      ? 'not-found' : 'unavailable'
+  }
+  render()
+}
+
+i18n.init()
+root.style.overflowWrap = 'anywhere'
+labelWorkspace()
+document.addEventListener('tongyan:languagechange', () => {
+  labelWorkspace()
+  render()
+})
+root.addEventListener('click', (event) => {
+  if (event.target.closest('[data-retry]')) load()
+})
+load()
