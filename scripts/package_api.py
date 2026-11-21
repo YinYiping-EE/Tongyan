@@ -4,9 +4,24 @@ from datetime import datetime, timezone
 from hashlib import sha256
 import json
 from pathlib import Path
+import subprocess
 from zipfile import ZipFile, ZIP_DEFLATED
 
 ROOT = Path(__file__).resolve().parents[1]
+PILOT_FILES = (
+    "check-host.sh", "nginx-api.conf", "rehearse-ubuntu.sh", "stage_release.py",
+    "tongyan-pilot.service", "tongyan-pilot-backup.service", "tongyan-pilot-backup.timer",
+)
+
+
+def git_source():
+    def read(*args):
+        return subprocess.check_output(["git",*args],cwd=ROOT,text=True,stderr=subprocess.DEVNULL).strip()
+
+    try:
+        return {"commit":read("rev-parse","HEAD"),"dirty":bool(read("status","--porcelain"))}
+    except (OSError,subprocess.CalledProcessError):
+        return None
 
 
 def build(rehearsal=False):
@@ -18,17 +33,19 @@ def build(rehearsal=False):
         "scripts/benchmark_catalog.py", "scripts/check_restore.py", "scripts/check_pilot_proxy.py",
         "scripts/pull_backup.py",
     ]
-    for directory, pattern in (("backend/app","*.py"),("backend/migrations/versions","*.py"),("deploy/pilot","*")):
+    files.extend(f"deploy/pilot/{name}" for name in PILOT_FILES)
+    for directory, pattern in (("backend/app","*.py"),("backend/migrations/versions","*.py")):
         files.extend(path.relative_to(ROOT).as_posix() for path in (ROOT/directory).glob(pattern) if path.is_file())
     if rehearsal:
         files.append("scripts/w1_scenario.py")
         files.extend(path.relative_to(ROOT).as_posix() for path in (ROOT/"backend/tests").glob("test_*.py"))
     entries = {name:(ROOT/name).read_bytes() for name in sorted(files)}
     stamp = datetime.now(timezone.utc)
-    manifest = {"created_at":stamp.isoformat(),"files":{name:sha256(body).hexdigest() for name,body in entries.items()}}
     output = ROOT/"dist"
     output.mkdir(exist_ok=True)
     kind = "rehearsal" if rehearsal else "pilot"
+    manifest = {"created_at":stamp.isoformat(),"kind":kind,"source":git_source(),
+                "files":{name:sha256(body).hexdigest() for name,body in entries.items()}}
     archive = output/f"tongyan-{kind}-api-{stamp.strftime('%Y%m%dT%H%M%S%fZ')}.zip"
     with ZipFile(archive,"w",ZIP_DEFLATED) as package:
         for name,body in entries.items():

@@ -3,7 +3,7 @@
 set -euo pipefail
 
 missing=0
-for command in python3 nginx psql pg_dump pg_restore unzip htpasswd curl; do
+for command in python3 nginx psql pg_dump pg_restore htpasswd curl; do
     if ! command -v "$command" >/dev/null; then
         printf 'Missing command: %s\n' "$command"
         missing=1
