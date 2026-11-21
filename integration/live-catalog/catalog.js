@@ -1,16 +1,8 @@
-import { createTongyanClient, TongyanApiError } from './catalog-client.js'
+import { TongyanApiError } from './catalog-client.js'
+import { api, directions, escape, i18n, isUnauthorized, linkTo, requestError, showMessage, t } from './live-ui.js'
 
-const api = createTongyanClient()
 const root = document.querySelector('#work-root')
-const i18n = window.TongyanI18n
 const params = new URLSearchParams(location.search)
-const t = (zh, en) => i18n.language === 'en' ? en : zh
-
-const directions = {
-  ai: ['人工智能', 'Artificial intelligence'],
-  web: ['软件与 Web', 'Software & Web'],
-  hardware: ['嵌入式与硬件', 'Embedded systems'],
-}
 const direction = (value) => Object.hasOwn(directions, value) ? t(...directions[value]) : value
 const hours = ['4', '6', '8', '12']
 const projectId = params.get('project')
@@ -24,12 +16,11 @@ const filter = {
 }
 let result
 let failure
-
-function escape(value) {
-  return String(value ?? '').replace(/[&<>"']/g, (character) => ({
-    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
-  })[character])
-}
+let favorites = new Set()
+let favoritesLoading = true
+let favoritesUnavailable = false
+let saving = false
+let notice = null
 
 function directoryLink(changes = {}) {
   const query = new URLSearchParams()
@@ -64,7 +55,8 @@ function listCard(project) {
       <span class="work-note"> · ${roleSummary(role)}</span></li>`).join('')}</ul>
     <p class="work-muted">${t('招募截止', 'Application deadline')} · ${date(project.deadline)}</p>
     <div class="form-actions"><a class="primary-button" href="${directoryLink({ project: project.id })}"
-      aria-label="${t('查看项目详情', 'View project details')} · ${escape(project.title)}">${t('查看项目详情', 'View project details')}</a></div>
+      aria-label="${t('查看项目详情', 'View project details')} · ${escape(project.title)}">${t('查看项目详情', 'View project details')}</a>
+      ${favoriteAction(project)}</div>
   </article>`
 }
 
@@ -135,7 +127,19 @@ function renderDetail() {
       <p><strong>${t('岗位职责', 'Responsibilities')}</strong> · ${escape(role.responsibilities)}</p>
       ${role.required_skills.length ? `<p><strong>${t('技能', 'Skills')}</strong> · ${escape(role.required_skills.join(' / '))}</p>` : ''}
     </section>`).join('')}
-  </div>${back}`
+  </div><div class="work-shortcuts">${back}${favoriteAction(project)}</div>`
+}
+
+function favoriteAction(project) {
+  if (favoritesLoading || favoritesUnavailable) return ''
+  if (!api.auth.account()) {
+    const address = linkTo('workspace.html', { return: location.pathname + location.search })
+    return `<a class="secondary-button" href="${escape(address)}">${t('登录后收藏', 'Sign in to save')}</a>`
+  }
+  const saved = favorites.has(project.id)
+  const label = saved ? t('取消收藏', 'Remove saved project') : t('收藏', 'Save project')
+  return `<button type="button" class="secondary-button" data-favorite="${project.id}" ${saving ? 'disabled' : ''}
+    aria-label="${label} · ${escape(project.title)}">${label}</button>`
 }
 
 function renderStatus() {
@@ -150,19 +154,71 @@ function renderStatus() {
 function render() {
   const form = root.querySelector('#catalog-filters')
   const draft = form ? Object.fromEntries(new FormData(form)) : filter
+  const active = form?.contains(document.activeElement) ? document.activeElement : null
   const heading = projectId !== null
     ? result?.title ?? t('项目详情', 'Project details')
     : t('项目库', 'Project directory')
   document.title = `${heading} · 同研 Tongyan`
-  root.innerHTML = `<div class="work-heading"><h1>${escape(heading)}</h1></div>`
+  root.innerHTML = `<div class="work-heading"><h1>${escape(heading)}</h1></div>
+    <div class="work-feedback" id="catalog-feedback" role="status"></div>
+    ${favoritesUnavailable ? `<p class="work-note">${t('暂时无法读取收藏。', 'Saved projects are temporarily unavailable.')}
+      <button type="button" class="text-button" data-retry-favorites>${t('重试读取收藏', 'Retry saved projects')}</button></p>` : ''}`
     + (projectId !== null ? renderDetail() : renderList(draft))
+  if (notice) showMessage(root.querySelector('#catalog-feedback'), notice.text, notice.error)
+  const control = active && root.querySelector('#catalog-filters')?.elements[active.name]
+  if (control) {
+    control.focus({ preventScroll: true })
+    if (active.type === 'search') control.setSelectionRange(active.selectionStart, active.selectionEnd)
+  }
 }
 
-function labelWorkspace() {
-  const link = document.querySelector('.workspace-link')
-  const label = t('演示工作台', 'Demo workspace')
-  link.setAttribute('aria-label', label)
-  link.querySelector('span').textContent = label
+async function loadFavorites() {
+  favoritesLoading = true
+  favoritesUnavailable = false
+  favorites = new Set()
+  render()
+  try {
+    if (await api.auth.restoreSession()) {
+      const { items } = await api.favorites.list()
+      favorites = new Set(items.map((item) => item.project_id))
+    }
+  } catch (error) {
+    favoritesUnavailable = !isUnauthorized(error)
+  } finally {
+    favoritesLoading = false
+    render()
+  }
+}
+
+async function toggleFavorite(id) {
+  if (saving || !api.auth.account()) return
+  const saved = favorites.has(id)
+  saving = true
+  notice = null
+  render()
+  try {
+    if (saved) {
+      await api.favorites.remove(id)
+      favorites.delete(id)
+      notice = { text: t('已取消收藏。', 'Removed from saved projects.') }
+    } else {
+      await api.favorites.add(id)
+      favorites.add(id)
+      notice = { text: t('已收藏，可在工作台查看。', 'Saved. You can find it in your workspace.') }
+    }
+  } catch (error) {
+    if (isUnauthorized(error)) {
+      favorites.clear()
+      notice = { text: t('登录已失效，请重新登录。', 'Your session ended. Sign in again.'), error: true }
+    } else {
+      const fallback = t('无法更新收藏，请重试。', 'Could not update saved projects. Try again.')
+      notice = { text: requestError(error, fallback), error: true }
+    }
+  } finally {
+    saving = false
+    render()
+    root.querySelector(`[data-favorite="${id}"]`)?.focus()
+  }
 }
 
 async function load() {
@@ -187,12 +243,13 @@ async function load() {
 
 i18n.init()
 root.style.overflowWrap = 'anywhere'
-labelWorkspace()
-document.addEventListener('tongyan:languagechange', () => {
-  labelWorkspace()
-  render()
-})
+document.addEventListener('tongyan:languagechange', render)
+window.addEventListener('pageshow', (event) => { if (event.persisted) location.reload() })
 root.addEventListener('click', (event) => {
   if (event.target.closest('[data-retry]')) load()
+  if (event.target.closest('[data-retry-favorites]')) loadFavorites()
+  const favorite = event.target.closest('[data-favorite]')
+  if (favorite) toggleFavorite(Number(favorite.dataset.favorite))
 })
 load()
+loadFavorites()

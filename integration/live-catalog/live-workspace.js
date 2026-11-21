@@ -1,0 +1,312 @@
+import { api, directions, escape, i18n, isUnauthorized, linkTo, requestError, showMessage, t } from './live-ui.js'
+
+const root = document.querySelector('#work-root')
+const params = new URLSearchParams(location.search)
+const tab = params.get('tab') === 'profile' ? 'profile' : 'saved'
+let mode = params.get('mode') === 'register' ? 'register' : 'login'
+let ready = false
+let loadFailed = false
+let saving = false
+let profile = null
+let favorites = []
+let notice = null
+
+function returnAddress() {
+  const value = params.get('return')
+  if (!value) return null
+  try {
+    const address = new URL(value, location.href)
+    if (address.origin !== location.origin || address.username || address.password ||
+        address.pathname !== new URL('./projects.html', location.href).pathname) return null
+    address.searchParams.set('lang', i18n.language)
+    return address.pathname + address.search
+  } catch {
+    return null
+  }
+}
+
+function workspaceLink(options) {
+  const back = returnAddress()
+  return escape(linkTo('workspace.html', back ? { ...options, return: back } : options))
+}
+
+function authForm(draft) {
+  const register = mode === 'register'
+  const action = register ? t('注册账号', 'Create account') : t('登录', 'Sign in')
+  const alternate = register ? t('已有账号，去登录', 'Already have an account? Sign in') : t('使用邀请码注册', 'Register with an invitation')
+  return `<form class="work-panel work-form work-single" method="post" data-form="${mode}">
+    <fieldset ${saving ? 'disabled' : ''}>
+      <div class="form-grid">
+        <label class="field wide">${t('用户名', 'Username')}
+          <input name="username" required minlength="6" maxlength="24" pattern="[A-Za-z0-9_]{6,24}"
+            value="${escape(draft.username)}" autocomplete="username" autocapitalize="none">
+          ${register ? `<small>${t('6–24 个字母、数字或下划线。', 'Use 6–24 letters, digits, or underscores.')}</small>` : ''}
+        </label>
+        <label class="field wide">${t('密码', 'Password')}
+          <input type="password" name="password" required minlength="8" maxlength="64"
+            autocomplete="${register ? 'new-password' : 'current-password'}">
+          ${register ? `<small>${t('8–64 个字符，至少包含字母和数字。', 'Use 8–64 characters, including letters and digits.')}</small>` : ''}
+        </label>
+        ${register ? `<label class="field wide">${t('邀请码', 'Invitation code')}
+          <input name="invite_code" required minlength="8" maxlength="128" autocapitalize="none" spellcheck="false">
+        </label>` : ''}
+      </div>
+      <div class="form-actions">
+        <button class="primary-button" type="submit">${saving ? t('正在提交…', 'Submitting…') : action}</button>
+        <a class="secondary-button" href="${workspaceLink({ tab, mode: register ? 'login' : 'register' })}">${alternate}</a>
+      </div>
+    </fieldset>
+  </form>`
+}
+
+function profileForm(draft) {
+  const interest = draft.interest ?? profile?.interest ?? ''
+  const directionOptions = Object.entries(directions)
+  if (interest && !Object.hasOwn(directions, interest)) directionOptions.push([interest, [interest, interest]])
+  return `<form class="work-panel work-form" method="post" data-form="profile">
+    <fieldset ${saving ? 'disabled' : ''}>
+      <div class="form-grid">
+        <label class="field">${t('称呼', 'Display name')}
+          <input name="display_name" required maxlength="30" value="${escape(draft.display_name ?? profile?.display_name)}">
+        </label>
+        <label class="field">${t('项目方向', 'Project focus')}
+          <select name="interest" required>
+            <option value="">${t('选择方向', 'Choose a focus')}</option>
+            ${directionOptions.map(([value, label]) => `<option value="${escape(value)}" ${interest === value ? 'selected' : ''}>
+              ${escape(t(...label))}</option>`).join('')}
+          </select>
+        </label>
+        <label class="field">${t('每周可投入时间（小时）', 'Available hours per week')}
+          <input type="number" name="weekly_hours" required min="0.5" max="40" step="any" value="${escape(draft.weekly_hours ?? profile?.weekly_hours)}">
+        </label>
+        <label class="field">${t('已有技能', 'Skills')}
+          <input name="skills" required value="${escape(draft.skills ?? profile?.skills.join(', '))}">
+          <small>${t('填写 1–30 项，以逗号分隔，例如 Python, Git。', 'Enter 1–30 skills separated by commas, e.g. Python, Git.')}</small>
+        </label>
+        <label class="field wide">${t('感兴趣的岗位', 'Preferred roles')}
+          <input name="preferred_roles" value="${escape(draft.preferred_roles ?? profile?.preferred_roles.join(', '))}">
+          <small>${t('选填，最多 12 项，以逗号分隔。', 'Optional. Enter up to 12 roles separated by commas.')}</small>
+        </label>
+        <label class="field wide">${t('相关经历', 'Relevant experience')}
+          <textarea name="experience" maxlength="2000">${escape(draft.experience ?? profile?.experience)}</textarea>
+        </label>
+      </div>
+      <div class="form-actions">
+        <button class="primary-button" type="submit">${saving ? t('正在保存…', 'Saving…') : t('保存资料', 'Save profile')}</button>
+      </div>
+    </fieldset>
+  </form>`
+}
+
+function savedProjects() {
+  const statuses = {
+    published: ['招募中', 'Recruiting'], paused: ['暂停招募', 'Recruitment paused'],
+    ended: ['已结束', 'Recruitment ended'], closed: ['已截止', 'Deadline passed'],
+    full: ['名额已满', 'No places left'], unavailable: ['已失效', 'Unavailable'],
+  }
+  if (!favorites.length) return `<section class="work-panel work-empty">
+    <h2>${t('还没有收藏的项目', 'No saved projects yet')}</h2>
+    <a href="${escape(linkTo('projects.html'))}" class="secondary-button">${t('浏览项目库', 'Browse projects')}</a>
+  </section>`
+
+  return `<section class="work-panel work-list" aria-label="${t('收藏列表', 'Saved projects list')}">
+    ${favorites.map((item) => `<article class="work-row">
+      <div class="row-content">
+        <h3>${escape(item.title ?? t('项目已下架', 'Project removed'))}</h3>
+        <span class="work-status ${item.status === 'published' ? 'published' : ''}">${t(...statuses[item.status])}</span>
+      </div>
+      <div class="row-actions">
+        ${item.status !== 'unavailable' ? `<a href="${escape(linkTo('projects.html', { project: item.project_id }))}" class="secondary-button">${t('查看详情', 'View details')}</a>` : ''}
+        <button class="text-button" type="button" data-remove="${item.project_id}" ${saving ? 'disabled' : ''}>
+          ${t('取消收藏', 'Remove saved project')}</button>
+      </div>
+    </article>`).join('')}
+  </section>`
+}
+
+function workBody(draft) {
+  const account = api.auth.account()
+  if (loadFailed) return `<button type="button" class="secondary-button" data-retry>${t('重试', 'Retry')}</button>`
+  if (!ready) return `<p class="work-note" role="status">${t('正在加载工作台…', 'Loading workspace…')}</p>`
+  if (!account) return authForm(draft)
+  return `<div class="work-layout">
+    <nav class="work-nav" aria-label="${t('工作台导航', 'Workspace navigation')}">
+      <a href="${workspaceLink({ tab: 'saved' })}" ${tab === 'saved' ? 'aria-current="page"' : ''}>${t('我的收藏', 'Saved projects')}</a>
+      <a href="${workspaceLink({ tab: 'profile' })}" ${tab === 'profile' ? 'aria-current="page"' : ''}>${t('个人资料', 'My profile')}</a>
+    </nav>
+    <div class="work-body">${tab === 'profile' ? profileForm(draft) : savedProjects()}</div>
+  </div>`
+}
+
+function render(keepDraft = true) {
+  const form = root.querySelector('form')
+  const draft = keepDraft && form ? Object.fromEntries(
+    Array.from(form.elements).filter((control) => control.name).map((control) => [control.name, control.value])
+  ) : {}
+  const account = ready ? api.auth.account() : null
+  const heading = !ready ? t('我的工作台', 'My workspace')
+    : account ? (tab === 'profile' ? t('个人资料', 'My profile') : t('我的收藏', 'Saved projects'))
+      : (mode === 'register' ? t('注册同研账号', 'Create a Tongyan account') : t('登录同研', 'Sign in to Tongyan'))
+  document.title = `${heading} · 同研 Tongyan`
+  root.innerHTML = `<div class="work-heading">
+    <div><h1>${heading}</h1>${account ? `<p class="work-note">${escape(account.username)}</p>` : ''}</div>
+    ${account ? `<button type="button" class="secondary-button" data-logout ${saving ? 'disabled' : ''}>${t('退出登录', 'Sign out')}</button>` : ''}
+  </div><div class="work-feedback" id="workspace-feedback" tabindex="-1" role="status"></div>${workBody(draft)}`
+  if (notice) showMessage(root.querySelector('#workspace-feedback'), notice.text, notice.error)
+  const newForm = root.querySelector('form')
+  if (newForm && form?.dataset.form === newForm.dataset.form) {
+    for (const field of ['password', 'invite_code']) {
+      if (Object.hasOwn(draft, field) && newForm.elements[field]) newForm.elements[field].value = draft[field]
+    }
+  }
+}
+
+function clearPrivateData() {
+  profile = null
+  favorites = []
+}
+
+async function load() {
+  ready = false
+  loadFailed = false
+  notice = null
+  clearPrivateData()
+  render(false)
+  try {
+    if (await api.auth.restoreSession()) {
+      if (tab === 'profile') profile = await api.profile.get()
+      else favorites = (await api.favorites.list()).items
+    }
+  } catch (error) {
+    if (!isUnauthorized(error)) {
+      loadFailed = true
+      notice = { text: t('暂时无法加载工作台，请重试。', 'The workspace is temporarily unavailable. Try again.'), error: true }
+    }
+  } finally {
+    ready = !loadFailed
+    render(false)
+  }
+}
+
+function tags(value, existing) {
+  if (existing && existing.join(', ') === value) return existing
+  return [...new Set(value.split(/[,，]+/).map((item) => item.trim()).filter(Boolean))]
+}
+
+function profileInput(values) {
+  const skills = tags(values.skills, profile?.skills)
+  const preferred_roles = tags(values.preferred_roles, profile?.preferred_roles)
+  if (!skills.length || skills.length > 30 || preferred_roles.length > 12 ||
+      [...skills, ...preferred_roles].some((tag) => tag.length > 100)) return null
+  return {
+    display_name: values.display_name.trim(), interest: values.interest,
+    skills, preferred_roles, weekly_hours: Number(values.weekly_hours), experience: values.experience.trim(),
+  }
+}
+
+async function submit(form) {
+  if (saving) return
+  const values = Object.fromEntries(new FormData(form))
+  const kind = form.dataset.form
+  const input = kind === 'profile' ? profileInput(values) : { username: values.username.trim(), password: values.password }
+  if (!input || (kind === 'profile' && !input.display_name)) {
+    notice = { text: t('请检查称呼和标签，每项标签最多 100 个字符。', 'Check your display name and tags. Each tag can have up to 100 characters.'), error: true }
+    render()
+    root.querySelector('#workspace-feedback').focus()
+    return
+  }
+
+  saving = true
+  const fields = form.querySelector('fieldset')
+  fields.disabled = true
+  notice = null
+  showMessage(root.querySelector('#workspace-feedback'), t('正在提交…', 'Submitting…'))
+  let keepDraft = true
+  try {
+    if (kind === 'register') {
+      await api.auth.register(input, values.invite_code.trim())
+      mode = 'login'
+      const address = new URL(location.href)
+      address.searchParams.delete('mode')
+      history.replaceState(null, '', address)
+      keepDraft = false
+      notice = { text: t('账号已注册，请登录。', 'Account created. Sign in to continue.') }
+    } else if (kind === 'login') {
+      await api.auth.login(input)
+      const back = returnAddress()
+      if (back) location.assign(back)
+      else await load()
+      return
+    } else {
+      profile = await api.profile.save(input)
+      keepDraft = false
+      notice = { text: t('资料已保存。', 'Profile saved.') }
+    }
+  } catch (error) {
+    if (kind === 'profile' && isUnauthorized(error)) {
+      clearPrivateData()
+      mode = 'login'
+      keepDraft = false
+      notice = { text: t('登录已失效，请重新登录。', 'Your session ended. Sign in again.'), error: true }
+    } else {
+      const fallback = kind === 'login' ? t('登录失败，请检查用户名和密码后重试。', 'Sign-in failed. Check your username and password.')
+        : t('提交失败，请核对输入后重试。', 'Could not submit. Check your entries and try again.')
+      notice = { text: requestError(error, fallback), error: true }
+    }
+  } finally {
+    saving = false
+    fields.disabled = false
+    if (notice || kind !== 'login') {
+      render(keepDraft)
+      if (kind === 'register' && !keepDraft) root.querySelector('[name="username"]').value = input.username
+      root.querySelector('#workspace-feedback').focus()
+    } else if (!returnAddress()) render(false)
+  }
+}
+
+async function updateAccountData(action, id) {
+  if (saving || !api.auth.account()) return
+  saving = true
+  notice = null
+  render()
+  try {
+    if (action === 'logout') {
+      await api.auth.logout()
+      clearPrivateData()
+      mode = 'login'
+      notice = { text: t('已退出登录。', 'Signed out.') }
+    } else {
+      await api.favorites.remove(id)
+      favorites = favorites.filter((item) => item.project_id !== id)
+      notice = { text: t('已取消收藏。', 'Removed from saved projects.') }
+    }
+  } catch (error) {
+    if (isUnauthorized(error)) {
+      clearPrivateData()
+      mode = 'login'
+      notice = { text: t('登录已失效，请重新登录。', 'Your session ended. Sign in again.'), error: true }
+    } else {
+      notice = { text: t('操作失败，请重试。', 'The action failed. Try again.'), error: true }
+    }
+  } finally {
+    saving = false
+    render()
+    root.querySelector('#workspace-feedback').focus()
+  }
+}
+
+i18n.init()
+root.style.overflowWrap = 'anywhere'
+document.addEventListener('tongyan:languagechange', () => render())
+window.addEventListener('pageshow', (event) => { if (event.persisted) location.reload() })
+root.addEventListener('submit', (event) => {
+  event.preventDefault()
+  submit(event.target)
+})
+root.addEventListener('click', (event) => {
+  if (event.target.closest('[data-retry]')) load()
+  if (event.target.closest('[data-logout]')) updateAccountData('logout')
+  const remove = event.target.closest('[data-remove]')
+  if (remove) updateAccountData('remove', Number(remove.dataset.remove))
+})
+load()

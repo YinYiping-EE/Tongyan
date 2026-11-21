@@ -37,23 +37,31 @@ class Links(HTMLParser):
 
 def add_live_catalog(contents, compiler):
     source = ROOT / 'integration/tongyan-client'
-    module = ROOT / 'integration/live-catalog/catalog.js'
     with TemporaryDirectory() as staging:
         subprocess.run(['node', str(compiler), '-p', str(source / 'tsconfig.json'),
                         '--outDir', staging], check=True)
-        client = (Path(staging) / 'client.js').read_bytes()
-    client_digest = hashlib.sha256(client).hexdigest()[:12]
-    contents['catalog-client.js'] = client
-    contents['catalog.js'] = module.read_bytes().replace(
-        b'./catalog-client.js', f'./catalog-client.js?v={client_digest}'.encode()
-    )
-    html = contents['projects.html'].decode('utf-8')
+        contents['catalog-client.js'] = (Path(staging) / 'client.js').read_bytes()
+    modules = ('live-ui.js', 'catalog.js', 'live-workspace.js')
+    imports = {'catalog-client.js': hashlib.sha256(contents['catalog-client.js']).hexdigest()[:12]}
+    for module in modules:
+        data = (ROOT / 'integration/live-catalog' / module).read_bytes()
+        for dependency, digest in imports.items():
+            path = f'./{dependency}'
+            data = data.replace(f"'{path}'".encode(), f"'{path}?v={digest}'".encode())
+        contents[module] = data
+        imports[module] = hashlib.sha256(data).hexdigest()[:12]
+    for page, module in (('projects.html', 'catalog.js'), ('workspace.html', 'live-workspace.js')):
+        contents[page] = switch_to_live_module(contents[page], page, module)
+
+
+def switch_to_live_module(content, page, module):
+    html = content.decode('utf-8')
     html, count = re.subn(r'<script defer src="\./(?:data|store|work)\.js\?v=[a-z0-9-]+"></script>', '', html)
     if count != 3 or html.count('</head>') != 1:
-        raise ValueError('Could not identify the original project directory script tags.')
-    html = html.replace('</head>', '<script type="module" src="./catalog.js?v=live"></script></head>')
-    html = html.replace('交互原型 · 示例数据', '项目库 · 同研')
-    contents['projects.html'] = html.encode('utf-8')
+        raise ValueError(f'Could not identify the original script tags in {page}.')
+    html = html.replace('</head>', f'<script type="module" src="./{module}?v=live"></script></head>')
+    html = html.replace('<span class="footer-demo">交互原型 · 示例数据</span>', '')
+    return html.encode('utf-8')
 
 
 def main(live_catalog=False, compiler=None):
