@@ -1,0 +1,140 @@
+"""Test the W3 workflows against migrated PostgreSQL."""
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timezone
+from threading import Barrier
+
+from sqlalchemy import text
+
+from test_w2 import PREFIX, account, engine, scenario
+
+
+def request(client, method, path, status=200, **kwargs):
+    response = client.request(method, PREFIX + path, **kwargs)
+    assert response.status_code == status, response.text
+    return response.json() if response.content else None
+
+
+def project(owner):
+    sample = scenario.build_scenario(datetime.now(timezone.utc))["projects"][0]
+    data = {k: v for k, v in sample.items() if k not in {"id", "status", "owner_id", "roles"}}
+    data["roles"] = [{k: v for k, v in role.items() if k != "id"} for role in sample["roles"]]
+    saved = request(owner, "POST", "/projects", 201, json=data)
+    request(owner, "POST", f"/projects/{saved['id']}/publish")
+    return saved["id"], saved["roles"][0]["id"]
+
+
+def profile(student):
+    return request(student, "PUT", "/me/profile", json={
+        "display_name": "联调学生", "skills": ["Python"], "interest": "ai", "weekly_hours": 4,
+    })
+
+
+def application_data(role_id):
+    return {"role_id": role_id, "intent": "我熟悉基础列表与循环，愿意每周投入四小时整理图像并参与标注复核。", "weekly_hours": 4}
+
+
+def submit(student, project_id, role_id):
+    return request(student, "POST", f"/projects/{project_id}/applications", 201, json=application_data(role_id))
+
+
+def invite(owner, application):
+    return request(owner, "POST", f"/applications/{application['id']}/invite")
+
+
+def test_profile_bookmark_and_team_formation():
+    owner, (student, creds), outsider = account(), account(return_credentials=True), account()
+    project_id, role_id = project(owner)
+    path = f"/projects/{project_id}"
+    assert request(student, "GET", "/me/profile") is None
+    assert request(student, "POST", path+"/applications", 409,
+                   json=application_data(role_id))["code"] == "PROFILE_REQUIRED"
+    profile(student)
+    for _ in range(2):
+        request(student, "PUT", f"/me/favorites/{project_id}", 204)
+    request(student, "POST", "/auth/logout", 204)
+    student.cookies.clear()
+    session = request(student, "POST", "/auth/login", json=creds)
+    student.headers["x-csrf-token"] = session["csrf"]
+    assert [item["project_id"] for item in request(student, "GET", "/me/favorites")["items"]] == [project_id]
+    assert request(outsider, "GET", "/me/favorites")["items"] == []
+
+    applied = submit(student, project_id, role_id)
+    repeat = request(student, "POST", path+"/applications", json=application_data(role_id))
+    assert repeat["id"] == applied["id"]
+    assert request(student, "GET", "/me/applications")["items"][0]["status"] == "pending_review"
+    assert request(owner, "GET", path+"/applications")["items"][0]["profile_snapshot"]["skills"] == ["Python"]
+    request(outsider, "GET", path+"/applications", 404)
+    request(outsider, "POST", f"/applications/{applied['id']}/invite", 404)
+    request(student, "GET", path+"/team", 404)
+    invitation = invite(owner, applied)
+    assert invite(owner, applied)["id"] == invitation["id"]
+    assert request(student, "GET", path)["roles"][0]["remaining_capacity"] == 1
+    assert request(student, "GET", "/me/applications")["items"][0]["status"] == "awaiting_confirmation"
+    accept = f"/invitations/{invitation['id']}/accept"
+    request(outsider, "POST", accept, 404)
+    joined = request(student, "POST", accept)
+    assert request(student, "POST", accept)["membership"]["id"] == joined["membership"]["id"]
+    assert request(student, "GET", "/me/applications")["items"][0]["status"] == "joined"
+    assert request(student, "GET", "/me/teams")["items"][0]["project_id"] == project_id
+    assert len(request(student, "GET", path+"/team")["members"]) == 2
+    roles = request(student, "GET", path)["roles"]
+    assert [role["remaining_capacity"] for role in roles] == [0, 1]
+    request(student, "DELETE", f"/me/favorites/{project_id}", 204)
+    assert request(student, "GET", "/me/favorites")["items"] == []
+
+
+def test_last_place_concurrent():
+    owner = account()
+    students = [account(), account()]
+    project_id, role_id = project(owner)
+    invitations = []
+    for student in students:
+        profile(student)
+        invitations.append(invite(owner, submit(student, project_id, role_id)))
+    barrier = Barrier(2)
+
+    def race(index):
+        barrier.wait(timeout=10)
+        return students[index].post(PREFIX + f"/invitations/{invitations[index]['id']}/accept")
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        responses = list(pool.map(race, range(2)))
+    assert sorted(response.status_code for response in responses) == [200, 409]
+    assert next(r for r in responses if r.status_code == 409).json()["code"] == "ROLE_FULL"
+    team = request(owner, "GET", f"/projects/{project_id}/team")
+    assert sum(member["role_id"] == role_id for member in team["members"]) == 1
+    assert sorted(a["status"] for a in request(owner, "GET", f"/projects/{project_id}/applications")["items"]) == [
+        "awaiting_confirmation", "joined",
+    ]
+    directory = request(owner, "GET", "/projects", params={"direction": "ai", "beginners": True, "max_hours": 4})
+    assert project_id not in {item["id"] for item in directory["items"]}
+
+
+def test_expiry_rejection_withdrawal_and_paused_recruitment():
+    owner, student = account(), account()
+    profile(student)
+    project_id, role_id = project(owner)
+    path = f"/projects/{project_id}"
+    withdrawal = submit(student, project_id, role_id)
+    request(student, "POST", f"/applications/{withdrawal['id']}/withdraw")
+    rejection = submit(student, project_id, role_id)
+    request(owner, "POST", f"/applications/{rejection['id']}/reject", json={"reason": "本轮方向不一致"})
+    declined = invite(owner, submit(student, project_id, role_id))
+    request(student, "POST", f"/invitations/{declined['id']}/decline", json={"reason": "时间冲突"})
+    old = invite(owner, submit(student, project_id, role_id))
+    with engine.begin() as conn:
+        conn.execute(text("UPDATE invitations SET expires_at=clock_timestamp()-interval '1 minute' WHERE id=:i"),
+                     {"i": old["id"]})
+    assert request(student, "GET", "/me/applications")["items"][0]["status"] == "expired"
+    assert request(student, "POST", f"/invitations/{old['id']}/accept", 409)["code"] == "INVITATION_EXPIRED"
+    fresh = invite(owner, submit(student, project_id, role_id))
+    request(student, "PUT", f"/me/favorites/{project_id}", 204)
+    request(owner, "POST", path+"/recruitment-status", json={"status": "paused"})
+    assert request(student, "POST", f"/invitations/{fresh['id']}/accept", 409)["code"] == "RECRUITMENT_CLOSED"
+    assert request(student, "GET", "/me/favorites")["items"][0]["status"] == "paused"
+    assert request(student, "GET", "/me/teams")["items"] == []
+    with engine.begin() as conn:
+        conn.execute(text("UPDATE projects SET hidden_at=clock_timestamp() WHERE id=:p"), {"p": project_id})
+    saved = request(student, "GET", "/me/favorites")["items"][0]
+    assert saved["status"] == "unavailable" and saved["title"] is None
+    request(student, "GET", path, 404)

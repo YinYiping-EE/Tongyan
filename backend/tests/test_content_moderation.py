@@ -1,0 +1,130 @@
+from datetime import datetime, timezone
+
+from sqlalchemy import text
+
+from test_w2 import account, engine, scenario
+from test_w3 import request
+
+
+def administrator():
+    client, credentials = account(return_credentials=True)
+    with engine.begin() as conn:
+        conn.execute(text("UPDATE users SET is_admin=true WHERE username=:u"), {"u":credentials["username"]})
+    assert request(client,"GET","/auth/me")["is_admin"]
+    return client
+
+
+def club_input(name):
+    return {"name":name,"description":"面向新成员的图像训练","direction":"ai",
+            "activities":[{"name":"入门练习","link":"https://example.com/training"}]}
+
+
+def project_input(club_id):
+    sample = scenario.build_scenario(datetime.now(timezone.utc))["projects"][0]
+    data = {k:v for k,v in sample.items() if k not in {"id","status","owner_id","roles"}}
+    data["roles"] = [{k:v for k,v in role.items() if k!="id"} for role in sample["roles"]]
+    return dict(data,club_id=club_id)
+
+
+def test_club_permissions_and_existing_projects():
+    admin = administrator()
+    manager, credentials = account(return_credentials=True)
+    student = account()
+    team = club_input("图像实践测试社")
+    club = request(admin,"POST","/admin/clubs",201,json=team)
+    other = request(admin,"POST","/admin/clubs",201,json=club_input("独立测试社"))
+    path = f"/clubs/{club['id']}"
+    request(student,"POST","/admin/clubs",403,json=team)
+    request(admin,"PUT",f"/admin{path}/managers",204,json={"username":credentials["username"]})
+    assert request(manager,"GET","/me/clubs")["items"][0]["id"] == club["id"]
+    request(student,"PUT",path,403,json=team)
+    request(manager,"PUT",f"/clubs/{other['id']}",403,json=team)
+    request(manager,"PUT",path,json=club_input("图像科研实践社"))
+
+    data = project_input(club["id"])
+    request(student,"POST","/projects",403,json=data)
+    pending = request(manager,"POST","/projects",201,json=data)
+    live = request(manager,"POST","/projects",201,json=data)
+    request(manager,"POST",f"/projects/{live['id']}/publish")
+    assert [p["id"] for p in request(student,"GET",path)["projects"]] == [live["id"]]
+    assert request(student,"GET",f"/projects/{live['id']}")["club_id"] == club["id"]
+    request(admin,"PUT",f"/admin{path}/status",json={"active":False})
+    request(student,"GET",path,404)
+    request(manager,"POST",f"/projects/{pending['id']}/publish",409)
+    request(student,"GET",f"/projects/{live['id']}")
+    request(admin,"PUT",f"/admin{path}/status",json={"active":True})
+    request(admin,"DELETE",f"/admin{path}/managers/{credentials['username']}",204)
+    request(manager,"POST",f"/projects/{pending['id']}/publish",403)
+
+
+def article_input(title):
+    return {"title":title,"direction":"图像归档测试","stage":"入门",
+            "body":"先核对样本编号和标注表格，确认各字段与图片一一对应。"*5,
+            "source":"作者自编试验笔记","authorization":"作者允许平台公开展示"}
+
+
+def test_article_review_revision_and_hidden_search():
+    admin, author, reader = administrator(), account(), account()
+    original = article_input("校内图像标注的入门流程")
+    request(author,"POST","/articles",422,json=dict(original,authorization=" "))
+    draft = request(author,"POST","/articles",201,json=original)
+    article_path = f"/articles/{draft['article_id']}"
+    version_path = f"/article-versions/{draft['id']}"
+    request(reader,"GET",article_path,404)
+    request(reader,"GET",f"/me/article-versions/{draft['id']}",404)
+    request(reader,"POST",version_path+"/submit",404)
+    request(author,"POST",version_path+"/submit")
+    review = {"decision":"publish","note":"已核对作者授权和来源"}
+    request(reader,"POST",version_path+"/review",403,json=review)
+    assert draft["id"] in [v["id"] for v in request(admin,"GET","/admin/article-versions")["items"]]
+    request(admin,"POST",version_path+"/review",json=review)
+    assert request(reader,"GET",article_path)["revision"] == 1
+
+    revision = request(author,"POST",article_path+"/versions",201,
+                       json=article_input("校内图像标注流程修订版"))
+    second_path = f"/article-versions/{revision['id']}"
+    request(author,"POST",second_path+"/submit")
+    assert request(reader,"GET",article_path)["title"] == original["title"]
+    request(admin,"POST",second_path+"/review",json={"decision":"return","note":"补充复核口径"})
+    assert request(author,"GET",f"/me/article-versions/{revision['id']}")["review_note"] == "补充复核口径"
+    update = request(author,"POST",article_path+"/versions",201,
+                     json=article_input("校内图像标注流程最终修订"))
+    third_path = f"/article-versions/{update['id']}"
+    request(author,"POST",third_path+"/submit")
+    request(admin,"POST",third_path+"/review",json=review)
+    assert request(reader,"GET",article_path)["revision"] == 3
+    report = request(reader,"POST","/feedback",201,json={
+        "target_type":"article","target_id":draft["article_id"],"category":"outdated","description":"说明已过期",
+    })
+    resolve = f"/admin/feedback/{report['id']}/resolve"
+    request(author,"POST",resolve,403,json={"action":"hide","resolution":"下架"})
+    assert request(author,"GET","/me/feedback")["items"] == []
+    request(admin,"POST",resolve,json={"action":"hide","resolution":"文章已下架"})
+    request(reader,"GET",article_path,404)
+    results = request(reader,"GET","/articles",params={"direction":original["direction"],"q":"图像标注"})
+    assert draft["article_id"] not in {article["id"] for article in results["items"]}
+    assert request(reader,"GET","/me/feedback")["items"][0]["status"] == "resolved"
+    assert request(author,"GET","/me/moderation-notices")["items"][0]["resolution"] == "文章已下架"
+    request(reader,"GET","/admin/audit",403)
+    events = request(admin,"GET","/admin/audit")["items"]
+    assert any(event["object_type"]=="article" and event["object_id"]==draft["article_id"]
+               and event["action"]=="hidden" for event in events)
+
+
+def test_admin_project_takedown_and_signup_code():
+    admin, owner, student = administrator(), account(), account()
+    invite_code = request(admin,"POST","/admin/signup-codes",201)["invite_code"]
+    assert len(invite_code)>20
+    assert invite_code not in str(request(admin,"GET","/admin/audit"))
+    saved = request(owner,"POST","/projects",201,json=project_input(None))
+    path = f"/projects/{saved['id']}"
+    request(owner,"POST",path+"/publish")
+    filters = {"q":"植物图像","skill":"python","category":"学生科研","beginners":True,"max_hours":4}
+    assert saved["id"] in {p["id"] for p in request(student,"GET","/projects",params=filters)["items"]}
+    request(student,"PUT",f"/me/favorites/{saved['id']}",204)
+    request(admin,"POST",f"/admin{path}/hide",204)
+    request(student,"GET",path,404)
+    assert saved["id"] not in {p["id"] for p in request(student,"GET","/projects",params=filters)["items"]}
+    favorite = request(student,"GET","/me/favorites")["items"][0]
+    assert favorite["status"] == "unavailable" and favorite["title"] is None
+    assert request(owner,"GET","/projects/mine")[0]["id"] == saved["id"]

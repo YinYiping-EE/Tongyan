@@ -1,0 +1,102 @@
+import hashlib
+import hmac
+import os
+import secrets
+from datetime import datetime, timedelta, timezone
+from uuid import uuid4
+
+import jwt
+from argon2 import PasswordHasher
+from argon2.exceptions import VerifyMismatchError
+from argon2.low_level import Type
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from pydantic import BaseModel, Field
+from sqlalchemy import text
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
+from .db import db_session, row
+
+router = APIRouter(prefix="/auth")
+PREFIX = "/tongyan/api/v1"
+ORIGIN = os.environ["APP_ORIGIN"].rstrip("/")
+KEY = os.environ["JWT_SECRET"]
+if len(KEY) < 32:
+    raise RuntimeError("JWT_SECRET requires at least 32 characters")
+hasher = PasswordHasher(time_cost=2, memory_cost=19456, parallelism=1, type=Type.ID)
+dummy_hash = hasher.hash(secrets.token_hex(20))
+
+class Credentials(BaseModel):
+    username: str = Field(pattern=r"^[a-zA-Z0-9_]{6,24}$")
+    password: str = Field(min_length=8, max_length=64)
+
+class Registration(Credentials):
+    invite_code: str = Field(min_length=8, max_length=128)
+
+def code_digest(code):
+    return hashlib.sha256(code.encode()).hexdigest()
+
+@router.post("/register", status_code=201)
+def register(data: Registration, db: Session = Depends(db_session)):
+    if not any(c.isalpha() for c in data.password) or not any(c.isdigit() for c in data.password):
+        raise HTTPException(422, "密码须包含字母和数字")
+    if not row(db, "UPDATE signup_codes SET used_at=now() WHERE digest=:d AND used_at IS NULL RETURNING digest", d=code_digest(data.invite_code)):
+        raise HTTPException(400, "邀请码无效或已使用")
+    try:
+        user = row(db, "INSERT INTO users(username,password_hash) VALUES (:n,:p) RETURNING id,username",
+                   n=data.username.lower(), p=hasher.hash(data.password))
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(409, "账号名已使用")
+    return dict(user)
+
+@router.post("/login")
+def login(data: Credentials, response: Response, db: Session = Depends(db_session)):
+    now = datetime.now(timezone.utc)
+    user = row(db, "SELECT * FROM users WHERE username=:n FOR UPDATE", n=data.username.lower())
+    try:
+        valid = hasher.verify(user["password_hash"] if user else dummy_hash, data.password)
+    except VerifyMismatchError:
+        valid = False
+    if user and user.locked_until and user.locked_until > now:
+        raise HTTPException(401, "登录失败，请稍后重试")
+    if not user or not valid:
+        if user:
+            count = 1 if user.locked_until else user.failures + 1
+            db.execute(text("UPDATE users SET failures=:c,locked_until=:t WHERE id=:id"),
+                       dict(c=count,t=now + timedelta(minutes=10) if count >= 5 else None,id=user.id))
+            db.commit()
+        raise HTTPException(401, "登录失败，请稍后重试")
+    sid, csrf, expiry = str(uuid4()), secrets.token_urlsafe(24), now + timedelta(hours=1)
+    db.execute(text("UPDATE users SET failures=0,locked_until=NULL WHERE id=:id"), {"id":user.id})
+    db.execute(text("INSERT INTO sessions VALUES (:s,:u,:e)"), dict(s=sid,u=user.id,e=expiry))
+    db.commit()
+    token = jwt.encode(dict(sid=sid, csrf=csrf, exp=expiry), KEY, algorithm="HS256")
+    response.set_cookie("tongyan_session", token, httponly=True, secure=ORIGIN.startswith("https://"),
+                        samesite="strict", max_age=3600, path=PREFIX)
+    return dict(username=user.username, csrf=csrf, is_admin=user.is_admin)
+
+def identity(request: Request, db: Session = Depends(db_session)):
+    try:
+        claims = jwt.decode(request.cookies.get("tongyan_session",""), KEY, algorithms=["HS256"],
+                            options={"require":["exp","sid","csrf"]})
+    except jwt.InvalidTokenError:
+        raise HTTPException(401, "请先登录")
+    user = row(db, """SELECT u.id,u.username,u.is_admin FROM sessions s JOIN users u ON u.id=s.user_id
+        WHERE s.id=:s AND s.expires_at>now()""", s=claims["sid"])
+    if not user:
+        raise HTTPException(401, "会话已结束")
+    if request.method not in {"GET","HEAD"} and not hmac.compare_digest(
+            request.headers.get("x-csrf-token","").encode(), claims["csrf"].encode()):
+        raise HTTPException(403, "操作校验失败，请刷新")
+    return dict(user, sid=claims["sid"], csrf=claims["csrf"])
+
+@router.get("/me")
+def me(user=Depends(identity)):
+    return {k:user[k] for k in ("username","csrf","is_admin")}
+
+@router.post("/logout", status_code=204)
+def logout(response: Response, user=Depends(identity), db: Session=Depends(db_session)):
+    db.execute(text("DELETE FROM sessions WHERE id=:s"), {"s":user["sid"]})
+    db.commit()
+    response.delete_cookie("tongyan_session", path=PREFIX)

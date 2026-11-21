@@ -1,0 +1,98 @@
+from datetime import datetime, timedelta, timezone
+
+from test_w2 import account
+from test_w3 import invite, profile, project, request, submit
+
+
+def join(owner, student, project_id, role_id):
+    profile(student)
+    invitation = invite(owner, submit(student, project_id, role_id))
+    return request(student, "POST", f"/invitations/{invitation['id']}/accept")["membership"]["id"]
+
+
+def task_input(assignee, **overrides):
+    return dict({
+        "title": "标注首批样本",
+        "deliverable": "提供带样本编号的标注表",
+        "criteria": "全表无重复编号，逐项完成复核",
+        "deadline": (datetime.now(timezone.utc) + timedelta(days=3)).isoformat(),
+        "assignee_membership_id": assignee,
+    }, **overrides)
+
+
+def test_task_assignment_dependencies_and_review():
+    owner, student, outsider = account(), account(), account()
+    project_id, role_id = project(owner)
+    member_id = join(owner, student, project_id, role_id)
+    board = f"/projects/{project_id}/tasks"
+    other_id, _ = project(owner)
+    other_owner = request(owner, "GET", f"/projects/{other_id}/team")["members"][0]["id"]
+    other_task = request(owner, "POST", f"/projects/{other_id}/tasks", 201, json=task_input(other_owner))
+    request(outsider, "GET", board, 404)
+    request(student, "POST", board, 403, json=task_input(member_id))
+    assert request(owner, "POST", board, 422, json=task_input(other_owner))["code"] == "INVALID_ASSIGNEE"
+    assert request(owner, "POST", board, 422, json=task_input(member_id,
+        prerequisite_ids=[other_task["id"]]))["code"] == "INVALID_PREREQUISITE"
+    assert request(owner, "POST", board, 422, json=task_input(member_id,
+        deadline="2099-01-01T00:00:00Z"))["code"] == "TASK_AFTER_PROJECT_END"
+
+    first = request(owner, "POST", board, 201, json=task_input(member_id))
+    second = request(owner, "POST", board, 201, json=task_input(member_id,
+        prerequisite_ids=[first["id"]]))
+    assert second["unfinished_prerequisite_ids"] == [first["id"]]
+    path = f"/tasks/{first['id']}"
+    assert request(owner, "PUT", path, 409, json=task_input(member_id, version=1,
+        prerequisite_ids=[second["id"]]))["code"] == "TASK_CYCLE"
+    request(owner, "POST", path+"/start", 403, json={"version":1})
+    started = request(student, "POST", path+"/start", json={"version":1})
+    assert started["status"] == "in_progress"
+    assert request(student, "POST", path+"/submit", 409,
+        json={"version":1, "output_url":"https://example.com/report"})["code"] == "VERSION_CONFLICT"
+    submitted = request(student, "POST", path+"/submit",
+        json={"version":2, "output_url":"https://example.com/report"})
+    assert submitted["status"] == "awaiting_review"
+    request(student, "POST", path+"/review", 403, json={"version":3,"decision":"approve","note":"通过"})
+    returned = request(owner, "POST", path+"/review", json={"version":3,"decision":"return","note":"增加复核列"})
+    assert returned["status"] == "in_progress"
+    request(student, "POST", path+"/submit", json={"version":4,"output_url":"https://example.com/revised"})
+    completed = request(owner, "POST", path+"/review", json={"version":5,"decision":"approve","note":"复核完成"})
+    assert completed["status"] == "completed"
+    assert request(owner, "GET", board)["items"][1]["unfinished_prerequisite_ids"] == []
+    history = request(owner, "GET", path+"/history")["items"]
+    assert [event["action"] for event in history] == ["created","started","submitted","returned","submitted","approved"]
+    assert history[-1]["before_state"]["status"] == "awaiting_review"
+    assert history[-1]["after_state"]["status"] == "completed"
+
+
+def test_private_links_departure_and_reassignment():
+    owner, student, outsider = account(), account(), account()
+    project_id, role_id = project(owner)
+    member_id = join(owner, student, project_id, role_id)
+    team = f"/projects/{project_id}/team"
+    board = f"/projects/{project_id}/tasks"
+    links = f"/projects/{project_id}/resources"
+    entry = {"name":"样本规范","description":"本团队使用的标注规范","url":"https://example.com/spec"}
+    request(student, "POST", links, 422, json=dict(entry, url="javascript:alert(1)"))
+    request(student, "POST", links, 422, json=dict(entry, url="https://example.com/"+"a"*2048))
+    saved = request(student, "POST", links, 201, json=entry)
+    request(outsider, "GET", links, 404)
+    assert request(owner, "GET", links)["items"][0]["id"] == saved["id"]
+    revised = request(student, "PUT", f"/resources/{saved['id']}",
+        json=dict(entry, version=1, url="https://example.com/revised"))
+    assert revised["version"] == 2
+    task = request(owner, "POST", board, 201, json=task_input(member_id))
+    request(student, "POST", f"/tasks/{task['id']}/start", json={"version":1})
+    request(student, "POST", team+"/leave")
+    request(student, "GET", links, 404)
+    request(student, "GET", board, 404)
+    request(student, "GET", team, 404)
+    assert request(owner, "GET", f"/projects/{project_id}")["roles"][0]["remaining_capacity"] == 1
+    moved = request(owner, "GET", board)["items"][0]
+    assert moved["needs_reassignment"] and moved["assignee_membership_id"] is None
+    assert request(owner, "GET", f"/tasks/{task['id']}/history")["items"][-1]["before_state"]["assignee_membership_id"] == member_id
+    new_member = join(owner, outsider, project_id, role_id)
+    assigned = request(owner, "PUT", f"/tasks/{task['id']}", json=task_input(new_member, version=moved["version"]))
+    assert not assigned["needs_reassignment"]
+    request(owner, "POST", team+f"/members/{new_member}/remove")
+    request(outsider, "GET", links, 404)
+    assert request(owner, "GET", board)["items"][0]["needs_reassignment"]

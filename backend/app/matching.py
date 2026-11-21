@@ -1,0 +1,172 @@
+"""Deterministic project matching and team skills coverage."""
+from collections import Counter
+
+from fastapi import APIRouter, Depends
+from pydantic import Field
+from sqlalchemy import text
+from sqlalchemy.orm import Session
+
+from .accounts import identity
+from .db import db_session, row
+from .projects import Form, Short
+from .recruitment import ROLES_WITH_REMAINING, RecruitmentError
+from .team_access import team_access
+
+router = APIRouter()
+RANKING_VERSION = "tags-70-30-v1"
+COVERAGE_VERSION = "coverage-greedy-v1"
+
+
+class MatchInput(Form):
+    skills: list[Short] | None = Field(default=None,max_length=50)
+    directions: list[Short] | None = Field(default=None,max_length=20)
+    weekly_hours: float | None = Field(default=None,ge=.5,le=40)
+    beginners: bool = False
+
+
+def normalized(tags):
+    return {tag.strip().lower() for tag in tags if tag.strip()}
+
+
+@router.post("/recommendations/rules")
+def recommend(data: MatchInput, user=Depends(identity), db: Session = Depends(db_session)):
+    profile = row(db,"SELECT skills,interest,weekly_hours FROM profiles WHERE user_id=:id",id=user["id"])
+    skills = data.skills if data.skills is not None else (profile.skills if profile else [])
+    directions = data.directions if data.directions is not None else ([profile.interest] if profile else [])
+    hours = data.weekly_hours if data.weekly_hours is not None else (profile.weekly_hours if profile else None)
+    if hours is None:
+        raise RecruitmentError(422,"AVAILABILITY_REQUIRED","请填写每周可投入时间")
+
+    matches = db.execute(text(f"""
+        WITH candidates AS (
+            SELECT p.id AS project_id,p.title,p.direction,p.deadline,p.recruitment_revision,
+                v.created_at AS terms_updated_at,r.id AS role_id,r.name AS role_name,
+                r.min_hours,r.accepts_beginners,r.remaining_capacity,r.prerequisites,r.responsibilities,
+                tags.matched_skills,tags.missing_skills,tags.coverage,
+                CASE WHEN lower(trim(p.direction))=ANY(CAST(:directions AS text[]))
+                THEN 1.0/cardinality(CAST(:directions AS text[])) ELSE 0::numeric END AS direction_overlap
+            FROM projects p JOIN {ROLES_WITH_REMAINING} r ON r.project_id=p.id
+            LEFT JOIN recruitment_versions v ON v.project_id=p.id AND v.revision=p.recruitment_revision
+            CROSS JOIN LATERAL (
+                SELECT coalesce(array_agg(display ORDER BY normalized) FILTER (WHERE known),'{{}}') AS matched_skills,
+                    coalesce(array_agg(display ORDER BY normalized) FILTER (WHERE NOT known),'{{}}') AS missing_skills,
+                    coalesce(count(*) FILTER (WHERE known)::numeric / nullif(count(*),0),1) AS coverage
+                FROM (
+                    SELECT lower(trim(s.value)) AS normalized,
+                        (array_agg(trim(s.value) ORDER BY s.ordinality))[1] AS display,
+                        lower(trim(s.value))=ANY(CAST(:skills AS text[])) AS known
+                    FROM unnest(r.required_skills) WITH ORDINALITY AS s(value,ordinality)
+                    WHERE trim(s.value)<>'' GROUP BY lower(trim(s.value))
+                ) requirements
+            ) tags
+            WHERE p.status='published' AND p.hidden_at IS NULL AND p.deadline>statement_timestamp()
+                AND r.is_open AND r.remaining_capacity>0 AND r.min_hours<=:hours
+                AND (NOT :beginners OR r.accepts_beginners) AND p.owner_id<>:user
+                AND NOT EXISTS (SELECT 1 FROM memberships m WHERE m.project_id=p.id AND m.user_id=:user
+                                AND m.left_at IS NULL)
+                AND NOT EXISTS (
+                    SELECT 1 FROM applications a LEFT JOIN invitations i ON i.application_id=a.id
+                    WHERE a.project_id=p.id AND a.applicant_id=:user AND
+                        (a.status='pending_review' OR
+                         (a.status='awaiting_confirmation' AND i.expires_at>statement_timestamp()))
+                )
+        ), ranked AS (
+            SELECT *,coverage*0.7+direction_overlap*0.3 AS score,
+                row_number() OVER (PARTITION BY project_id
+                    ORDER BY coverage*0.7+direction_overlap*0.3 DESC, role_id) AS place
+            FROM candidates
+        )
+        SELECT project_id,title,direction,deadline,recruitment_revision,terms_updated_at,role_id,role_name,
+            min_hours,accepts_beginners,remaining_capacity,prerequisites,responsibilities,matched_skills,
+            missing_skills,coverage,direction_overlap,score FROM ranked WHERE place=1
+        ORDER BY score DESC,terms_updated_at DESC NULLS LAST,project_id ASC LIMIT 3
+    """), dict(directions=sorted(normalized(directions)),skills=sorted(normalized(skills)),hours=hours,
+               beginners=data.beginners,user=user["id"])).mappings()
+    items = [dict(match) for match in matches]
+    by_direction = preparation_articles(db,{item["direction"] for item in items}) if items else {}
+    for item in items:
+        item["preparation_articles"] = by_direction.get(item["direction"],[])
+    return {"method":RANKING_VERSION,"weekly_hours":hours,"items":items}
+
+
+def preparation_articles(db, directions):
+    articles = db.execute(text("""SELECT * FROM (
+        SELECT a.id,v.title,v.direction,v.stage,v.revision,v.source,v.source_url,v.updated_at,
+            row_number() OVER (PARTITION BY v.direction ORDER BY v.updated_at DESC,a.id ASC) AS position
+        FROM articles a JOIN article_versions v ON v.id=a.published_version_id
+        WHERE a.hidden_at IS NULL AND v.status='published' AND v.direction=ANY(:directions)
+    ) ranked WHERE position<=2 ORDER BY direction,position"""),{"directions":sorted(directions)}).mappings()
+    result = {}
+    for article in articles:
+        result.setdefault(article.direction,[]).append({k:v for k,v in article.items() if k!="position"})
+    return result
+
+
+def build_groups(candidates, needed, free_slots):
+    """Explore several deterministic starts and greedily extend each group."""
+    if not needed:
+        return []
+    relevant = [c for c in candidates if c["skill_set"] & needed]
+    relevant.sort(key=lambda c:(-len(c["skill_set"] & needed), c["application_id"]))
+    groups = {}
+    for start in relevant[:8]:
+        selected = [start]
+        unseen = needed - start["skill_set"]
+        occupied = Counter({start["role_id"]:1})
+        users = {start["user_id"]}
+        while unseen:
+            eligible = (candidate for candidate in relevant
+                        if candidate["user_id"] not in users
+                        and occupied[candidate["role_id"]] < free_slots[candidate["role_id"]]
+                        and candidate["skill_set"] & unseen)
+            next_pick = min(eligible,key=lambda c:(-len(c["skill_set"] & unseen),c["application_id"]),default=None)
+            if next_pick is None:
+                break
+            selected.append(next_pick)
+            occupied[next_pick["role_id"]] += 1
+            users.add(next_pick["user_id"])
+            unseen -= next_pick["skill_set"]
+        key = tuple(sorted(candidate["application_id"] for candidate in selected))
+        groups[key] = (selected,unseen)
+    ordered = sorted(groups.items(),key=lambda entry:(len(entry[1][1]),len(entry[0]),entry[0]))
+    return [{"candidates":[{k:v for k,v in candidate.items() if k!="skill_set"} for candidate in selected],
+             "covered_skills":sorted(needed - unseen),"missing_skills":sorted(unseen),
+             "feasible":not unseen} for _,(selected,unseen) in ordered[:3]]
+
+
+@router.get("/projects/{project_id}/coverage")
+def team_coverage(project_id: int, user=Depends(identity), db: Session = Depends(db_session)):
+    project, _ = team_access(db,project_id,user["id"],owner=True)
+    roles = db.execute(text(f"""SELECT id,name,is_open,min_hours,required_skills,remaining_capacity
+        FROM {ROLES_WITH_REMAINING} r WHERE project_id=:p ORDER BY id"""),{"p":project_id}).mappings().all()
+    members = db.execute(text("""SELECT m.id,m.role_id,m.user_id,coalesce(p.display_name,u.username) AS display_name,
+        coalesce(p.skills,ARRAY(SELECT jsonb_array_elements_text(a.profile_snapshot->'skills'))) AS skills
+        FROM memberships m JOIN users u ON u.id=m.user_id LEFT JOIN profiles p ON p.user_id=m.user_id
+        LEFT JOIN applications a ON a.id=m.application_id
+        WHERE m.project_id=:p AND m.left_at IS NULL ORDER BY m.id"""),{"p":project_id}).mappings().all()
+
+    key_skills = set().union(*(normalized(role.required_skills) for role in roles))
+    team_skills = set().union(*(normalized(member.skills) for member in members))
+    needed = key_skills - team_skills
+    free_slots = {role.id:role.remaining_capacity for role in roles if role.is_open and role.remaining_capacity>0}
+    candidates = []
+    if needed and free_slots and project.status=="published" and not project.hidden_at:
+        records = db.execute(text("""SELECT a.id AS application_id,a.applicant_id AS user_id,a.role_id,a.weekly_hours,
+            a.profile_snapshot->>'display_name' AS display_name,
+            ARRAY(SELECT jsonb_array_elements_text(a.profile_snapshot->'skills')) AS skills,
+            a.status AS application_status
+            FROM applications a JOIN projects p ON p.id=a.project_id JOIN recruitment_roles r ON r.id=a.role_id
+            LEFT JOIN invitations i ON i.application_id=a.id
+            WHERE a.project_id=:p AND p.deadline>statement_timestamp()
+            AND a.role_id=ANY(:roles) AND a.weekly_hours>=r.min_hours
+            AND (a.status='pending_review' OR
+                (a.status='awaiting_confirmation' AND i.expires_at>statement_timestamp()))
+            AND NOT EXISTS (SELECT 1 FROM memberships m WHERE m.project_id=a.project_id
+                            AND m.user_id=a.applicant_id AND m.left_at IS NULL)
+            ORDER BY a.id"""),dict(p=project_id,roles=list(free_slots))).mappings()
+        candidates = [dict(candidate,skill_set=normalized(candidate.skills)) for candidate in records]
+
+    return {"method":COVERAGE_VERSION,"project_id":project_id,"recruitment_revision":project.recruitment_revision,
+            "required_skills":sorted(key_skills),"covered_skills":sorted(key_skills & team_skills),
+            "missing_skills":sorted(needed),"members":[dict(member) for member in members],
+            "roles":[dict(role) for role in roles],"groups":build_groups(candidates,needed,free_slots)}
