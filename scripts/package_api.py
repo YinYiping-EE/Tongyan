@@ -1,4 +1,5 @@
 """Build a source-only Tongyan pilot release archive."""
+import argparse
 from datetime import datetime, timezone
 from hashlib import sha256
 import json
@@ -8,7 +9,7 @@ from zipfile import ZipFile, ZIP_DEFLATED
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def build():
+def build(rehearsal=False):
     files = [
         "backend/alembic.ini", "backend/requirements.txt", "backend/requirements.lock",
         "backend/migrations/env.py", "backend/migrations/script.py.mako",
@@ -18,12 +19,16 @@ def build():
     ]
     for directory, pattern in (("backend/app","*.py"),("backend/migrations/versions","*.py"),("deploy/pilot","*")):
         files.extend(path.relative_to(ROOT).as_posix() for path in (ROOT/directory).glob(pattern) if path.is_file())
+    if rehearsal:
+        files.append("scripts/w1_scenario.py")
+        files.extend(path.relative_to(ROOT).as_posix() for path in (ROOT/"backend/tests").glob("test_*.py"))
     entries = {name:(ROOT/name).read_bytes() for name in sorted(files)}
     stamp = datetime.now(timezone.utc)
     manifest = {"created_at":stamp.isoformat(),"files":{name:sha256(body).hexdigest() for name,body in entries.items()}}
     output = ROOT/"dist"
     output.mkdir(exist_ok=True)
-    archive = output/f"tongyan-pilot-api-{stamp.strftime('%Y%m%dT%H%M%S%fZ')}.zip"
+    kind = "rehearsal" if rehearsal else "pilot"
+    archive = output/f"tongyan-{kind}-api-{stamp.strftime('%Y%m%dT%H%M%S%fZ')}.zip"
     with ZipFile(archive,"w",ZIP_DEFLATED) as package:
         for name,body in entries.items():
             package.writestr(name,body)
@@ -32,4 +37,6 @@ def build():
 
 
 if __name__ == "__main__":
-    build()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--rehearsal", action="store_true", help="Include non-AI test sources and fixture generator")
+    build(parser.parse_args().rehearsal)
