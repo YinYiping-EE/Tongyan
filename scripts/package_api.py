@@ -16,6 +16,7 @@ def build(rehearsal=False):
         "deploy/backup.py", "docs/W6-试用部署与验收.md", "docs/W7-招募维护与版本联调.md",
         "docs/W8-规则推荐与团队覆盖联调.md",
         "scripts/benchmark_catalog.py", "scripts/check_restore.py", "scripts/check_pilot_proxy.py",
+        "scripts/pull_backup.py",
     ]
     for directory, pattern in (("backend/app","*.py"),("backend/migrations/versions","*.py"),("deploy/pilot","*")):
         files.extend(path.relative_to(ROOT).as_posix() for path in (ROOT/directory).glob(pattern) if path.is_file())
