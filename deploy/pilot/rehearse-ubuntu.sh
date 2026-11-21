@@ -127,14 +127,45 @@ printf '\n'
 export TONGYAN_TEST_DB=1 TONGYAN_TEST_LIVE_HTTP=1
 runuser -u nobody --preserve-environment -- "$py" -m pytest -q -p no:cacheprovider --tb=short
 
-backup=$(runuser -u nobody --preserve-environment -- "$py" ../deploy/backup.py "$scratch/backup")
-runuser -u nobody --preserve-environment -- createdb tongyan_restored_cloud
-restore=(pg_restore --exit-on-error --single-transaction --no-owner --no-acl --dbname=tongyan_restored_cloud "$backup")
-runuser -u nobody --preserve-environment -- "${restore[@]}"
-runuser -u nobody --preserve-environment -- "$py" ../scripts/check_restore.py "$PGDATABASE" tongyan_restored_cloud
+export TONGYAN_RECOVERY_INVITE
+TONGYAN_RECOVERY_INVITE=$(runuser -u nobody --preserve-environment -- "$py" -m app.invites)
+export TONGYAN_SMOKE_RETIRED_SESSION
+TONGYAN_SMOKE_RETIRED_SESSION=$("$py" - <<'PY'
+import os
+import secrets
 
-# Rerun the pilot flow with a real HTTPS reverse proxy. Bind only to loopback.
+import httpx
+
+credentials = {"username": "recovery" + secrets.token_hex(5), "password": secrets.token_urlsafe(22) + "a1"}
+origin = os.environ["APP_ORIGIN"]
+with httpx.Client(base_url=origin + "/tongyan/api/v1", headers={"Origin": origin}, trust_env=False) as client:
+    client.post("auth/register", json=dict(credentials, invite_code=os.environ["TONGYAN_RECOVERY_INVITE"])).raise_for_status()
+    client.post("auth/login", json=credentials).raise_for_status()
+    assert client.get("auth/me").raise_for_status().json()["username"] == credentials["username"]
+    print(client.cookies["tongyan_session"])
+PY
+)
+unset TONGYAN_RECOVERY_INVITE
+
+backup=$(runuser -u nobody --preserve-environment -- "$py" ../deploy/backup.py "$scratch/backup")
+archive_contents=$(runuser -u nobody --preserve-environment -- pg_restore --list "$backup")
+if [[ "$archive_contents" == *"TABLE DATA public sessions "* ]]; then
+    printf 'The backup contains session data.\n' >&2
+    exit 1
+fi
+backup_line=$(runuser -u nobody --preserve-environment -- sha256sum "$backup")
+backup_sha=${backup_line%% *}
+
+# Recover into a separate database and rerun the pilot against the recovered copy.
 stop_api
+recovery_started=$SECONDS
+restored=tongyan_restored_cloud
+runuser -u nobody --preserve-environment -- createdb "$restored"
+runuser -u nobody --preserve-environment -- "$py" ../deploy/restore_backup.py "$backup" --database "$restored" --sha256 "$backup_sha"
+runuser -u nobody --preserve-environment -- "$py" ../scripts/check_restore.py "$PGDATABASE" "$restored"
+export PGDATABASE="$restored"
+export DATABASE_URL="postgresql+psycopg:///$restored?host=$PGHOST"
+# Keep the rehearsal signing key to verify that recovery alone invalidates the old session.
 export APP_ORIGIN=https://127.0.0.1:18443
 start_api api-https
 
@@ -199,3 +230,4 @@ export TONGYAN_SMOKE_OWNER_CODE TONGYAN_SMOKE_STUDENT_CODE
 TONGYAN_SMOKE_OWNER_CODE=$(runuser -u nobody --preserve-environment -- "$py" -m app.invites)
 TONGYAN_SMOKE_STUDENT_CODE=$(runuser -u nobody --preserve-environment -- "$py" -m app.invites)
 "$py" ../scripts/check_pilot_proxy.py "$APP_ORIGIN" --ca "$scratch/proxy/test-cert.pem"
+printf 'Recovery to verified HTTPS flow: %s seconds\n' "$((SECONDS-recovery_started))"

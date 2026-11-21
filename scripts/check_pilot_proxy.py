@@ -44,6 +44,12 @@ def run(origin, verify):
         redirect = call(owner,"GET","/health/",307).headers["location"]
         assert urlsplit(redirect).path == API+"/health"
         assert call(student,"GET","/auth/me",401)
+        retired_session = os.environ.get("TONGYAN_SMOKE_RETIRED_SESSION")
+        if retired_session:
+            expired = call(student, "GET", "/auth/me", 401,
+                           headers={"Cookie": f"tongyan_session={retired_session}"})
+            assert expired.json()["message"] == "会话已结束"
+            print("PASS: the recovered database rejected a pre-backup session")
 
         signup(owner,os.environ["TONGYAN_SMOKE_OWNER_CODE"],"pilotowner")
         signup(student,os.environ["TONGYAN_SMOKE_STUDENT_CODE"],"pilotstudent")

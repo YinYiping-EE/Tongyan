@@ -18,6 +18,7 @@ def backup(destination, keep):
         archive = Path(staging) / "database.dump"
         subprocess.run(
             ["pg_dump", "--no-password", "--format=custom", "--no-owner", "--no-acl",
+             "--exclude-table-data=public.sessions",
              "--lock-wait-timeout=10000", "--file", str(archive)], check=True,
         )
         subprocess.run(["pg_restore", "--list", str(archive)], check=True, stdout=subprocess.DEVNULL)

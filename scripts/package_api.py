@@ -28,7 +28,8 @@ def build(rehearsal=False):
     files = [
         "backend/alembic.ini", "backend/requirements.txt", "backend/requirements.lock",
         "backend/migrations/env.py", "backend/migrations/script.py.mako",
-        "deploy/backup.py", "docs/W6-试用部署与验收.md", "docs/W7-招募维护与版本联调.md",
+        "deploy/backup.py", "deploy/restore_backup.py", "docs/W6-试用部署与验收.md",
+        "docs/W7-招募维护与版本联调.md",
         "docs/W8-规则推荐与团队覆盖联调.md",
         "scripts/benchmark_catalog.py", "scripts/check_restore.py", "scripts/check_pilot_proxy.py",
         "scripts/pull_backup.py",
