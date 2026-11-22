@@ -17,6 +17,7 @@ let saving = false
 let profile = null
 let favorites = []
 let applications = []
+let memberships = new Set()
 let projects = []
 let notice = null
 
@@ -157,7 +158,7 @@ function myApplications() {
           data-withdraw="${entry.id}" ${saving ? 'disabled' : ''}>${t('撤回申请', 'Withdraw application')}</button>` : ''}
         ${entry.status === 'awaiting_confirmation' && entry.project_title
           ? pageLink('apply.html', t('查看邀请', 'Review invitation'), { invitation: entry.invitation_id }, 'primary-button') : ''}
-        ${entry.status === 'joined' && entry.project_title
+        ${entry.status === 'joined' && memberships.has(entry.project_id)
           ? pageLink('team.html', t('进入团队', 'Open team'), { project: entry.project_id }) : ''}
       </div>
     </article>`).join('')}
@@ -226,6 +227,7 @@ function clearPrivateData() {
   profile = null
   favorites = []
   applications = []
+  memberships = new Set()
   projects = []
 }
 
@@ -238,7 +240,11 @@ async function load() {
   try {
     if (await api.auth.restoreSession()) {
       if (tab === 'profile') profile = await api.profile.get()
-      else if (tab === 'applications') applications = (await api.applications.mine()).items
+      else if (tab === 'applications') {
+        const [entries, teams] = await Promise.all([api.applications.mine(), api.teams.mine()])
+        applications = entries.items
+        memberships = new Set(teams.items.map((item) => item.project_id))
+      }
       else if (tab === 'manage') projects = await api.projects.mine()
       else favorites = (await api.favorites.list()).items
     }

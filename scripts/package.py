@@ -48,7 +48,7 @@ def add_live_catalog(contents, compiler):
         'apply.html': 'live-apply.js',
         'team.html': 'live-team.js',
     }
-    modules = ('live-ui.js', *pages.values())
+    modules = ('live-ui.js', 'team-collaboration.js', *pages.values())
     imports = {'catalog-client.js': hashlib.sha256(contents['catalog-client.js']).hexdigest()[:12]}
     for module in modules:
         data = (ROOT / 'integration/live-catalog' / module).read_bytes()

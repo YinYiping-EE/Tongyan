@@ -1,10 +1,16 @@
-import { api, applicationStatus, beijingDate, drawPage, escape, isUnauthorized, pageLink, readId,
+import { api, applicationStatus, beijingDate, drawPage, escape, isUnauthorized, linkTo, pageLink, readId,
   requestError, setupPage, signInLink, t } from './live-ui.js'
+import { createCollaboration } from './team-collaboration.js'
 
 const root = document.querySelector('#work-root')
-const projectId = readId(new URLSearchParams(location.search).get('project'))
+const params = new URLSearchParams(location.search)
+const projectId = readId(params.get('project'))
+const tabs = { members: ['成员与审核', 'Members and review'], tasks: ['任务看板', 'Task board'], resources: ['共享资料', 'Shared resources'] }
+const view = Object.hasOwn(tabs, params.get('view')) ? params.get('view') : 'members'
+const collaboration = createCollaboration(projectId, view, params)
 let team
 let project
+let member
 let owner = false
 let loading = true
 let saving = false
@@ -42,14 +48,24 @@ function applicationCard(item) {
 }
 
 function teamBody() {
-  return `<section class="work-panel">
+  const navigation = `<nav class="work-subnav" aria-label="${t('团队工作区', 'Team workspace')}">
+    ${Object.entries(tabs).map(([key, label]) => `<a href="${escape(linkTo('team.html', { project: projectId, view: key }))}"
+      ${view === key ? 'aria-current="page"' : ''}>${t(...label)}</a>`).join('')}
+  </nav>`
+  if (view !== 'members') return navigation + collaboration.render(team, member, owner, saving)
+  return navigation + `<section class="work-panel">
     <header><h2>${t('团队成员', 'Team members')}</h2>
-      ${owner ? pageLink('publish.html', t('管理招募', 'Manage recruitment'), { id: projectId }) : ''}</header>
+      ${owner && project.status ? pageLink('publish.html', t('管理招募', 'Manage recruitment'), { id: projectId }) : ''}</header>
     <ul class="plain-list">${team.members.map((member) => {
       const role = project.roles.find((item) => item.id === member.role_id)
       const label = role?.name ?? (member.user_id === project.owner_id ? t('负责人', 'Project owner') : t('成员', 'Member'))
-      return `<li><strong>${escape(member.display_name)}</strong> · ${escape(label)}</li>`
+      return `<li><strong>${escape(member.display_name)}</strong> · ${escape(label)}
+        ${owner && member.user_id !== project.owner_id
+          ? `<button class="text-button" type="button" data-remove-member="${member.id}" ${saving ? 'disabled' : ''}
+            aria-label="${t('移除成员', 'Remove member')} · ${escape(member.display_name)}">${t('移除', 'Remove')}</button>` : ''}
+        </li>`
     }).join('')}</ul>
+    ${!owner ? `<button class="secondary-button" type="button" data-leave ${saving ? 'disabled' : ''}>${t('退出团队', 'Leave team')}</button>` : ''}
   </section>
   ${owner ? `<section class="work-panel work-list" aria-label="${t('申请审核', 'Application review')}">
     <h2>${t('申请审核', 'Application review')}</h2>
@@ -82,10 +98,20 @@ async function load() {
       notice = { text: t('该团队仅向当前成员开放。', 'This team is available to its members only.'), error: true }
       return
     }
-    const [currentTeam, details] = await Promise.all([api.teams.details(projectId), api.projects.details(projectId)])
-    if (membership.is_owner) applications = (await api.applications.forProject(projectId)).items
+    const [currentTeam, details] = await Promise.all([api.teams.details(projectId), api.projects.details(projectId).catch((error) => {
+      if (error.status !== 404) throw error
+      return null
+    })])
+    if (view === 'members' && membership.is_owner) applications = (await api.applications.forProject(projectId)).items
+    await collaboration.load()
+    member = currentTeam.members.find((entry) => entry.id === membership.membership_id)
+    if (!member) {
+      notice = { text: t('该团队仅向当前成员开放。', 'This team is available to its members only.'), error: true }
+      return
+    }
     team = currentTeam
-    project = details
+    project = details ?? { title: membership.title ?? t('团队', 'Team'), roles: [],
+      owner_id: team.members.find((entry) => entry.role_id === null)?.user_id }
     owner = membership.is_owner
   } catch (error) {
     if (!isUnauthorized(error)) notice = { text: t('无法加载团队，请刷新后重试。', 'Could not load the team. Reload and try again.'), error: true }
@@ -131,14 +157,71 @@ async function review(id, accept) {
   }
 }
 
-setupPage(root, () => { storeReasons(); draw() })
+async function updateTeam(action, data) {
+  if (saving || !api.auth.account()) return
+  const departure = action === 'leave' || action === 'remove'
+  if (departure && !window.confirm(action === 'leave'
+    ? t('退出后将失去团队访问权限。确认退出？', 'You will lose access to this team. Leave?')
+    : t('移除后该成员将失去团队访问权限。确认移除？', 'This member will lose access to the team. Remove them?'))) return
+  collaboration.saveDraft(root)
+  saving = true
+  notice = null
+  draw()
+  try {
+    if (action === 'leave') {
+      await api.teams.leave(projectId)
+      location.assign(linkTo('workspace.html', { tab: 'applications' }))
+      return
+    }
+    if (action === 'remove') {
+      await api.teams.removeMember(projectId, data)
+      team = await api.teams.details(projectId)
+      notice = { text: t('已移除成员。', 'Member removed.') }
+    } else {
+      const next = await collaboration.submit(action, data)
+      if (next) {
+        location.assign(linkTo('team.html', { project: projectId, view, ...next }))
+        return
+      }
+      notice = { text: t('已保存。', 'Saved.') }
+    }
+  } catch (error) {
+    if (isUnauthorized(error) || error.code === 'TEAM_NOT_FOUND') {
+      team = null
+      project = null
+    }
+    if (error.code === 'VERSION_CONFLICT') {
+      try {
+        await collaboration.load()
+        notice = { text: t('记录已更新。请核对最新状态后再提交。', 'The record changed. Review its latest status before submitting again.'), error: true }
+      } catch (refreshError) {
+        if (isUnauthorized(refreshError) || refreshError.code === 'TEAM_NOT_FOUND') { team = null; project = null }
+        notice = { text: t('暂时无法刷新记录，请稍后重试。', 'Could not refresh the record. Try again.'), error: true }
+      }
+    } else {
+      const fallback = t('操作未完成，请核对输入后重试。', 'Could not save. Check your entries and try again.')
+      notice = { text: requestError(error, fallback), error: true }
+    }
+  } finally {
+    saving = false
+    draw()
+    if (notice) root.querySelector('[data-feedback]').focus()
+  }
+}
+
+setupPage(root, () => { storeReasons(); collaboration.saveDraft(root); draw() })
 root.addEventListener('click', (event) => {
   const invite = event.target.closest('[data-invite]')
   if (invite) review(Number(invite.dataset.invite), true)
+  const remove = event.target.closest('[data-remove-member]')
+  if (remove) updateTeam('remove', Number(remove.dataset.removeMember))
+  if (event.target.closest('[data-leave]')) updateTeam('leave')
 })
 root.addEventListener('submit', (event) => {
   event.preventDefault()
-  review(Number(event.target.dataset.reject), false)
+  const form = event.target
+  if (form.dataset.collab) updateTeam(form.dataset.collab, new FormData(form))
+  else review(Number(form.dataset.reject), false)
 })
 draw()
 load()
