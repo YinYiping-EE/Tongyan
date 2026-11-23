@@ -180,6 +180,8 @@ function myProjects() {
           ? t('编辑草稿', 'Edit draft') : t('管理招募', 'Manage recruitment'), { id: project.id }) : ''}
         ${project.status !== 'draft' && !project.hidden_at
           ? pageLink('team.html', t('审核与团队', 'Review and team'), { project: project.id }) : ''}
+        ${project.status !== 'draft'
+          ? pageLink('publish.html', t('招募版本', 'Recruitment history'), { id: project.id, view: 'history' }, 'text-button') : ''}
       </div>
     </article>`).join('') || `<p class="work-note">${t('还没有发起项目。', 'You have not created any projects.')}</p>`}
   </section>`
