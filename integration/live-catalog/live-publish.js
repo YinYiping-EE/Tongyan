@@ -5,6 +5,7 @@ const root = document.querySelector('#work-root')
 const requestedId = new URLSearchParams(location.search).get('id')
 let projectId = readId(requestedId)
 let project = null
+let managedClubs = []
 let draft
 let roles
 let loading = true
@@ -36,6 +37,7 @@ function useProject(next) {
   project = next
   draft = {
     title: next?.title ?? '', category: next?.category ?? '学生科研', direction: next?.direction ?? 'ai',
+    club_id: next?.club_id ? String(next.club_id) : '',
     goal: next?.goal ?? '', expected_output: next?.expected_output ?? '',
     ...Object.fromEntries(Object.keys(dateFields).map((key) => [key, localTime(next?.[key])])),
   }
@@ -103,12 +105,21 @@ function stateActions() {
 function projectForm() {
   if (project?.status === 'ended') return stateActions()
   const revision = project && project.status !== 'draft'
+  const current = project?.club_id
+  const choices = managedClubs.filter((club) => club.active)
+  const recorded = current && !choices.some((club) => club.id === current)
+    ? [{ id: current, name: t(`现有归属 #${current}`, `Current affiliation #${current}`) }] : []
+  const clubOptions = [...choices, ...recorded]
   return `<form method="post" class="work-form" data-project-form>
     <fieldset ${saving ? 'disabled' : ''}>
       <section class="work-panel form-grid" data-project-fields>
         ${textInput('title', t('项目名称', 'Project name'), draft.title, 'required minlength="5" maxlength="60"', true)}
         ${select('category', t('项目类别', 'Category'), categories, draft.category)}
         ${select('direction', t('项目方向', 'Project focus'), directions, draft.direction)}
+        ${clubOptions.length ? `<label class="field wide">${t('关联社团（选填）', 'Club affiliation (optional)')}
+          <select name="club_id"><option value="">${t('不关联社团', 'No club affiliation')}</option>
+          ${clubOptions.map((club) => `<option value="${club.id}" ${draft.club_id === String(club.id) ? 'selected' : ''}>${escape(club.name)}</option>`).join('')}
+          </select></label>` : ''}
         ${textArea('goal', t('项目目标', 'Project goal'), draft.goal)}
         ${textArea('expected_output', t('预期成果', 'Expected outcome'), draft.expected_output)}
         <h2 class="wide">${t('时间安排（北京时间）', 'Schedule (China time)')}</h2>
@@ -155,7 +166,9 @@ function draw() {
 
 async function load() {
   try {
-    if (await api.auth.restoreSession() && requestedId !== null) {
+    if (!await api.auth.restoreSession()) return
+    managedClubs = (await api.clubs.mine()).items
+    if (requestedId !== null) {
       const own = (await api.projects.mine()).find((item) => item.id === projectId && !item.hidden_at)
       unavailable = !own
       if (unavailable) notice = { text: t('该项目不可编辑。', 'This project is not available to edit.'), error: true }
@@ -176,7 +189,7 @@ function payload() {
     ...draft,
     ...Object.fromEntries(Object.keys(dateFields).map((key) => [key,
       localTime(project?.[key]) === draft[key] ? project[key] : draft[key] + ':00+08:00'])),
-    club_id: project?.club_id ?? null,
+    club_id: draft.club_id ? Number(draft.club_id) : null,
     ...(revised ? { revision: project.recruitment_revision } : {}),
     roles: roles.map(({ id, is_open, name, capacity, min_hours, accepts_beginners, prerequisites, responsibilities, required_skills }) => ({
       name, capacity, min_hours, accepts_beginners, prerequisites, responsibilities, required_skills,

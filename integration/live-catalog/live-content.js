@@ -131,7 +131,9 @@ function draw() {
   else if (failed) body = pageLink(pageName, t('返回目录', 'Back to directory'))
   else if (desk) body = account ? desk.render(busy) : signInLink()
   else body = id ? detail() : list()
-  if (!clubDirectory) {
+  if (clubDirectory && !id) {
+    body = `<div class="work-shortcuts">${pageLink('manage.html', t('社团维护', 'Club maintenance'), {}, 'text-button')}</div>` + body
+  } else if (!clubDirectory) {
     body = `<nav class="work-subnav" aria-label="${t('经验库导航', 'Experience library navigation')}">
       ${pageLink(pageName, t('浏览经验', 'Browse articles'), {}, 'text-button')}
       ${pageLink(pageName, t('我的文章', 'My articles'), { view: 'mine' }, 'text-button')}
