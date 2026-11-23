@@ -179,7 +179,7 @@ export function createTongyanClient(options: ClientOptions = {}) {
       coverage: (id:RecordId) => send<T.TeamCoverage>('GET',`/projects/${id}/coverage`),
     },
     clubs: {
-      list: (filters:{direction?:string;page?:number}={}) =>
+      list: (filters:{direction?:string;q?:string;page?:number}={}) =>
         send<T.Page<T.PublicClub>>('GET',withQuery('/clubs',filters)),
       details: (id:RecordId) => send<T.ClubDetail>('GET',`/clubs/${id}`),
       mine: () => send<T.ItemList<T.Club>>('GET','/me/clubs'),

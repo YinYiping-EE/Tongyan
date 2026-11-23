@@ -47,8 +47,10 @@ def add_live_catalog(contents, compiler):
         'publish.html': 'live-publish.js',
         'apply.html': 'live-apply.js',
         'team.html': 'live-team.js',
+        'clubs.html': 'live-content.js',
+        'library.html': 'live-content.js',
     }
-    modules = ('live-ui.js', 'team-collaboration.js', *pages.values())
+    modules = ('live-ui.js', 'team-collaboration.js', 'article-desk.js', *dict.fromkeys(pages.values()))
     imports = {'catalog-client.js': hashlib.sha256(contents['catalog-client.js']).hexdigest()[:12]}
     for module in modules:
         data = (ROOT / 'integration/live-catalog' / module).read_bytes()
@@ -63,9 +65,19 @@ def add_live_catalog(contents, compiler):
 
 def switch_to_live_module(content, page, module):
     html = content.decode('utf-8')
-    html, count = re.subn(r'<script defer src="\./(?:data|store|work)\.js\?v=[a-z0-9-]+"></script>', '', html)
-    if count != 3 or html.count('</head>') != 1:
+    directory = page in {'clubs.html', 'library.html'}
+    html, count = re.subn(r'<script defer src="\./(?:data|store|work|pages)\.js\?v=[a-z0-9-]+"></script>', '', html)
+    if count != (2 if directory else 3) or html.count('</head>') != 1:
         raise ValueError(f'Could not identify the original script tags in {page}.')
+    if directory:
+        partner = re.search(r'<section id="smartcar"(?=[\s>]).*?</section>', html, flags=re.DOTALL) if page == 'clubs.html' else None
+        if page == 'clubs.html' and partner is None:
+            raise ValueError('Could not identify the partner section in clubs.html.')
+        body = '<div id="work-root"></div>' + (partner.group() if partner else '')
+        html, count = re.subn(r'(<main\b[^>]*>).*?(</main>)', lambda match: match[1] + body + match[2],
+                              html, flags=re.DOTALL)
+        if count != 1:
+            raise ValueError(f'Could not identify the directory body in {page}.')
     html = html.replace('</head>', f'<script type="module" src="./{module}?v=live"></script></head>')
     html = html.replace('<span class="footer-demo">交互原型 · 示例数据</span>', '')
     return html.encode('utf-8')

@@ -26,7 +26,7 @@ function returnAddress() {
   if (!value) return null
   try {
     const address = new URL(value, location.href)
-    const pages = ['projects.html', 'publish.html', 'apply.html', 'team.html']
+    const pages = ['projects.html', 'publish.html', 'apply.html', 'team.html', 'library.html']
     const allowed = pages.some((page) => address.pathname === new URL('./' + page, location.href).pathname)
     if (address.origin !== location.origin || address.username || address.password ||
         !allowed) return null

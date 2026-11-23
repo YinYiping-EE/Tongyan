@@ -42,10 +42,13 @@ def club_fields(data):
 
 @router.get("/clubs")
 def club_directory(direction: str = "", page: int = Query(1,ge=1,le=100000),
+                   q: str = Query("", max_length=100),
                    db: Session = Depends(db_session)):
     results = db.execute(text("""SELECT id,name,description,direction,activities,updated_by,updated_at
-        FROM clubs WHERE active AND (:d='' OR direction=:d) ORDER BY id DESC LIMIT 21 OFFSET :offset"""),
-        dict(d=direction, offset=(page-1)*20)).mappings().all()
+        FROM clubs WHERE active AND (:d='' OR direction=:d)
+        AND (:q='' OR position(lower(:q) in lower(name))>0 OR position(lower(:q) in lower(description))>0)
+        ORDER BY id DESC LIMIT 21 OFFSET :offset"""),
+        dict(d=direction, q=q.strip(), offset=(page-1)*20)).mappings().all()
     return {"items":[dict(club) for club in results[:20]],"has_more":len(results)>20}
 
 
