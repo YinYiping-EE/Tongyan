@@ -155,3 +155,6 @@ body[data-page] .page-footer,body[data-page] .page-footer>span:first-child{color
   .section-heading h2 { font-size: 22px; }
 
 }
+#catalog-filters [data-advanced-filters] > summary {
+  display: list-item;
+}

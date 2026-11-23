@@ -1,4 +1,4 @@
-import { api, beijingDate, directions, drawPage, escape, isUnauthorized, linkTo, pageLink, projectStatus, readId, requestError,
+import { api, beijingDate, directions, drawPage, escape, isUnauthorized, linkTo, pageLink, projectCategories as categories, projectStatus, readId, requestError,
   setupPage, signInLink, t } from './live-ui.js'
 
 const root = document.querySelector('#work-root')
@@ -29,11 +29,6 @@ const dateFields = {
   ends_at: ['结束时间', 'End date'],
   deadline: ['招募截止', 'Application deadline'],
 }
-const categories = {
-  学生科研: ['学生科研', 'Student research'], 学科竞赛: ['学科竞赛', 'Competition'],
-  大创: ['大创', 'Student innovation project'], 课程项目: ['课程项目', 'Course project'],
-}
-
 function localTime(value) {
   return value ? new Date(Date.parse(value) + 8 * 3600000).toISOString().slice(0, 16) : ''
 }

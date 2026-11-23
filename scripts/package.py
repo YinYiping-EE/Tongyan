@@ -45,6 +45,7 @@ def add_live_catalog(contents, compiler):
         'index.html': 'live-home.js',
         'projects.html': 'catalog.js',
         'workspace.html': 'live-workspace.js',
+        'profile.html': 'live-workspace.js',
         'publish.html': 'live-publish.js',
         'apply.html': 'live-apply.js',
         'team.html': 'live-team.js',

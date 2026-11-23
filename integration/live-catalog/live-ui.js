@@ -8,6 +8,12 @@ export const directions = {
   web: ['软件与 Web', 'Software & Web'],
   hardware: ['嵌入式与硬件', 'Embedded systems'],
 }
+export const projectCategories = {
+  学生科研: ['学生科研', 'Student research'],
+  学科竞赛: ['学科竞赛', 'Competition'],
+  大创: ['大创', 'Student innovation project'],
+  课程项目: ['课程项目', 'Course project'],
+}
 
 export function escape(value) {
   return String(value ?? '').replace(/[&<>"']/g, (character) => ({

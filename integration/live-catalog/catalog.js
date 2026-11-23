@@ -1,5 +1,6 @@
 import { TongyanApiError } from './catalog-client.js'
-import { api, directions, escape, i18n, isUnauthorized, linkTo, pageLink, reportLink, requestError, showMessage, t } from './live-ui.js'
+import { api, directions, escape, i18n, isUnauthorized, linkTo, pageLink, projectCategories,
+  projectStatus, reportLink, requestError, showMessage, t } from './live-ui.js'
 
 const root = document.querySelector('#work-root')
 const params = new URLSearchParams(location.search)
@@ -9,8 +10,17 @@ const projectId = params.get('project')
 const requestedRole = params.get('role')
 const page = Number(params.get('page')) || 1
 const pageNumber = Number.isInteger(page) && page >= 1 && page <= 100000 ? page : 1
+const statuses = {
+  published: ['招募中', 'Recruiting'], paused: ['暂停招募', 'Recruitment paused'],
+  ended: ['已结束', 'Recruitment ended'], closed: ['已截止', 'Deadline passed'],
+  full: ['名额已满', 'No places left'], all: ['全部公开状态', 'All public statuses'],
+}
+const shortFilter = (key) => (params.get(key) ?? '').trim().slice(0, 100)
 const filter = {
-  q: (params.get('q') ?? '').trim().slice(0, 100),
+  q: shortFilter('q'),
+  category: shortFilter('category'),
+  skill: shortFilter('skill'),
+  status: Object.hasOwn(statuses, params.get('status')) ? params.get('status') : 'published',
   direction: Object.hasOwn(directions, params.get('direction')) ? params.get('direction') : '',
   max_hours: hours.includes(params.get('max_hours')) ? params.get('max_hours') : '',
   beginners: params.get('beginners') === '1',
@@ -28,7 +38,7 @@ function directoryLink(changes = {}) {
   for (const [key, value] of Object.entries({
     ...filter, beginners: filter.beginners ? '1' : '', page: pageNumber, ...changes, lang: i18n.language,
   })) {
-    if (value && !(key === 'page' && value === 1)) query.set(key, value)
+    if (value && !(key === 'page' && value === 1) && !(key === 'status' && value === 'published')) query.set(key, value)
   }
   return escape('./projects.html?' + query)
 }
@@ -42,14 +52,22 @@ function date(value) {
 function roleSummary(role) {
   const admission = role.accepts_beginners ? t('接收新手', 'Beginners welcome') : t('要求相关基础', 'Prior knowledge required')
   const availability = role.is_open
-    ? t(`剩余 ${role.remaining_capacity} 个名额`, `${role.remaining_capacity} places left`)
+    ? t(`剩余 ${role.remaining_capacity} 个名额`, `${role.remaining_capacity} ${role.remaining_capacity === 1 ? 'place' : 'places'} left`)
     : t('岗位已关闭', 'Role closed')
   return `${role.min_hours} ${t('小时 / 周', 'hours / week')} · ${admission} · ${availability}`
 }
 
+function listStatus(project) {
+  if (project.status !== 'published') return projectStatus(project.status)
+  if (Date.parse(project.deadline) <= Date.now()) return t(...statuses.closed)
+  if (filter.status === 'full') return t(...statuses.full)
+  return filter.status === 'published' ? t(...statuses.published) : t('已发布', 'Published')
+}
+
 function listCard(project) {
+  const category = Object.hasOwn(projectCategories, project.category) ? t(...projectCategories[project.category]) : project.category
   return `<article class="project-card">
-    <p class="project-category">${escape(direction(project.direction))} · ${escape(project.category)}</p>
+    <p class="project-category">${escape(direction(project.direction))} · ${escape(category)} · ${listStatus(project)}</p>
     <h2>${escape(project.title)}</h2>
     <p class="project-description">${escape(project.goal)}</p>
     <ul class="plain-list">${project.roles.map((role) => `<li><strong>${escape(role.name)}</strong>
@@ -61,10 +79,13 @@ function listCard(project) {
   </article>`
 }
 
-function renderFilters(draft) {
-  return `<form class="directory-filters" id="catalog-filters" method="get" action="./projects.html">
+function renderFilters(draft, expanded) {
+  const categories = Object.entries(projectCategories)
+  if (draft.category && !Object.hasOwn(projectCategories, draft.category)) categories.push([draft.category, [draft.category, draft.category]])
+  return `<form class="work-panel work-form" id="catalog-filters" method="get" action="./projects.html" role="search">
     <input type="hidden" name="lang" value="${i18n.language}">
-    <label class="directory-search"><span class="sr-only">${t('搜索项目', 'Search projects')}</span>
+    <div class="form-grid">
+    <label class="field wide"><span class="sr-only">${t('搜索项目', 'Search projects')}</span>
       <input type="search" name="q" value="${escape(draft.q)}" maxlength="100" placeholder="${t('搜索项目名称或目标', 'Search by project name or goal')}">
     </label>
     <label class="field"><span class="sr-only">${t('项目方向', 'Project focus')}</span>
@@ -79,15 +100,34 @@ function renderFilters(draft) {
         ${hours.map((value) => `<option value="${value}" ${draft.max_hours === value ? 'selected' : ''}>${t(`不超过 ${value} 小时`, `Up to ${value} hours`)}</option>`).join('')}
       </select>
     </label>
-    <label class="check-option"><input type="checkbox" name="beginners" value="1" ${draft.beginners ? 'checked' : ''}>
+    <label class="check-option wide"><input type="checkbox" name="beginners" value="1" ${draft.beginners ? 'checked' : ''}>
       ${t('只看接收新手的岗位', 'Beginners welcome only')}
     </label>
-    <button class="primary-button" type="submit">${t('筛选', 'Filter')}</button>
+    </div>
+    <details ${expanded ? 'open' : ''} data-advanced-filters>
+      <summary>${t('更多筛选', 'More filters')}</summary>
+      <div class="form-grid">
+        <label class="field">${t('项目类别', 'Project category')}<select name="category">
+          <option value="">${t('全部类别', 'All categories')}</option>
+          ${categories.map(([value, label]) => `<option value="${escape(value)}" ${draft.category === value ? 'selected' : ''}>${escape(t(...label))}</option>`).join('')}
+        </select></label>
+        <label class="field">${t('招募状态', 'Recruitment status')}<select name="status">
+          ${Object.entries(statuses).map(([value, label]) => `<option value="${value}" ${draft.status === value ? 'selected' : ''}>${t(...label)}</option>`).join('')}
+        </select></label>
+        <label class="field wide">${t('技能标签', 'Skill tag')}
+          <input name="skill" maxlength="100" value="${escape(draft.skill)}" placeholder="${t('例如 Python', 'For example, Python')}">
+        </label>
+      </div>
+    </details>
+    <div class="form-actions">
+      <button class="primary-button" type="submit">${t('筛选', 'Filter')}</button>
+      ${pageLink('projects.html', t('清空筛选', 'Clear filters'), {}, 'text-button')}
+    </div>
   </form>`
 }
 
-function renderList(draft) {
-  const filters = renderFilters(draft)
+function renderList(draft, expanded) {
+  const filters = renderFilters(draft, expanded)
   if (!result) return filters + renderStatus()
   const items = result.items
   const pagination = pageNumber > 1 || result.has_more ? `<nav class="work-shortcuts" aria-label="${t('项目分页', 'Project pages')}">
@@ -97,8 +137,7 @@ function renderList(draft) {
   </nav>` : ''
   const content = items.length
     ? `<div class="project-grid">${items.map(listCard).join('')}</div>`
-    : `<section class="work-panel work-empty"><h2>${t('没有符合条件的项目', 'No matching projects')}</h2>
-      <a href="./projects.html?lang=${i18n.language}" class="secondary-button">${t('重置筛选', 'Reset filters')}</a></section>`
+    : `<section class="work-panel work-empty"><h2>${t('没有符合条件的项目', 'No matching projects')}</h2></section>`
   return filters + content + pagination
 }
 
@@ -163,6 +202,8 @@ function renderStatus() {
 function render() {
   const form = root.querySelector('#catalog-filters')
   const draft = form ? Object.fromEntries(new FormData(form)) : filter
+  const expanded = form?.querySelector('[data-advanced-filters]').open
+    ?? (Boolean(filter.category || filter.skill) || filter.status !== 'published')
   const active = form?.contains(document.activeElement) ? document.activeElement : null
   const heading = projectId !== null
     ? result?.title ?? t('项目详情', 'Project details')
@@ -175,7 +216,7 @@ function render() {
     <div class="work-feedback" id="catalog-feedback" role="status"></div>
     ${favoritesUnavailable ? `<p class="work-note">${t('暂时无法读取收藏。', 'Saved projects are temporarily unavailable.')}
       <button type="button" class="text-button" data-retry-favorites>${t('重试读取收藏', 'Retry saved projects')}</button></p>` : ''}`
-    + (projectId !== null ? renderDetail() : renderList(draft))
+    + (projectId !== null ? renderDetail() : renderList(draft, expanded))
   if (notice) showMessage(root.querySelector('#catalog-feedback'), notice.text, notice.error)
   const control = active && root.querySelector('#catalog-filters')?.elements[active.name]
   if (control) {

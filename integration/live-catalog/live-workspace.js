@@ -9,7 +9,8 @@ const tabs = {
   applications: ['我的申请', 'My applications'],
   manage: ['我发起的项目', 'My projects'],
 }
-const tab = Object.hasOwn(tabs, params.get('tab')) ? params.get('tab') : 'saved'
+const requestedTab = document.body.dataset.page === 'profile' ? 'profile' : params.get('tab')
+const tab = Object.hasOwn(tabs, requestedTab) ? requestedTab : 'saved'
 let mode = params.get('mode') === 'register' ? 'register' : 'login'
 let ready = false
 let loadFailed = false
