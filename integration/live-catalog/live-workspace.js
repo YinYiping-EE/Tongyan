@@ -26,7 +26,7 @@ function returnAddress() {
   if (!value) return null
   try {
     const address = new URL(value, location.href)
-    const pages = ['projects.html', 'publish.html', 'apply.html', 'team.html', 'library.html']
+    const pages = ['projects.html', 'publish.html', 'apply.html', 'team.html', 'library.html', 'feedback.html']
     const allowed = pages.some((page) => address.pathname === new URL('./' + page, location.href).pathname)
     if (address.origin !== location.origin || address.username || address.password ||
         !allowed) return null
@@ -194,6 +194,7 @@ function workBody(draft) {
     <nav class="work-nav" aria-label="${t('工作台导航', 'Workspace navigation')}">
       ${Object.entries(tabs).map(([key, label]) => `<a href="${workspaceLink({ tab: key })}"
         ${tab === key ? 'aria-current="page"' : ''}>${t(...label)}</a>`).join('')}
+      ${pageLink('feedback.html', t('内容反馈', 'Content feedback'), {}, 'text-button')}
     </nav>
     <div class="work-body">${({ saved: savedProjects, profile: () => profileForm(draft),
       applications: myApplications, manage: myProjects }[tab])()}</div>

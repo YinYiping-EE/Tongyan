@@ -1,5 +1,5 @@
 import { api, beijingDate, directions, drawPage, escape, isUnauthorized, pageLink, projectStatus,
-  readId, requestError, setupPage, signInLink, t } from './live-ui.js'
+  readId, reportLink, requestError, setupPage, signInLink, t } from './live-ui.js'
 import { articleSource, createArticleDesk, plainBody } from './article-desk.js'
 
 const root = document.querySelector('#work-root')
@@ -114,7 +114,8 @@ function detail() {
     ${byline(item)}${articleSource(item)}${plainBody(item.body)}
   </article>`
   return body + `<div class="work-shortcuts">${pageLink(pageName,
-    clubDirectory ? t('返回社团名录', 'Back to clubs') : t('返回经验库', 'Back to experience library'), { ...filters, page })}</div>`
+    clubDirectory ? t('返回社团名录', 'Back to clubs') : t('返回经验库', 'Back to experience library'), { ...filters, page })}
+    ${clubDirectory ? '' : reportLink('article', item.id)}</div>`
 }
 
 function store() {

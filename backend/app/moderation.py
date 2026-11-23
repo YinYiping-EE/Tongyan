@@ -51,8 +51,16 @@ def submit_feedback(data: FeedbackInput, user=Depends(identity), db: Session = D
 
 @router.get("/me/feedback")
 def my_feedback(page: int = Query(1,ge=1,le=100000), user=Depends(identity), db: Session = Depends(db_session)):
-    reports = db.execute(text("""SELECT * FROM feedback WHERE author_id=:u
-        ORDER BY id DESC LIMIT 21 OFFSET :offset"""),
+    reports = db.execute(text("""SELECT f.*,
+        CASE WHEN p.hidden_at IS NULL AND p.status <> 'draft' THEN p.title END AS project_title,
+        CASE WHEN a.hidden_at IS NULL THEN v.title END AS article_title,
+        CASE WHEN EXISTS (SELECT 1 FROM memberships m
+            WHERE m.project_id=r.project_id AND m.user_id=:u AND m.left_at IS NULL) THEN r.name END AS resource_name
+        FROM feedback f LEFT JOIN projects p ON p.id=f.project_id
+        LEFT JOIN articles a ON a.id=f.article_id
+        LEFT JOIN article_versions v ON v.id=a.published_version_id
+        LEFT JOIN team_resources r ON r.id=f.resource_id
+        WHERE f.author_id=:u ORDER BY f.id DESC LIMIT 21 OFFSET :offset"""),
         {"u":user["id"],"offset":(page-1)*20}).mappings().all()
     return {"items":[dict(report) for report in reports[:20]],"has_more":len(reports)>20}
 
@@ -118,9 +126,10 @@ def hide_article(target_id: int, user=Depends(admin_identity), db: Session = Dep
 @router.get("/me/moderation-notices")
 def moderation_notices(user=Depends(identity), db: Session = Depends(db_session)):
     reports = db.execute(text("""SELECT f.id,f.project_id,f.article_id,f.resource_id,f.resolution_action,
-        f.resolution,f.handled_at
+        f.resolution,f.handled_at,p.title AS project_title,v.title AS article_title,r.name AS resource_name
         FROM feedback f LEFT JOIN projects p ON p.id=f.project_id
         LEFT JOIN articles a ON a.id=f.article_id
+        LEFT JOIN article_versions v ON v.id=a.published_version_id
         LEFT JOIN team_resources r ON r.id=f.resource_id
         LEFT JOIN projects rp ON rp.id=r.project_id
         WHERE f.resolution_action IN ('request_changes','hide')

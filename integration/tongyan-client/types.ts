@@ -336,7 +336,13 @@ export interface Feedback {
   handled_at: string | null
   created_at: string
 }
-export type ModerationNotice =
+export interface FeedbackTargetNames {
+  project_title: string | null
+  article_title: string | null
+  resource_name: string | null
+}
+export type MyFeedback = Feedback & FeedbackTargetNames
+export type ModerationNotice = FeedbackTargetNames &
   Pick<Feedback,'id'|'project_id'|'article_id'|'resource_id'|'resolution_action'|'resolution'|'handled_at'>
 export interface AuditRecord {
   stream: 'moderation' | 'recruitment' | 'task'

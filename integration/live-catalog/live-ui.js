@@ -47,6 +47,10 @@ export function signInLink() {
     { return: location.pathname + location.search }, 'primary-button')
 }
 
+export function reportLink(kind, id) {
+  return pageLink('feedback.html', t('反馈问题', 'Report an issue'), { view: 'report', kind, id }, 'text-button')
+}
+
 export function projectStatus(status) {
   switch (status) {
     case 'draft': return t('草稿', 'Draft')

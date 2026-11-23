@@ -1,4 +1,4 @@
-import { api, beijingDate, escape, pageLink, readId, t } from './live-ui.js'
+import { api, beijingDate, escape, pageLink, readId, reportLink, t } from './live-ui.js'
 
 const taskStates = {
   todo: ['待办', 'To do'],
@@ -160,7 +160,8 @@ export function createCollaboration(projectId, view, params) {
       ${resources.map((entry) => `<article class="work-row">
         <div class="row-content"><h3>${escape(entry.name)}</h3><p>${escape(entry.description)}</p></div>
         <div class="row-actions">${externalLink(entry.url, t('打开资料', 'Open resource'))}
-          ${owner || entry.author_id === member.user_id ? link(t('编辑', 'Edit'), { resource: entry.id }) : ''}</div>
+          ${owner || entry.author_id === member.user_id ? link(t('编辑', 'Edit'), { resource: entry.id }) : ''}
+          ${reportLink('resource', entry.id)}</div>
       </article>`).join('') || `<p>${t('团队还没有共享资料。', 'No resources have been shared yet.')}</p>`}
     </section>`
   }

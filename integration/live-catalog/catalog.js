@@ -1,5 +1,5 @@
 import { TongyanApiError } from './catalog-client.js'
-import { api, directions, escape, i18n, isUnauthorized, linkTo, pageLink, requestError, showMessage, t } from './live-ui.js'
+import { api, directions, escape, i18n, isUnauthorized, linkTo, pageLink, reportLink, requestError, showMessage, t } from './live-ui.js'
 
 const root = document.querySelector('#work-root')
 const params = new URLSearchParams(location.search)
@@ -129,7 +129,7 @@ function renderDetail() {
     </section>`).join('')}
   </div><div class="work-shortcuts">
     ${stillRecruiting ? pageLink('apply.html', t('申请加入', 'Apply to join'), { project: project.id }, 'primary-button') : ''}
-    ${back}${favoriteAction(project)}</div>`
+    ${back}${favoriteAction(project)}${reportLink('project', project.id)}</div>`
 }
 
 function favoriteAction(project) {

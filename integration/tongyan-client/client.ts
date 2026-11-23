@@ -200,7 +200,7 @@ export function createTongyanClient(options: ClientOptions = {}) {
     },
     feedback: {
       submit: (feedback:T.FeedbackInput) => send<T.Feedback>('POST','/feedback',feedback),
-      mine: (page=1) => send<T.Page<T.Feedback>>('GET',withQuery('/me/feedback',{page})),
+      mine: (page=1) => send<T.Page<T.MyFeedback>>('GET',withQuery('/me/feedback',{page})),
       notices: () => send<T.ItemList<T.ModerationNotice>>('GET','/me/moderation-notices'),
     },
     admin: {

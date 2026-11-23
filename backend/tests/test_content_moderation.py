@@ -99,12 +99,15 @@ def test_article_review_revision_and_hidden_search():
     resolve = f"/admin/feedback/{report['id']}/resolve"
     request(author,"POST",resolve,403,json={"action":"hide","resolution":"下架"})
     assert request(author,"GET","/me/feedback")["items"] == []
+    assert request(reader,"GET","/me/feedback")["items"][0]["article_title"] == update["title"]
     request(admin,"POST",resolve,json={"action":"hide","resolution":"文章已下架"})
     request(reader,"GET",article_path,404)
     results = request(reader,"GET","/articles",params={"direction":original["direction"],"q":"图像标注"})
     assert draft["article_id"] not in {article["id"] for article in results["items"]}
-    assert request(reader,"GET","/me/feedback")["items"][0]["status"] == "resolved"
-    assert request(author,"GET","/me/moderation-notices")["items"][0]["resolution"] == "文章已下架"
+    feedback = request(reader,"GET","/me/feedback")["items"][0]
+    assert feedback["status"] == "resolved" and feedback["article_title"] is None
+    notice = request(author,"GET","/me/moderation-notices")["items"][0]
+    assert notice["resolution"] == "文章已下架" and notice["article_title"] == update["title"]
     request(reader,"GET","/admin/audit",403)
     events = request(admin,"GET","/admin/audit")["items"]
     assert any(event["object_type"]=="article" and event["object_id"]==draft["article_id"]

@@ -49,6 +49,7 @@ def add_live_catalog(contents, compiler):
         'team.html': 'live-team.js',
         'clubs.html': 'live-content.js',
         'library.html': 'live-content.js',
+        'feedback.html': 'live-feedback.js',
     }
     modules = ('live-ui.js', 'team-collaboration.js', 'article-desk.js', *dict.fromkeys(pages.values()))
     imports = {'catalog-client.js': hashlib.sha256(contents['catalog-client.js']).hexdigest()[:12]}
@@ -59,6 +60,7 @@ def add_live_catalog(contents, compiler):
             data = data.replace(f"'{path}'".encode(), f"'{path}?v={digest}'".encode())
         contents[module] = data
         imports[module] = hashlib.sha256(data).hexdigest()[:12]
+    contents['feedback.html'] = contents['workspace.html'].replace(b'data-page="workspace"', b'data-page="feedback"')
     for page, module in pages.items():
         contents[page] = switch_to_live_module(contents[page], page, module)
 
