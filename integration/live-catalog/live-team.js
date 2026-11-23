@@ -1,11 +1,13 @@
 import { api, applicationStatus, beijingDate, drawPage, escape, isUnauthorized, linkTo, pageLink, readId,
   requestError, setupPage, signInLink, t } from './live-ui.js'
 import { createCollaboration } from './team-collaboration.js'
+import { renderCoverage } from './team-coverage.js'
 
 const root = document.querySelector('#work-root')
 const params = new URLSearchParams(location.search)
 const projectId = readId(params.get('project'))
-const tabs = { members: ['成员与审核', 'Members and review'], tasks: ['任务看板', 'Task board'], resources: ['共享资料', 'Shared resources'] }
+const tabs = { members: ['成员与审核', 'Members and review'], tasks: ['任务看板', 'Task board'],
+  resources: ['共享资料', 'Shared resources'], coverage: ['技能覆盖', 'Skill coverage'] }
 const view = Object.hasOwn(tabs, params.get('view')) ? params.get('view') : 'members'
 const collaboration = createCollaboration(projectId, view, params)
 let team
@@ -16,11 +18,12 @@ let loading = true
 let saving = false
 let notice
 let applications = []
+let coverage
 const reasons = new Map()
 
 function applicationCard(item) {
   const basics = item.profile_snapshot
-  return `<article class="work-row">
+  return `<article class="work-row" id="application-${item.id}" tabindex="-1">
     <div class="row-content">
       <h3>${escape(basics.display_name)}</h3>
       <span class="work-status ${item.status === 'joined' ? 'joined' : ''}">${applicationStatus(item.status)}</span>
@@ -49,9 +52,11 @@ function applicationCard(item) {
 
 function teamBody() {
   const navigation = `<nav class="work-subnav" aria-label="${t('团队工作区', 'Team workspace')}">
-    ${Object.entries(tabs).map(([key, label]) => `<a href="${escape(linkTo('team.html', { project: projectId, view: key }))}"
+    ${Object.entries(tabs).filter(([key]) => key !== 'coverage' || owner).map(([key, label]) => `<a href="${escape(linkTo('team.html', { project: projectId, view: key }))}"
       ${view === key ? 'aria-current="page"' : ''}>${t(...label)}</a>`).join('')}
   </nav>`
+  if (view === 'coverage') return navigation + (owner ? renderCoverage(coverage)
+    : `<p class="work-note">${t('仅项目负责人可查看技能覆盖和候选组合。', 'Only the project owner can view skill coverage and candidate groups.')}</p>`)
   if (view !== 'members') return navigation + collaboration.render(team, member, owner, saving)
   return navigation + `<section class="work-panel">
     <header><h2>${t('团队成员', 'Team members')}</h2>
@@ -103,6 +108,7 @@ async function load() {
       return null
     })])
     if (view === 'members' && membership.is_owner) applications = (await api.applications.forProject(projectId)).items
+    if (view === 'coverage' && membership.is_owner) coverage = await api.matching.coverage(projectId)
     await collaboration.load()
     member = currentTeam.members.find((entry) => entry.id === membership.membership_id)
     if (!member) {
@@ -118,6 +124,11 @@ async function load() {
   } finally {
     loading = false
     draw()
+    if (view === 'members' && owner && /^#application-\d+$/.test(location.hash)) {
+      const application = document.getElementById(location.hash.slice(1))
+      application?.focus({ preventScroll: true })
+      application?.scrollIntoView({ block: 'center' })
+    }
   }
 }
 

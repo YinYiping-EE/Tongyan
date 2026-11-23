@@ -6,6 +6,7 @@ const params = new URLSearchParams(location.search)
 const direction = (value) => Object.hasOwn(directions, value) ? t(...directions[value]) : value
 const hours = ['4', '6', '8', '12']
 const projectId = params.get('project')
+const requestedRole = params.get('role')
 const page = Number(params.get('page')) || 1
 const pageNumber = Number.isInteger(page) && page >= 1 && page <= 100000 ? page : 1
 const filter = {
@@ -108,6 +109,8 @@ function renderDetail() {
   const stillRecruiting = project.status === 'published'
     && Date.parse(project.deadline) > Date.now()
     && project.roles.some((role) => role.is_open && role.remaining_capacity > 0)
+  const focused = project.roles.find((role) => String(role.id) === requestedRole)
+  const displayed = focused ? [focused, ...project.roles.filter((role) => role.id !== focused.id)] : project.roles
   return `<section class="work-panel">
     <header>
       <p class="work-note">${escape(direction(project.direction))} · ${escape(project.category)}</p>
@@ -121,14 +124,18 @@ function renderDetail() {
   </section>
   <h2>${t('招募岗位', 'Recruiting roles')}</h2>
   <div class="project-grid">
-    ${project.roles.map((role) => `<section class="work-panel">
-      <h3>${escape(role.name)}</h3><p class="work-note">${roleSummary(role)}</p>
+    ${displayed.map((role) => `<section class="work-panel">
+      <h3>${escape(role.name)}</h3>
+      ${role === focused ? `<span class="work-status">${t('所选岗位', 'Selected role')}</span>` : ''}
+      <p class="work-note">${roleSummary(role)}</p>
       <p><strong>${t('所需基础', 'Prerequisites')}</strong> · ${escape(role.prerequisites)}</p>
       <p><strong>${t('岗位职责', 'Responsibilities')}</strong> · ${escape(role.responsibilities)}</p>
       ${role.required_skills.length ? `<p><strong>${t('技能', 'Skills')}</strong> · ${escape(role.required_skills.join(' / '))}</p>` : ''}
     </section>`).join('')}
   </div><div class="work-shortcuts">
-    ${stillRecruiting ? pageLink('apply.html', t('申请加入', 'Apply to join'), { project: project.id }, 'primary-button') : ''}
+    ${stillRecruiting ? pageLink('apply.html', t('申请加入', 'Apply to join'),
+      focused?.is_open && focused.remaining_capacity > 0 ? { project: project.id, role: focused.id } : { project: project.id },
+      'primary-button') : ''}
     ${back}${favoriteAction(project)}${reportLink('project', project.id)}</div>`
 }
 
@@ -162,7 +169,9 @@ function render() {
     : t('项目库', 'Project directory')
   document.title = `${heading} · 同研 Tongyan`
   root.innerHTML = `<div class="work-heading"><h1>${escape(heading)}</h1>
-    ${projectId === null ? pageLink('publish.html', t('发布招募', 'Create a project'), {}, 'primary-button') : ''}</div>
+    ${projectId === null ? `<div class="work-shortcuts">
+      ${pageLink('match.html', t('按条件匹配', 'Match by criteria'))}
+      ${pageLink('publish.html', t('发布招募', 'Create a project'), {}, 'primary-button')}</div>` : ''}</div>
     <div class="work-feedback" id="catalog-feedback" role="status"></div>
     ${favoritesUnavailable ? `<p class="work-note">${t('暂时无法读取收藏。', 'Saved projects are temporarily unavailable.')}
       <button type="button" class="text-button" data-retry-favorites>${t('重试读取收藏', 'Retry saved projects')}</button></p>` : ''}`

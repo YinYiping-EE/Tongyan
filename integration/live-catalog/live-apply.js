@@ -14,7 +14,7 @@ let project
 let profile
 let application
 let member
-let draft = {}
+let draft = { role_id: readId(params.get('role')) }
 
 const workspace = () => pageLink('workspace.html', t('查看我的申请', 'My applications'), { tab: 'applications' })
 const teamLink = () => pageLink('team.html', t('进入团队', 'Open team'), { project: project.id }, 'primary-button')
@@ -47,8 +47,11 @@ function applyForm() {
       }, 'primary-button')}`
   }
   const selected = roles.find((role) => role.id === Number(draft.role_id)) ?? roles[0]
+  const wanted = readId(params.get('role'))
+  const changed = wanted && !roles.some((role) => role.id === wanted)
   return `<div class="work-split">
     <form class="work-panel work-form" method="post" data-action="apply">
+      ${changed ? `<p class="work-note">${t('原选岗位已不可申请，请核对其他岗位。', 'The originally selected role is unavailable. Review the other roles.')}</p>` : ''}
       <fieldset ${pending ? 'disabled' : ''}>
         <label class="field">${t('申请岗位', 'Role')}
           <select name="role_id" required>${roles.map((role) => `<option value="${role.id}" ${role.id === selected.id ? 'selected' : ''}>${escape(role.name)}</option>`).join('')}</select>
@@ -61,7 +64,7 @@ function applyForm() {
           <small>${t('写明为什么想参加，以及你可以从什么工作开始。至少 20 个字。', 'Describe why you want to join and what you can contribute. Use at least 20 characters.')}</small>
         </label>
         <div class="form-actions"><button type="submit" class="primary-button">${t('提交申请', 'Submit application')}</button>
-          ${pageLink('projects.html', t('返回项目详情', 'Back to project details'), { project: project.id })}</div>
+          ${pageLink('projects.html', t('返回项目详情', 'Back to project details'), { project: project.id, role: selected.id })}</div>
       </fieldset>
     </form>
     <div data-role-details>${roleDetails(selected)}</div>
