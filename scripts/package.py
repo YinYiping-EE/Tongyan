@@ -42,6 +42,7 @@ def add_live_catalog(contents, compiler):
                         '--outDir', staging], check=True)
         contents['catalog-client.js'] = (Path(staging) / 'client.js').read_bytes()
     pages = {
+        'index.html': 'live-home.js',
         'projects.html': 'catalog.js',
         'workspace.html': 'live-workspace.js',
         'publish.html': 'live-publish.js',
@@ -69,6 +70,9 @@ def add_live_catalog(contents, compiler):
 
 def switch_to_live_module(content, page, module):
     html = content.decode('utf-8')
+    if page == 'index.html':
+        html = live_home_markup(html)
+        return html.replace('</head>', f'<script type="module" src="./{module}?v=live"></script></head>').encode('utf-8')
     directory = page in {'clubs.html', 'library.html'}
     html, count = re.subn(r'<script defer src="\./(?:data|store|work|pages)\.js\?v=[a-z0-9-]+"></script>', '', html)
     if count != (2 if directory else 3) or html.count('</head>') != 1:
@@ -85,6 +89,28 @@ def switch_to_live_module(content, page, module):
     html = html.replace('</head>', f'<script type="module" src="./{module}?v=live"></script></head>')
     html = html.replace('<span class="footer-demo">交互原型 · 示例数据</span>', '')
     return html.encode('utf-8')
+
+
+def live_home_markup(html):
+    replacements = (
+        ('<body>', '<body data-live-home>'),
+        ('推荐项目<span class="count-badge" id="project-count">3 个示例项目</span>', '开放招募'),
+        ('id="project-grid"', 'id="live-home-projects"'),
+        ('推荐社团</h2>', '社团与合作</h2>'),
+        ('推荐经验</h2>', '最新经验</h2>'),
+        ('<span class="footer-demo">交互原型 · 示例数据</span>', ''),
+    )
+    for original, replacement in replacements:
+        if html.count(original) != 1:
+            raise ValueError(f'Could not find the homepage element: {original}')
+        html = html.replace(original, replacement)
+    html, club = re.subn(r'<a class="club-preview" href="\./clubs\.html#ai">.*?</a>',
+                        '<div id="live-home-clubs"></div>', html, flags=re.DOTALL)
+    html, article = re.subn(r'<article class="article-preview">.*?</article>',
+                           '<div id="live-home-articles"></div>', html, flags=re.DOTALL)
+    if club != 1 or article != 1:
+        raise ValueError('Could not identify the homepage directory previews.')
+    return html
 
 
 def main(live_catalog=False, compiler=None):

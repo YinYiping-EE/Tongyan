@@ -4,6 +4,7 @@
   const $$ = selector => [...document.querySelectorAll(selector)];
   const params = new URLSearchParams(location.search);
   const view = 'discover';
+  const liveHome = document.body.hasAttribute('data-live-home');
   const capture = params.get('capture') === '1';
   const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
   let mode = (params.get('mode') === 'knowledge' || params.get('view') === 'knowledge') ? 'knowledge' : 'projects';
@@ -109,6 +110,7 @@
   $('.partner-strip').hidden = true;
   setMode(mode);
   function renderProjects() {
+    if (liveHome) return;
     const beginner = $('#beginner-filter').getAttribute('aria-pressed') === 'true';
     const direction = $('#direction-filter').value;
     const time = $('#time-filter').value;
@@ -186,7 +188,10 @@
   function showProject(id) {
     const project = projects.find(item => item.id === id);
     if (!project) return;
-    openDialog('项目详情 · 示例数据', `<h2 id="dialog-title">${project.title}</h2><p>${project.description}</p><div class="tag-row"><span class="tag beginner">接收新手</span><span class="tag recruit">招募中 · 示例状态</span><span class="tag">${project.club}</span></div><dl><dt>所需基础</dt><dd>${project.foundation}</dd><dt>加入后负责</dt><dd>${project.duty}</dd><dt>每周投入</dt><dd>${project.hours} 小时</dd><dt>剩余名额</dt><dd>${project.places} 人（示例业务数据）</dd><dt>截止时间</dt><dd>2026.${project.deadline}</dd></dl><h3>加入前，可以先做这些准备</h3><p>${project.prepare}</p><p>向负责人说明已有基础与可投入时间，确认任务安排后再决定加入。AI 推荐不会自动提交申请。</p><div class="dialog-actions"><button type="button" class="secondary-button" data-source="project:${project.id}">查看招募来源</button><button type="button" class="primary-button" data-apply="${project.id}">体验申请流程${icon('arrow-right')}</button></div>`);
+    const next = liveHome
+      ? `<button type="button" class="primary-button" data-action="directory">浏览项目库${icon('arrow-right')}</button>`
+      : `<button type="button" class="primary-button" data-apply="${project.id}">体验申请流程${icon('arrow-right')}</button>`;
+    openDialog('项目详情 · 示例数据', `<h2 id="dialog-title">${project.title}</h2><p>${project.description}</p><div class="tag-row"><span class="tag beginner">接收新手</span><span class="tag recruit">招募中 · 示例状态</span><span class="tag">${project.club}</span></div><dl><dt>所需基础</dt><dd>${project.foundation}</dd><dt>加入后负责</dt><dd>${project.duty}</dd><dt>每周投入</dt><dd>${project.hours} 小时</dd><dt>剩余名额</dt><dd>${project.places} 人（示例业务数据）</dd><dt>截止时间</dt><dd>2026.${project.deadline}</dd></dl><h3>加入前，可以先做这些准备</h3><p>${project.prepare}</p><p>向负责人说明已有基础与可投入时间，确认任务安排后再决定加入。AI 推荐不会自动提交申请。</p><div class="dialog-actions"><button type="button" class="secondary-button" data-source="project:${project.id}">查看招募来源</button>${next}</div>`);
   }
   function showSource(id) {
     if (id === 'project' || id.startsWith('project:')) {
@@ -220,7 +225,11 @@
     if (button.dataset.apply) openPage('./apply.html?project='+encodeURIComponent(button.dataset.apply));
     const action = button.dataset.action;
     if (action === 'clubs') openPage('./clubs.html');
-    if (action === 'library') openPage('./library.html');
+    if (action === 'directory') openPage('./projects.html');
+    if (action === 'library') {
+      if (liveHome) showSource('guide');
+      else openPage('./library.html');
+    }
     if (action === 'followup') { dialog.close(); setMode('knowledge'); input.value = i18n.text('新手参加植物识别项目，可以从哪些任务开始？'); input.focus(); $('#ai-form').scrollIntoView({behavior:reducedMotion.matches?'instant':'smooth',block:'center'}); }
     if (action === 'explain') { setMode('projects'); input.focus(); $('#ai-form').scrollIntoView({behavior:reducedMotion.matches?'instant':'smooth',block:'center'}); }
     if (action === 'dismiss-response') $('#ai-response').hidden = true;
