@@ -149,7 +149,7 @@ def main(live_catalog=False, compiler=None):
         nginx = 'deploy/pilot/nginx-api.conf' if live_catalog else 'deploy/nginx.conf'
         package.write(ROOT / nginx, 'nginx.conf')
         package.write(ROOT / 'deploy/README.md', 'DEPLOY.md')
-    print(f'Validated {len(contents)} site files. Release: {archive}')
+    print(f'Validated {len(contents)} site files. Release: {archive}', flush=True)
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)

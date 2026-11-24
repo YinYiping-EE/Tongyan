@@ -52,10 +52,10 @@ def build(rehearsal=False):
         for name,body in entries.items():
             package.writestr(name,body)
         package.writestr("manifest.json",json.dumps(manifest,indent=2)+"\n")
-    print(archive)
+    return archive
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--rehearsal", action="store_true", help="Include non-AI test sources and fixture generator")
-    build(parser.parse_args().rehearsal)
+    print(build(parser.parse_args().rehearsal))
