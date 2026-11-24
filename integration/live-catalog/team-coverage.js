@@ -4,6 +4,7 @@ const skills = (values) => escape(values.join(' / ')) || t('无', 'None')
 
 export function renderCoverage(result) {
   const roles = new Map(result.roles.map((role) => [role.id, role.name]))
+  const missing = new Set(result.missing_skills)
   return `<section class="work-panel">
     <h2>${t('团队技能覆盖', 'Team skill coverage')}</h2>
     <p class="work-note">${t('招募版本', 'Recruitment version')} ${result.recruitment_revision}</p>
@@ -14,13 +15,23 @@ export function renderCoverage(result) {
     <h3>${t('成员自述技能', 'Members’ reported skills')}</h3>
     <ul class="plain-list">${result.members.map((item) => `<li><strong>${escape(item.display_name)}</strong> · ${skills(item.skills)}</li>`).join('')}</ul>
     <h3>${t('岗位余量', 'Role availability')}</h3>
-    <ul class="plain-list">${result.roles.map((role) => `<li><strong>${escape(role.name)}</strong> ·
-      ${role.is_open ? t(`剩余 ${role.remaining_capacity} 个名额`, `${role.remaining_capacity} places left`) : t('岗位已关闭', 'Role closed')}
-      · ${t(`每周最低 ${role.min_hours} 小时`, `From ${role.min_hours} hours per week`)}
-      · ${skills(role.required_skills)}</li>`).join('')}</ul>
+    <ul class="plain-list">${result.roles.map((role) => {
+      const gaps = role.required_skills.filter((skill) => missing.has(skill.trim().toLowerCase()))
+      return `<li><strong>${escape(role.name)}</strong> ·
+        ${role.is_open ? t(`剩余 ${role.remaining_capacity} 个名额`, `${role.remaining_capacity} places left`) : t('岗位已关闭', 'Role closed')}
+        · ${t(`每周最低 ${role.min_hours} 小时`, `From ${role.min_hours} hours per week`)}
+        · ${skills(role.required_skills)}
+        ${gaps.length ? `<p class="work-note">${t('可通过此岗位补充的技能', 'Skills this role could fill')} · ${skills(gaps)}</p>` : ''}
+      </li>`
+    }).join('')}</ul>
   </section>
   <section aria-labelledby="coverage-groups">
     <h2 id="coverage-groups">${t('候选组合', 'Candidate groups')}</h2>
+    ${result.search_limited ? `<p class="work-note">${t('部分搭配尚未检查，可继续在申请审核中比较候选人。', 'Some combinations remain unchecked. You can compare the applicants in the review panel.')}</p>` : ''}
+    ${result.candidates_without_skills ? `<p class="work-note">${t(
+      `${result.candidates_without_skills} 名申请者未提供技能标签，可在申请审核时联系补充。`,
+      `${result.candidates_without_skills} applicant(s) have no skill tags. Ask for details during application review.`,
+    )}</p>` : ''}
     ${result.groups.length ? result.groups.map((group, index) => `<article class="work-panel">
       <header><h3>${t(`组合 ${index + 1}`, `Group ${index + 1}`)}</h3>
         <span class="work-status">${group.feasible ? t('补齐技能缺口', 'Fills the skill gaps') : t('仍有技能缺口', 'Some skill gaps remain')}</span></header>

@@ -14,7 +14,8 @@ from .team_access import team_access
 
 router = APIRouter()
 RANKING_VERSION = "tags-70-30-v1"
-COVERAGE_VERSION = "coverage-greedy-v1"
+COVERAGE_VERSION = "coverage-constraints-v2"
+GROUP_SEARCH_LIMIT = 2000
 
 
 class MatchInput(Form):
@@ -102,12 +103,7 @@ def preparation_articles(db, directions):
     return result
 
 
-def build_groups(candidates, needed, free_slots):
-    """Explore several deterministic starts and greedily extend each group."""
-    if not needed:
-        return []
-    relevant = [c for c in candidates if c["skill_set"] & needed]
-    relevant.sort(key=lambda c:(-len(c["skill_set"] & needed), c["application_id"]))
+def greedy_groups(relevant, needed, free_slots):
     groups = {}
     for start in relevant[:8]:
         selected = [start]
@@ -128,10 +124,72 @@ def build_groups(candidates, needed, free_slots):
             unseen -= next_pick["skill_set"]
         key = tuple(sorted(candidate["application_id"] for candidate in selected))
         groups[key] = (selected,unseen)
+    return groups
+
+
+def group_extensions(selected, unseen, users, occupied, options):
+    for candidate in options:
+        role = candidate["role_id"]
+        yield (selected + (candidate,), unseen - candidate["skill_set"],
+               users | {candidate["user_id"]}, {**occupied, role: occupied.get(role, 0) + 1})
+
+
+def find_complete_groups(relevant, needed, free_slots, groups):
+    """Branch on applicants who can cover a missing skill under the current constraints."""
+    by_skill = {skill: [] for skill in needed}
+    for candidate in relevant:
+        for skill in candidate["skill_set"] & needed:
+            by_skill[skill].append(candidate)
+    if not all(by_skill.values()):
+        return False
+
+    ordered_skills = sorted(needed, key=lambda skill: (len(by_skill[skill]), skill))
+    feasible_count = sum(not unseen for _, unseen in groups.values())
+    frontier = [iter([((), needed, frozenset(), {})])]
+    visited = set()
+    for _ in range(GROUP_SEARCH_LIMIT):
+        while frontier:
+            state = next(frontier[-1], None)
+            if state is not None:
+                break
+            frontier.pop()
+        if not frontier:
+            return False
+
+        selected, unseen, users, occupied = state
+        key = tuple(sorted(candidate["application_id"] for candidate in selected))
+        if key in visited:
+            continue
+        visited.add(key)
+        if not unseen:
+            if key not in groups:
+                groups[key] = (selected, unseen)
+                feasible_count += 1
+            if feasible_count >= 3:
+                return False
+            continue
+
+        skill = next(skill for skill in ordered_skills if skill in unseen)
+        options = [c for c in by_skill[skill] if c["user_id"] not in users
+                   and occupied.get(c["role_id"], 0) < free_slots[c["role_id"]]]
+        options.sort(key=lambda c: (-len(c["skill_set"] & unseen), c["application_id"]))
+        frontier.append(group_extensions(selected, unseen, users, occupied, options))
+    return True
+
+
+def build_groups(candidates, needed, free_slots):
+    if not needed:
+        return [], False
+    relevant = [c for c in candidates if c["skill_set"] & needed and free_slots.get(c["role_id"], 0) > 0]
+    relevant.sort(key=lambda c: (-len(c["skill_set"] & needed), c["application_id"]))
+    groups = greedy_groups(relevant, needed, free_slots)
+    search_limited = sum(not unseen for _, unseen in groups.values()) < 3 and find_complete_groups(
+        relevant, needed, free_slots, groups)
+
     ordered = sorted(groups.items(),key=lambda entry:(len(entry[1][1]),len(entry[0]),entry[0]))
-    return [{"candidates":[{k:v for k,v in candidate.items() if k!="skill_set"} for candidate in selected],
-             "covered_skills":sorted(needed - unseen),"missing_skills":sorted(unseen),
-             "feasible":not unseen} for _,(selected,unseen) in ordered[:3]]
+    return ([{"candidates":[{k:v for k,v in candidate.items() if k!="skill_set"} for candidate in selected],
+              "covered_skills":sorted(needed - unseen),"missing_skills":sorted(unseen),
+              "feasible":not unseen} for _,(selected,unseen) in ordered[:3]], search_limited)
 
 
 @router.get("/projects/{project_id}/coverage")
@@ -166,7 +224,11 @@ def team_coverage(project_id: int, user=Depends(identity), db: Session = Depends
             ORDER BY a.id"""),dict(p=project_id,roles=list(free_slots))).mappings()
         candidates = [dict(candidate,skill_set=normalized(candidate.skills)) for candidate in records]
 
+    # The project lock protects the snapshot, and the search only uses the copied data.
+    db.rollback()
+    groups, search_limited = build_groups(candidates, needed, free_slots)
     return {"method":COVERAGE_VERSION,"project_id":project_id,"recruitment_revision":project.recruitment_revision,
             "required_skills":sorted(key_skills),"covered_skills":sorted(key_skills & team_skills),
             "missing_skills":sorted(needed),"members":[dict(member) for member in members],
-            "roles":[dict(role) for role in roles],"groups":build_groups(candidates,needed,free_slots)}
+            "roles":[dict(role) for role in roles],"groups":groups,"search_limited":search_limited,
+            "candidates_without_skills":sum(not candidate["skill_set"] for candidate in candidates)}

@@ -7,6 +7,7 @@ from test_w2 import account, engine
 from test_w3 import invite, request, submit
 from test_team_workspace import join
 from test_content_moderation import administrator, article_input
+from app import matching
 
 
 def save_profile(client, skills, interest, hours=4):
@@ -27,6 +28,36 @@ def project(owner, direction, skills, *, hours=4, beginner=True, capacity=1, sec
     })
     request(owner,"POST",f"/projects/{draft['id']}/publish")
     return draft
+
+
+def test_coverage_finds_a_group_missed_by_the_first_greedy_candidates():
+    needed = set("abcdef")
+    candidates = [
+        {"application_id": i, "user_id": i, "role_id": 1, "skill_set": set("abcd")}
+        for i in range(1, 9)
+    ] + [
+        {"application_id": 9, "user_id": 9, "role_id": 1, "skill_set": set("abe")},
+        {"application_id": 10, "user_id": 10, "role_id": 2, "skill_set": set("cdf")},
+    ]
+    slots = {1: 1, 2: 1}
+    assert all(unseen for _, unseen in matching.greedy_groups(candidates, needed, slots).values())
+    groups, limited = matching.build_groups(candidates, needed, slots)
+    assert not limited and groups == matching.build_groups(list(reversed(candidates)), needed, slots)[0]
+    assert groups[0]["feasible"] and len(groups) <= 3
+    assert {c["application_id"] for c in groups[0]["candidates"]} == {9, 10}
+
+
+def test_coverage_keeps_constraints_and_discloses_search_limits(monkeypatch):
+    needed = {"sql", "git"}
+    candidates = [
+        {"application_id": 1, "user_id": 25, "role_id": 1, "skill_set": {"sql"}},
+        {"application_id": 2, "user_id": 25, "role_id": 2, "skill_set": {"git"}},
+    ]
+    groups, limited = matching.build_groups(candidates, needed, {1: 1, 2: 1})
+    assert not limited and groups and all(not group["feasible"] for group in groups)
+    assert all(len(group["candidates"]) == 1 for group in groups)
+    monkeypatch.setattr(matching, "GROUP_SEARCH_LIMIT", 1)
+    assert matching.build_groups(candidates, needed, {1: 1, 2: 1}) == (groups, True)
 
 
 def test_rule_matching_reproducible_and_excludes_unavailable_roles():

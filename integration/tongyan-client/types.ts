@@ -265,6 +265,8 @@ export interface TeamCoverage {
   required_skills: string[]
   covered_skills: string[]
   missing_skills: string[]
+  search_limited: boolean
+  candidates_without_skills: number
   members: { id: number; role_id: number | null; user_id: number; display_name: string; skills: string[] }[]
   roles: Pick<Role,'id'|'name'|'is_open'|'min_hours'|'required_skills'|'remaining_capacity'>[]
   groups: {
