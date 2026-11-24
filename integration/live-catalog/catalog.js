@@ -11,17 +11,13 @@ const projectId = params.get('project')
 const requestedRole = params.get('role')
 const page = Number(params.get('page')) || 1
 const pageNumber = Number.isInteger(page) && page >= 1 && page <= 100000 ? page : 1
-const statuses = {
-  published: ['招募中', 'Recruiting'], paused: ['暂停招募', 'Recruitment paused'],
-  ended: ['已结束', 'Recruitment ended'], closed: ['已截止', 'Deadline passed'],
-  full: ['名额已满', 'No places left'], all: ['全部公开状态', 'All public statuses'],
-}
+const statusFilters = ['published', 'paused', 'ended', 'closed', 'full', 'all']
 const shortFilter = (key) => (params.get(key) ?? '').trim().slice(0, 100)
 const filter = {
   q: shortFilter('q'),
   category: shortFilter('category'),
   skill: shortFilter('skill'),
-  status: Object.hasOwn(statuses, params.get('status')) ? params.get('status') : 'published',
+  status: statusFilters.includes(params.get('status')) ? params.get('status') : 'published',
   direction: Object.hasOwn(directions, params.get('direction')) ? params.get('direction') : '',
   max_hours: hours.includes(params.get('max_hours')) ? params.get('max_hours') : '',
   beginners: params.get('beginners') === '1',
@@ -58,17 +54,10 @@ function roleSummary(role) {
   return `${role.min_hours} ${t('小时 / 周', 'hours / week')} · ${admission} · ${availability}`
 }
 
-function listStatus(project) {
-  if (project.status !== 'published') return projectStatus(project.status)
-  if (Date.parse(project.deadline) <= Date.now()) return t(...statuses.closed)
-  if (filter.status === 'full') return t(...statuses.full)
-  return filter.status === 'published' ? t(...statuses.published) : t('已发布', 'Published')
-}
-
 function listCard(project) {
   const category = Object.hasOwn(projectCategories, project.category) ? t(...projectCategories[project.category]) : project.category
   return `<article class="project-card">
-    <p class="project-category">${escape(direction(project.direction))} · ${escape(category)} · ${listStatus(project)}</p>
+    <p class="project-category">${escape(direction(project.direction))} · ${escape(category)} · ${projectStatus(project.recruitment_status ?? project.status)}</p>
     <h2>${escape(project.title)}</h2>
     <p class="project-description">${escape(project.goal)}</p>
     <ul class="plain-list">${project.roles.map((role) => `<li><strong>${escape(role.name)}</strong>
@@ -113,7 +102,8 @@ function renderFilters(draft, expanded) {
           ${categories.map(([value, label]) => `<option value="${escape(value)}" ${draft.category === value ? 'selected' : ''}>${escape(t(...label))}</option>`).join('')}
         </select></label>
         <label class="field">${t('招募状态', 'Recruitment status')}<select name="status">
-          ${Object.entries(statuses).map(([value, label]) => `<option value="${value}" ${draft.status === value ? 'selected' : ''}>${t(...label)}</option>`).join('')}
+          ${statusFilters.map((value) => `<option value="${value}" ${draft.status === value ? 'selected' : ''}>${value === 'all'
+            ? t('全部公开状态', 'All public statuses') : projectStatus(value)}</option>`).join('')}
         </select></label>
         <label class="field wide">${t('技能标签', 'Skill tag')}
           <input name="skill" list="catalog-skill-options" maxlength="100" value="${escape(draft.skill)}" placeholder="${t('例如 Python', 'For example, Python')}">
@@ -148,16 +138,14 @@ function renderDetail() {
   const back = `<a class="secondary-button" href="${directoryLink()}">${t('返回项目库', 'Back to projects')}</a>`
   if (!result) return back + renderStatus()
   const project = result
-  const stillRecruiting = project.status === 'published'
-    && Date.parse(project.deadline) > Date.now()
-    && project.roles.some((role) => role.is_open && role.remaining_capacity > 0)
+  const status = project.recruitment_status ?? project.status
+  const stillRecruiting = status === 'published' && project.roles.some((role) => role.is_open && role.remaining_capacity > 0)
   const focused = project.roles.find((role) => String(role.id) === requestedRole)
   const displayed = focused ? [focused, ...project.roles.filter((role) => role.id !== focused.id)] : project.roles
   return `<section class="work-panel">
     <header>
       <p class="work-note">${escape(direction(project.direction))} · ${escape(project.category)}</p>
-      <span class="work-status ${stillRecruiting ? 'published' : 'ended'}">${stillRecruiting
-        ? t('招募中', 'Recruiting') : t('当前不招募', 'Recruitment closed')}</span>
+      <span class="work-status ${stillRecruiting ? 'published' : 'ended'}">${projectStatus(status)}</span>
     </header>
     ${project.summary ? `<h2>${t('项目简介', 'Project summary')}</h2><p class="project-summary">${escape(project.summary)}</p>` : ''}
     <h2>${t('项目目标', 'Project goal')}</h2><p>${escape(project.goal)}</p>

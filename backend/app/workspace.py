@@ -6,7 +6,7 @@ from sqlalchemy.orm import Session
 from .accounts import identity
 from .db import db_session, row
 from .projects import Form, Short
-from .recruitment import RecruitmentError
+from .recruitment import PUBLIC_RECRUITMENT_STATUS, RecruitmentError
 
 router = APIRouter(prefix="/me")
 
@@ -50,17 +50,10 @@ def save_profile(data: Profile, user=Depends(identity), db: Session = Depends(db
 
 @router.get("/favorites")
 def favorites(user=Depends(identity), db: Session = Depends(db_session)):
-    entries = db.execute(text("""SELECT f.project_id, f.created_at,
+    entries = db.execute(text(f"""SELECT f.project_id, f.created_at,
         CASE WHEN p.hidden_at IS NULL AND p.status <> 'draft' THEN p.title END AS title,
-        CASE
-            WHEN p.hidden_at IS NOT NULL OR p.status='draft' THEN 'unavailable'
-            WHEN p.status='published' AND p.deadline<=clock_timestamp() THEN 'closed'
-            WHEN p.status='published' AND NOT EXISTS (
-                SELECT 1 FROM recruitment_roles r WHERE r.project_id=p.id AND r.is_open
-                AND r.capacity > (SELECT count(*) FROM memberships m WHERE m.role_id=r.id AND m.left_at IS NULL)
-            ) THEN 'full'
-            ELSE p.status
-        END AS status
+        CASE WHEN p.hidden_at IS NOT NULL OR p.status='draft' THEN 'unavailable'
+            ELSE {PUBLIC_RECRUITMENT_STATUS} END AS status
         FROM favorites f JOIN projects p ON p.id=f.project_id
         WHERE f.user_id=:u ORDER BY f.created_at DESC, f.project_id DESC"""), {"u":user["id"]}).mappings()
     return {"items": [dict(entry) for entry in entries]}

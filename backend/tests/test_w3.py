@@ -1,6 +1,7 @@
 """Test the W3 workflows against migrated PostgreSQL."""
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
+from secrets import token_hex
 from threading import Barrier
 
 from sqlalchemy import text
@@ -14,10 +15,14 @@ def request(client, method, path, status=200, **kwargs):
     return response.json() if response.content else None
 
 
-def project(owner):
+def project(owner, *, direction=None, first_role_only=False):
     sample = scenario.build_scenario(datetime.now(timezone.utc))["projects"][0]
     data = {k: v for k, v in sample.items() if k not in {"id", "status", "owner_id", "roles"}}
     data["roles"] = [{k: v for k, v in role.items() if k != "id"} for role in sample["roles"]]
+    if direction is not None:
+        data["direction"] = direction
+    if first_role_only:
+        data["roles"] = data["roles"][:1]
     saved = request(owner, "POST", "/projects", 201, json=data)
     request(owner, "POST", f"/projects/{saved['id']}/publish")
     return saved["id"], saved["roles"][0]["id"]
@@ -108,6 +113,43 @@ def test_last_place_concurrent():
     ]
     directory = request(owner, "GET", "/projects", params={"direction": "ai", "beginners": True, "max_hours": 4})
     assert project_id not in {item["id"] for item in directory["items"]}
+    all_statuses = request(owner, "GET", "/projects", params={"status": "all", "direction": "ai",
+                                                             "beginners": True, "max_hours": 4})
+    partial = next(item for item in all_statuses["items"] if item["id"] == project_id)
+    assert partial["recruitment_status"] == "published"
+    assert [role["remaining_capacity"] for role in partial["roles"]] == [0]
+
+
+def test_project_status_matches_directory_detail_and_bookmark():
+    owner, student = account(), account()
+    direction = "status-" + token_hex(5)
+    project_id, role_id = project(owner, direction=direction, first_role_only=True)
+    path = f"/projects/{project_id}"
+    profile(student)
+    request(student, "PUT", f"/me/favorites/{project_id}", 204)
+
+    def assert_status(status, stored_status="published"):
+        detail = request(student, "GET", path)
+        assert detail["status"] == stored_status
+        assert detail["recruitment_status"] == status
+        for status_filter in ("all", status):
+            listed = request(student, "GET", "/projects", params={"direction": direction, "status": status_filter})["items"]
+            assert [(item["id"], item["recruitment_status"]) for item in listed] == [(project_id, status)]
+        assert request(student, "GET", "/me/favorites")["items"][0]["status"] == status
+
+    assert_status("published")
+    request(owner, "POST", path+"/recruitment-status", json={"status": "paused"})
+    assert_status("paused", "paused")
+    request(owner, "POST", path+"/recruitment-status", json={"status": "published"})
+    invitation = invite(owner, submit(student, project_id, role_id))
+    request(student, "POST", f"/invitations/{invitation['id']}/accept")
+    assert_status("full")
+    assert request(student, "GET", "/projects", params={"direction": direction})["items"] == []
+    with engine.begin() as conn:
+        conn.execute(text("UPDATE projects SET deadline=clock_timestamp() WHERE id=:p"), {"p": project_id})
+    assert_status("closed")
+    request(owner, "POST", path+"/recruitment-status", json={"status": "ended"})
+    assert_status("ended", "ended")
 
 
 def test_expiry_rejection_withdrawal_and_paused_recruitment():

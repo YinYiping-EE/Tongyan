@@ -1,4 +1,4 @@
-import { api, applicationStatus, beijingDate, drawPage, escape, isUnauthorized, pageLink, readId,
+import { api, applicationStatus, beijingDate, drawPage, escape, isUnauthorized, pageLink, projectStatus, readId,
   requestError, setupPage, signInLink, t } from './live-ui.js'
 
 const root = document.querySelector('#work-root')
@@ -31,7 +31,7 @@ function roleDetails(role) {
 }
 
 function activeRoles() {
-  return project.status === 'published' && Date.parse(project.deadline) > Date.now()
+  return (project.recruitment_status ?? project.status) === 'published'
     ? project.roles.filter((role) => role.is_open && role.remaining_capacity > 0) : []
 }
 
@@ -39,22 +39,27 @@ function applyForm() {
   if (member) return teamLink()
   if (application) return `<p class="work-note">${applicationStatus(application.status)}</p>${workspace()}`
   const roles = activeRoles()
-  if (!roles.length) return `<p class="work-note">${t('该项目当前没有可申请岗位。', 'This project has no open roles.')}</p>`
+  if (!roles.length) {
+    const status = project.recruitment_status ?? project.status
+    return `<p class="work-note">${projectStatus(status === 'published' ? 'full' : status)}</p>
+      ${pageLink('projects.html', t('返回项目详情', 'Back to project details'), { project: project.id })}`
+  }
   if (!profile) {
     return `<p class="work-note">${t('提交申请前请先填写个人资料。', 'Complete your profile before applying.')}</p>
       ${pageLink('workspace.html', t('完善个人资料', 'Complete my profile'), {
         tab: 'profile', return: location.pathname + location.search,
       }, 'primary-button')}`
   }
-  const selected = roles.find((role) => role.id === Number(draft.role_id)) ?? roles[0]
-  const wanted = readId(params.get('role'))
+  const wanted = readId(draft.role_id) ?? readId(params.get('role'))
   const changed = wanted && !roles.some((role) => role.id === wanted)
+  const selected = changed ? null : roles.find((role) => role.id === wanted) ?? roles[0]
   return `<div class="work-split">
     <form class="work-panel work-form" method="post" data-action="apply">
       ${changed ? `<p class="work-note">${t('原选岗位已不可申请，请核对其他岗位。', 'The originally selected role is unavailable. Review the other roles.')}</p>` : ''}
       <fieldset ${pending ? 'disabled' : ''}>
         <label class="field">${t('申请岗位', 'Role')}
-          <select name="role_id" required>${roles.map((role) => `<option value="${role.id}" ${role.id === selected.id ? 'selected' : ''}>${escape(role.name)}</option>`).join('')}</select>
+          <select name="role_id" required>${changed ? `<option value="" selected disabled>${t('请选择岗位', 'Select a role')}</option>` : ''}
+            ${roles.map((role) => `<option value="${role.id}" ${role.id === selected?.id ? 'selected' : ''}>${escape(role.name)}</option>`).join('')}</select>
         </label>
         <label class="field">${t('每周可投入时间（小时）', 'Available hours per week')}
           <input type="number" name="weekly_hours" min="0.5" max="40" step="any" required value="${escape(draft.weekly_hours ?? profile.weekly_hours)}">
@@ -64,10 +69,10 @@ function applyForm() {
           <small>${t('写明为什么想参加，以及你可以从什么工作开始。至少 20 个字。', 'Describe why you want to join and what you can contribute. Use at least 20 characters.')}</small>
         </label>
         <div class="form-actions"><button type="submit" class="primary-button">${t('提交申请', 'Submit application')}</button>
-          ${pageLink('projects.html', t('返回项目详情', 'Back to project details'), { project: project.id, role: selected.id })}</div>
+          ${pageLink('projects.html', t('返回项目详情', 'Back to project details'), { project: project.id, ...(selected && { role: selected.id }) })}</div>
       </fieldset>
     </form>
-    <div data-role-details>${roleDetails(selected)}</div>
+    <div data-role-details>${selected ? roleDetails(selected) : ''}</div>
   </div>`
 }
 
@@ -171,14 +176,20 @@ async function submit(action) {
     }
     draft = {}
   } catch (error) {
-    if (action === 'accept' && error.code === 'RECRUITMENT_CHANGED') {
+    const termsChanged = action === 'accept' && error.code === 'RECRUITMENT_CHANGED'
+    const availabilityChanged = action !== 'decline' &&
+      ['RECRUITMENT_CLOSED', 'ROLE_CLOSED', 'ROLE_FULL', 'ROLE_NOT_FOUND'].includes(error.code)
+    if (termsChanged || availabilityChanged) {
       draft.consent = false
       try {
         await read()
-        notice = { text: t('招募条件已更新，请核对后重新确认。', 'The terms changed. Review them and confirm again.'),
-          error: true, termsReloaded: true }
-      } catch {
-        missing = true
+        notice = { text: termsChanged
+          ? t('招募条件已更新，请核对后重新确认。', 'The terms changed. Review them and confirm again.')
+          : t('原岗位暂时无法申请或确认，已刷新当前招募状态。', 'The role is unavailable. Recruitment status has been refreshed.'),
+        error: true, termsReloaded: termsChanged }
+      } catch (refreshError) {
+        missing = refreshError.status === 404
+        notice = { text: t('无法刷新招募状态，请重新打开页面。', 'Could not refresh recruitment. Reopen the page.'), error: true }
       }
     } else {
       const fallback = t('操作未完成，请核对当前招募状态与填写内容。', 'Could not complete the action. Check current recruitment and your details.')

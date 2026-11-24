@@ -119,11 +119,6 @@ function profileForm(draft) {
 }
 
 function savedProjects() {
-  const statuses = {
-    published: ['招募中', 'Recruiting'], paused: ['暂停招募', 'Recruitment paused'],
-    ended: ['已结束', 'Recruitment ended'], closed: ['已截止', 'Deadline passed'],
-    full: ['名额已满', 'No places left'], unavailable: ['已失效', 'Unavailable'],
-  }
   if (!favorites.length) return `<section class="work-panel work-empty">
     <h2>${t('还没有收藏的项目', 'No saved projects yet')}</h2>
     <a href="${escape(linkTo('projects.html'))}" class="secondary-button">${t('浏览项目库', 'Browse projects')}</a>
@@ -133,7 +128,7 @@ function savedProjects() {
     ${favorites.map((item) => `<article class="work-row">
       <div class="row-content">
         <h3>${escape(item.title ?? t('项目已下架', 'Project removed'))}</h3>
-        <span class="work-status ${item.status === 'published' ? 'published' : ''}">${t(...statuses[item.status])}</span>
+        <span class="work-status ${item.status === 'published' ? 'published' : ''}">${projectStatus(item.status)}</span>
       </div>
       <div class="row-actions">
         ${item.status !== 'unavailable' ? `<a href="${escape(linkTo('projects.html', { project: item.project_id }))}" class="secondary-button">${t('查看详情', 'View details')}</a>` : ''}

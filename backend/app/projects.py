@@ -6,7 +6,8 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 from .accounts import identity
 from .db import db_session, row
-from .recruitment import ROLES_WITH_REMAINING, RecruitmentError, archive_recruitment, record_event
+from .recruitment import (HAS_OPEN_ROLES, PUBLIC_RECRUITMENT_STATUS, ROLES_WITH_REMAINING,
+                          RecruitmentError, archive_recruitment, record_event)
 
 router = APIRouter(prefix="/projects")
 Short = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
@@ -283,14 +284,15 @@ def discover(direction: str = "", beginners: bool = False, max_hours: float = Qu
         "paused": "p.status='paused'",
         "ended": "p.status='ended'",
         "closed": "p.status='published' AND p.deadline<=now()",
-        "full": f"""p.status='published' AND p.deadline>now() AND NOT EXISTS (
-            SELECT 1 FROM {ROLES_WITH_REMAINING} avail
-            WHERE avail.project_id=p.id AND avail.is_open AND avail.remaining_capacity>0)""",
+        "full": f"p.status='published' AND p.deadline>now() AND NOT ({HAS_OPEN_ROLES})",
         "all": "p.status<>'draft'",
     }[status]
+    # The dedicated filters already prove the recruitment state without a second availability lookup.
+    status_field = PUBLIC_RECRUITMENT_STATUS if status == "all" else "CAST(:status AS text)"
     params = dict(hours=max_hours,beginners=beginners,direction=direction,offset=(page-1)*20,
-                  q=q.strip(),category=category.strip(),skill=skill.strip())
-    projects = db.execute(text(f"""SELECT p.* FROM projects p WHERE p.hidden_at IS NULL AND ({state})
+                  q=q.strip(),category=category.strip(),skill=skill.strip(),status=status)
+    projects = db.execute(text(f"""SELECT p.*, {status_field} AS recruitment_status
+        FROM projects p WHERE p.hidden_at IS NULL AND ({state})
         AND (:direction='' OR direction=:direction) AND (:category='' OR category=:category)
         AND (:q='' OR position(lower(:q) in lower(p.title))>0 OR position(lower(:q) in lower(p.summary))>0
             OR position(lower(:q) in lower(p.goal))>0)
@@ -301,7 +303,8 @@ def discover(direction: str = "", beginners: bool = False, max_hours: float = Qu
 
 @router.get("/{project_id}")
 def details(project_id:int, db:Session=Depends(db_session)):
-    p = row(db,"SELECT * FROM projects WHERE id=:id AND status<>'draft' AND hidden_at IS NULL", id=project_id)
+    p = row(db, f"""SELECT p.*, {PUBLIC_RECRUITMENT_STATUS} AS recruitment_status FROM projects p
+        WHERE p.id=:id AND p.status<>'draft' AND p.hidden_at IS NULL""", id=project_id)
     if not p:
         raise HTTPException(404, "项目不存在")
     return attach_roles(db,[p])[0]

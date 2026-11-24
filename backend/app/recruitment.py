@@ -19,6 +19,16 @@ ROLES_WITH_REMAINING = """(
     FROM recruitment_roles AS roles
 )"""
 
+# Public recruitment status uses the database clock and all roles of project p.
+HAS_OPEN_ROLES = f"""EXISTS (SELECT 1 FROM {ROLES_WITH_REMAINING} available
+    WHERE available.project_id=p.id AND available.is_open AND available.remaining_capacity>0)"""
+PUBLIC_RECRUITMENT_STATUS = f"""CASE
+    WHEN p.status<>'published' THEN p.status
+    WHEN p.deadline<=now() THEN 'closed'
+    WHEN NOT ({HAS_OPEN_ROLES}) THEN 'full'
+    ELSE 'published'
+END"""
+
 
 def lock_project(db, project_id):
     """All recruitment writes take this lock before reading or changing members."""

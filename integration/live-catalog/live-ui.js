@@ -63,6 +63,9 @@ export function projectStatus(status) {
     case 'published': return t('招募中', 'Recruiting')
     case 'paused': return t('暂停招募', 'Recruitment paused')
     case 'ended': return t('已结束', 'Recruitment ended')
+    case 'closed': return t('已截止', 'Deadline passed')
+    case 'full': return t('无可申请岗位', 'No open roles')
+    case 'unavailable': return t('已失效', 'Unavailable')
     default: return t('项目不可用', 'Project unavailable')
   }
 }
