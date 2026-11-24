@@ -101,10 +101,8 @@ def switch_to_live_module(content, page, module):
 def live_home_markup(html):
     replacements = (
         ('<body>', '<body data-live-home>'),
-        ('推荐项目<span class="count-badge" id="project-count">3 个示例项目</span>', '开放招募'),
-        ('id="project-grid"', 'id="live-home-projects"'),
-        ('推荐社团</h2>', '社团与合作</h2>'),
-        ('推荐经验</h2>', '最新经验</h2>'),
+        ('<span class="count-badge" id="project-count">3 个示例项目</span>',
+         '<span class="count-badge" id="project-count" hidden></span>'),
         ('<span class="footer-demo">交互原型 · 示例数据</span>', ''),
     )
     for original, replacement in replacements:

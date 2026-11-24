@@ -126,6 +126,9 @@ body[data-page] .page-footer,body[data-page] .page-footer>span:first-child{color
   gap: 0 8px; margin-top: auto; border-top: 1px dashed #dce4ed; color: #556b83; font-size: 12px;
 }
 .recommendation-footer button { min-height: 40px; color: #086b5d; }
+[data-live-home] .recommendation-footer a { min-height: 40px; color: #086b5d; }
+[data-live-home] #live-home-clubs { display: contents; }
+[data-live-home] #project-grid > :is(.empty-state, .home-status) { grid-column: 1 / -1; }
 @media (max-width: 900px) {
   #project-grid { grid-template-columns: minmax(0, 1fr); }
   #project-grid .project-card { grid-template-columns: minmax(0, 39%) minmax(0, 1fr); }

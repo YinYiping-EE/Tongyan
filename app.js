@@ -39,6 +39,7 @@
   function hydrateIcons(root = document) {
     root.querySelectorAll('[data-icon]').forEach(el => { el.innerHTML = icon(el.dataset.icon); });
   }
+  if (liveHome) document.addEventListener('tongyan:home-render', event => hydrateIcons(event.detail));
   const projects = window.TongyanData.projects;
   const prompts = {
     projects:[['Python 新手能参加什么？','我会 Python，每周可以投入 6 小时，想参加接收新手的 AI 项目。'],['想试试 Web 开发','我了解 HTML 和 CSS，每周能投入 6 小时，想参加 Web 开发项目。'],['每周只有 4 小时','我有 C 语言和电路基础，每周能投入 4 小时，想试试嵌入式项目。']],

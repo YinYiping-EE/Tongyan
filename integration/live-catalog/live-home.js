@@ -1,73 +1,120 @@
-import { api, beijingDate, directions, escape, linkTo, pageLink, t } from './live-ui.js'
+import { api, beijingDate, directions, escape, isUnauthorized, linkTo, pageLink, projectCategories, t } from './live-ui.js'
 
 const directionLabel = (value) => Object.hasOwn(directions, value) ? t(...directions[value]) : value
+const coverImages = { ai: 'plant', web: 'campus', hardware: 'sensor' }
+const icon = (name) => `<span data-icon="${name}" aria-hidden="true"></span>`
+let favorites = new Set()
+let activeFavorite = null
+let toastTimer
+
+function favoriteButton(project) {
+  const saved = favorites.has(project.id)
+  const action = saved ? t('取消收藏', 'Remove saved project') : t('收藏', 'Save project')
+  return `<button class="bookmark" type="button" data-home-favorite="${project.id}" aria-pressed="${saved}"
+    aria-label="${action} · ${escape(project.title)}" ${activeFavorite === project.id ? 'disabled' : ''}>${icon('bookmark')}</button>`
+}
 
 function projectCard(project) {
-  const open = project.roles.filter((role) => role.is_open && role.remaining_capacity > 0)
-  const minimum = Math.min(...open.map((role) => role.min_hours))
+  const minimum = Math.min(...project.roles.map((role) => role.min_hours))
   const title = escape(project.title)
+  const cover = coverImages[project.direction]
+  const url = escape(linkTo('projects.html', { project: project.id }))
+  const topic = Object.hasOwn(projectCategories, project.category) ? t(...projectCategories[project.category]) : project.category
+  const skills = [...new Set(project.roles.flatMap((role) => role.required_skills))].slice(0, 2)
+  const beginner = project.roles.some((role) => role.accepts_beginners)
+  const demo = project.summary?.startsWith('【演示项目】')
   return `<article class="project-card">
-    <p class="project-category">${escape(directionLabel(project.direction))} · ${escape(project.category)}</p>
-    <h3>${title}</h3>
-    <p class="project-description">${escape(project.goal)}</p>
-    <p class="work-note">${t(`每周最低 ${minimum} 小时`, `From ${minimum} hours per week`)}
-      ${open.some((role) => role.accepts_beginners) ? ' · ' + t('有新手岗位', 'Beginner roles available') : ''}</p>
-    <p class="work-muted">${t('招募截止（北京时间）', 'Application deadline (China time)')} · ${beijingDate(project.deadline)}</p>
-    <div class="form-actions">${pageLink('projects.html', t('查看项目详情', 'View project details'), { project: project.id }, 'primary-button')}</div>
+    <a class="project-cover" href="${url}" aria-label="${t('查看项目', 'View project')} · ${title}">
+      <img src="./assets/projects/${cover}.webp" alt="" width="640" height="480" decoding="async">
+    </a>
+    <div class="recommendation-info">
+      <div class="recommendation-title"><h3>${title}</h3>${favoriteButton(project)}</div>
+      <p class="club-name">${icon('people')}${escape(directionLabel(project.direction))} · ${escape(topic)}</p>
+      <p class="recommendation-deadline">${icon('clock')}${escape(beijingDate(project.deadline))} ${t('截止', 'deadline')}${demo ? t(' · 演示', ' · Demo') : ''}</p>
+      <div class="project-topics">
+        <span>${beginner ? t('接收新手', 'Beginners welcome') : t('需要基础', 'Prior experience')}</span>
+        ${skills.map((skill) => `<span>${escape(skill)}</span>`).join('')}
+      </div>
+      <details class="recommendation-detail"><summary>${t('项目简介', 'Project summary')}</summary>
+        <p>${escape(project.summary?.replace(/^【演示项目】/, '') || project.goal)}</p>
+      </details>
+      <div class="recommendation-footer">
+        <span>${t(`每周最低 ${minimum} 小时`, `From ${minimum} hours a week`)}</span>
+        <a class="text-button" href="${url}">${t('查看项目', 'View project')}${icon('arrow-up-right')}</a>
+      </div>
+    </div>
   </article>`
 }
 
 function clubCard(club) {
   return `<a class="club-preview" href="${escape(linkTo('clubs.html', { id: club.id }))}">
-    <div><p class="work-note">${escape(directionLabel(club.direction))}</p>
-      <h3>${escape(club.name)}</h3><p>${escape(club.description)}</p></div>
+    <span class="club-mark" data-icon="people" aria-hidden="true"></span>
+    <div><span class="tag">${escape(directionLabel(club.direction))}</span>
+      <h3>${escape(club.name)}</h3><p>${escape(club.description)}</p></div>${icon('arrow-up-right')}
   </a>`
 }
 
 function articleCard(article) {
   return `<article class="article-preview">
     <div class="article-preview-content">
-      <p class="article-topic">${escape(directionLabel(article.direction))} · ${escape(article.stage)}</p>
+      <span class="article-topic">${escape(directionLabel(article.direction))} · ${escape(article.stage)}</span>
       <h3><a href="${escape(linkTo('library.html', { id: article.id }))}">${escape(article.title)}</a></h3>
-      <p class="article-meta">${escape(article.author_name)} · v${article.revision} · ${beijingDate(article.updated_at)}</p>
+      <div class="article-meta">${escape(article.author_name)} · v${article.revision} · ${beijingDate(article.updated_at)}</div>
     </div>
-    ${pageLink('library.html', t('阅读全文', 'Read article'), { id: article.id })}
+    ${pageLink('library.html', t('阅读全文', 'Read article') + icon('arrow-up-right'), { id: article.id })}
   </article>`
+}
+
+function guideCard() {
+  return `<article class="article-preview"><div class="article-preview-content">
+    <span class="article-topic">${t('同研 · 使用指南', 'Tongyan · Getting started')}</span>
+    <h3><a href="${escape(linkTo('guide.html'))}">${t('新手试用指南', 'Pilot guide for new members')}</a></h3>
+    <p>${t('了解如何填写个人资料、筛选新手岗位、申请加入并开始团队任务。', 'Learn how to complete your profile, find beginner roles, apply and start working with a team.')}</p>
+  </div>${pageLink('guide.html', t('查看指南', 'Open guide') + icon('arrow-up-right'))}</article>`
+}
+
+async function recommendedProjects() {
+  const choices = await Promise.all(Object.keys(coverImages).map(async (direction) => {
+    const { items } = await api.projects.list({ direction })
+    return items.find((project) => project.roles.length)
+  }))
+  return choices.filter(Boolean)
 }
 
 const sections = {
   projects: {
-    heading: 'projects-title', labels: ['开放招募', 'Open recruitment'],
-    load: async () => (await api.projects.list()).items
-      .filter((project) => project.roles.some((role) => role.is_open && role.remaining_capacity > 0)).slice(0, 3),
-    card: projectCard, empty: ['当前没有开放招募的项目。', 'No projects are recruiting right now.'],
+    root: 'project-grid', load: recommendedProjects, card: projectCard,
+    empty: () => `<p class="home-status work-note">${t('当前没有开放招募的项目。', 'No projects are recruiting right now.')}</p>`,
   },
   clubs: {
-    heading: 'recommended-clubs-title', labels: ['社团与合作', 'Clubs and partners'],
-    load: async () => (await api.clubs.list()).items.slice(0, 1),
-    card: clubCard,
+    root: 'live-home-clubs', load: async () => (await api.clubs.list()).items.slice(0, 1), card: clubCard,
   },
   articles: {
-    heading: 'recommended-articles-title', labels: ['最新经验', 'Recent experience articles'],
-    load: async () => (await api.articles.list()).items.slice(0, 2),
-    card: articleCard, empty: ['暂无已发布的经验文章。', 'No experience articles have been published yet.'],
+    root: 'live-home-articles', load: async () => (await api.articles.list()).items.slice(0, 1),
+    card: articleCard, empty: guideCard,
   },
 }
 
 function render(key) {
   const section = sections[key]
-  const root = document.querySelector(`#live-home-${key}`)
-  document.getElementById(section.heading).textContent = t(...section.labels)
+  const root = document.getElementById(section.root)
+  if (key === 'projects') {
+    const count = document.getElementById('project-count')
+    const total = section.items?.length
+    count.hidden = !total || section.error
+    count.textContent = total ? t(`${total} 个项目`, `${total} ${total === 1 ? 'project' : 'projects'}`) : ''
+  }
   if (section.error) {
-    root.innerHTML = `<p class="work-note" role="status">${t('暂时无法读取。', 'Could not load.')}</p>
-      <button type="button" class="secondary-button" data-home-retry="${key}">${t('重试', 'Retry')}</button>`
+    root.innerHTML = `<div class="home-status"><p class="work-note" role="status">${t('暂时无法读取。', 'Could not load.')}</p>
+      <button type="button" class="secondary-button" data-home-retry="${key}">${t('重试', 'Retry')}</button></div>`
   } else if (!section.items) {
-    root.innerHTML = `<p class="work-note" role="status">${t('正在读取…', 'Loading…')}</p>`
+    root.innerHTML = `<p class="home-status work-note" role="status">${t('正在读取…', 'Loading…')}</p>`
   } else if (section.items.length) {
     root.innerHTML = section.items.map(section.card).join('')
   } else {
-    root.innerHTML = section.empty ? `<p class="work-note">${t(...section.empty)}</p>` : ''
+    root.innerHTML = section.empty?.() ?? ''
   }
+  document.dispatchEvent(new CustomEvent('tongyan:home-render', { detail: root }))
 }
 
 async function load(key) {
@@ -82,11 +129,73 @@ async function load(key) {
   render(key)
 }
 
+function notify(message) {
+  const toast = document.getElementById('toast')
+  toast.textContent = message
+  toast.hidden = false
+  clearTimeout(toastTimer)
+  toastTimer = setTimeout(() => { toast.hidden = true }, 3200)
+}
+
+function goToSignIn() {
+  const homepage = new URL('./index.html', location.href).pathname
+  location.assign(linkTo('workspace.html', { return: homepage + location.search }))
+}
+
+const accountReady = (async () => {
+  if (!await api.auth.restoreSession()) return false
+  const { items } = await api.favorites.list()
+  favorites = new Set(items.map((item) => item.project_id))
+  const projects = sections.projects.items
+  if (projects) render('projects')
+  return true
+})().catch((error) => isUnauthorized(error) ? false : null)
+
+async function toggleFavorite(id) {
+  if (activeFavorite !== null) return
+  activeFavorite = id
+  const selector = `[data-home-favorite="${id}"]`
+  const initialButton = document.querySelector(selector)
+  if (initialButton) initialButton.disabled = true
+  let changed = false
+  try {
+    const signedIn = await accountReady
+    if (signedIn === null) throw new Error('Could not read favorites')
+    if (!signedIn) { goToSignIn(); return }
+    if (favorites.has(id)) {
+      await api.favorites.remove(id)
+      favorites.delete(id)
+      notify(t('已取消收藏。', 'Removed from saved projects.'))
+    } else {
+      await api.favorites.add(id)
+      favorites.add(id)
+      notify(t('已收藏，可在工作台查看。', 'Saved. You can find it in your workspace.'))
+    }
+    changed = true
+  } catch (error) {
+    if (isUnauthorized(error)) goToSignIn()
+    else notify(t('暂时无法更新收藏，请刷新后重试。', 'Could not update saved projects. Reload and try again.'))
+  } finally {
+    activeFavorite = null
+    const current = document.querySelector(selector)
+    const project = sections.projects.items?.find((item) => item.id === id)
+    if (current && project && changed) {
+      const focused = document.activeElement === current
+      const title = current.parentElement
+      current.outerHTML = favoriteButton(project)
+      document.dispatchEvent(new CustomEvent('tongyan:home-render', { detail: title }))
+      if (focused) title.querySelector(selector)?.focus({ preventScroll: true })
+    } else if (current) current.disabled = false
+  }
+}
+
 const keys = Object.keys(sections)
 document.addEventListener('tongyan:languagechange', () => keys.forEach(render))
 document.addEventListener('click', (event) => {
   const button = event.target.closest('[data-home-retry]')
   if (button) load(button.dataset.homeRetry)
+  const favorite = event.target.closest('[data-home-favorite]')
+  if (favorite) toggleFavorite(Number(favorite.dataset.homeFavorite))
 })
 window.addEventListener('pageshow', (event) => { if (event.persisted) location.reload() })
 keys.forEach(load)
