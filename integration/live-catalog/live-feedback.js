@@ -20,6 +20,8 @@ const actions = {
 const view = Object.hasOwn(views, params.get('view')) ? params.get('view') : 'mine'
 const kind = Object.hasOwn(kinds, params.get('kind')) ? params.get('kind') : null
 const target = readId(params.get('id'))
+const resourceVersion = readId(params.get('resource_version'))
+const resourceProject = kind === 'resource' ? readId(params.get('project')) : null
 const page = Math.max(1, Math.min(100000, Math.floor(Number(params.get('page')) || 1)))
 const queueStatus = params.get('status') === 'resolved' ? 'resolved' : 'open'
 const link = (text, options, style) => pageLink('feedback.html', text, options, style)
@@ -65,19 +67,22 @@ function pager() {
 
 function reportForm() {
   if (!kind || !target) return `<p class="work-note">${t('请从项目、文章或团队资料页选择要反馈的内容。', 'Open a project, article or team resource to report it.')}</p>`
-  if (submitted) return link(t('查看我的反馈', 'View my reports'), { view: 'mine' }, 'primary-button')
+  const back = resourceProject ? pageLink('team.html', t('返回共享资料', 'Back to shared resources'),
+    { project: resourceProject, view: 'resources' }) : ''
+  if (submitted) return `<div class="work-shortcuts">${link(t('查看我的反馈', 'View my reports'), { view: 'mine' }, 'primary-button')}${back}</div>`
   const previous = formDrafts.get('report') ?? {}
+  const selectedCategory = previous.category ?? (resourceProject ? 'broken_link' : 'outdated')
   return `<section class="work-panel work-single">
     <h2>${escape(targetLabel({ kind, id: target }))}</h2>
     <form method="post" class="work-form" data-form="report">
       <fieldset ${pending ? 'disabled' : ''}>
         <div class="form-grid">
           <label class="field">${t('问题类别', 'Issue category')}
-            <select name="category">${Object.entries(categories).map(([value, labels]) => `<option value="${value}" ${previous.category === value ? 'selected' : ''}>${t(...labels)}</option>`).join('')}</select>
+            <select name="category">${Object.entries(categories).map(([value, labels]) => `<option value="${value}" ${selectedCategory === value ? 'selected' : ''}>${t(...labels)}</option>`).join('')}</select>
           </label>
           <label class="field wide">${t('问题说明', 'Describe the issue')}<textarea name="description" maxlength="2000" required>${escape(previous.description)}</textarea></label>
         </div>
-        <div class="form-actions"><button class="primary-button" type="submit">${t('提交反馈', 'Submit report')}</button></div>
+        <div class="form-actions"><button class="primary-button" type="submit">${t('提交反馈', 'Submit report')}</button>${back}</div>
       </fieldset>
     </form>
   </section>`
@@ -203,6 +208,7 @@ async function submit(form) {
     if (action === 'report') {
       submitted = await api.feedback.submit({
         target_type: kind, target_id: target, category: data.category, description: data.description.trim(),
+        ...(kind === 'resource' && data.category === 'broken_link' && resourceVersion ? { resource_version: resourceVersion } : {}),
       })
       notice = { text: t('反馈已提交。', 'Report submitted.') }
     } else {
@@ -224,7 +230,10 @@ async function submit(form) {
       items = []
       formDrafts.clear()
     }
-    notice = { text: requestError(error, t('操作未完成，请核对后重试。', 'Could not save. Check your entries and try again.')), error: true }
+    const failure = error.code === 'VERSION_CONFLICT' && resourceProject
+      ? t('资料已更新。请返回共享资料，核对当前链接后再反馈。', 'This resource changed. Return to shared resources and check the current link.')
+      : requestError(error, t('操作未完成，请核对后重试。', 'Could not save. Check your entries and try again.'))
+    notice = { text: failure, error: true }
   } finally {
     pending = false
     draw()

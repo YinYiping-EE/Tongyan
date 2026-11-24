@@ -53,8 +53,8 @@ export function signInLink() {
     { return: location.pathname + location.search }, 'primary-button')
 }
 
-export function reportLink(kind, id) {
-  return pageLink('feedback.html', t('反馈问题', 'Report an issue'), { view: 'report', kind, id }, 'text-button')
+export function reportLink(kind, id, context = {}) {
+  return pageLink('feedback.html', t('反馈问题', 'Report an issue'), { view: 'report', kind, id, ...context }, 'text-button')
 }
 
 export function projectStatus(status) {

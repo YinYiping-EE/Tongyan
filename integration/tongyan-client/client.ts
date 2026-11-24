@@ -174,6 +174,8 @@ export function createTongyanClient(options: ClientOptions = {}) {
         send<T.Resource>('POST',`/projects/${projectId}/resources`,resource),
       edit: (id:RecordId,resource:T.ResourceInput & {version:number}) =>
         send<T.Resource>('PUT',`/resources/${id}`,resource),
+      reviewLink: (id:RecordId,version:number,status:'working'|'broken') =>
+        send<T.Resource>('PUT',`/resources/${id}/link-status`,{version,status}),
     },
     matching: {
       recommend: (input:T.MatchInput={},signal?:AbortSignal) =>

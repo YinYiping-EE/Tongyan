@@ -1,3 +1,5 @@
+from typing import Literal
+
 from fastapi import APIRouter, Depends
 from pydantic import AnyHttpUrl, Field
 from sqlalchemy import text
@@ -23,6 +25,34 @@ class ResourceEdit(ResourceInput, Versioned):
     pass
 
 
+class ResourceReview(Versioned):
+    status: Literal["working", "broken"]
+
+
+def lock_resource(db, resource_id, user_id):
+    entry = row(db, """SELECT r.project_id FROM team_resources r JOIN memberships m ON m.project_id=r.project_id
+        WHERE r.id=:id AND m.user_id=:u AND m.left_at IS NULL""", id=resource_id, u=user_id)
+    if not entry:
+        raise RecruitmentError(404, "RESOURCE_NOT_FOUND", "资料不存在")
+    project, _ = team_access(db, entry.project_id, user_id, write=True)
+    return project, row(db, "SELECT * FROM team_resources WHERE id=:id", id=resource_id)
+
+
+def editable_resource(db, resource_id, user_id, version):
+    project, current = lock_resource(db, resource_id, user_id)
+    if user_id not in {project.owner_id, current.author_id}:
+        raise RecruitmentError(403, "RESOURCE_EDITOR_REQUIRED", "仅资料提交者或项目负责人可修改")
+    require_version(current, version)
+    return current
+
+
+def set_link_status(db, current, status):
+    if current.link_status == status:
+        return current
+    return row(db, """UPDATE team_resources SET link_status=:status,version=version+1,updated_at=clock_timestamp()
+        WHERE id=:id RETURNING *""", id=current.id, status=status)
+
+
 @router.get("/projects/{project_id}/resources")
 def resources(project_id: int, user=Depends(identity), db: Session = Depends(db_session)):
     team_access(db, project_id, user["id"])
@@ -45,20 +75,22 @@ def create_resource(project_id: int, data: ResourceInput, user=Depends(identity)
 @router.put("/resources/{resource_id}")
 def edit_resource(resource_id: int, data: ResourceEdit, user=Depends(identity),
                   db: Session = Depends(db_session)):
-    entry = row(db, """SELECT r.project_id FROM team_resources r JOIN memberships m ON m.project_id=r.project_id
-        WHERE r.id=:id AND m.user_id=:u AND m.left_at IS NULL""", id=resource_id, u=user["id"])
-    if not entry:
-        raise RecruitmentError(404, "RESOURCE_NOT_FOUND", "资料不存在")
-    project, _ = team_access(db, entry.project_id, user["id"], write=True)
-    current = row(db, "SELECT * FROM team_resources WHERE id=:id", id=resource_id)
-    if user["id"] not in {project.owner_id, current.author_id}:
-        raise RecruitmentError(403, "RESOURCE_EDITOR_REQUIRED", "仅资料提交者或项目负责人可修改")
-    require_version(current, data.version)
+    editable_resource(db, resource_id, user["id"], data.version)
     revised = row(db, """UPDATE team_resources SET name=:name,url=:url,description=:description,
+        link_status=CASE WHEN url=:url THEN link_status ELSE 'unchecked' END,
         version=version+1, updated_at=clock_timestamp() WHERE id=:id RETURNING *""",
         id=resource_id, **data.model_dump(mode="json", exclude={"version"}))
     db.commit()
     return dict(revised)
+
+
+@router.put("/resources/{resource_id}/link-status")
+def review_resource_link(resource_id: int, data: ResourceReview, user=Depends(identity),
+                         db: Session = Depends(db_session)):
+    current = editable_resource(db, resource_id, user["id"], data.version)
+    updated = set_link_status(db, current, data.status)
+    db.commit()
+    return dict(updated)
 
 
 def end_membership(db, member, actor_id, action):

@@ -57,6 +57,41 @@ def test_contact_is_private_unless_shared_with_current_teammates():
     assert len(request(owner, "GET", team)["members"]) == 1
 
 
+def test_resource_link_report_and_review_follow_the_current_link_version():
+    owner, student, outsider = account(), account(), account()
+    project_id, role_id = project(owner)
+    join(owner, student, project_id, role_id)
+    listing = f"/projects/{project_id}/resources"
+    original = {"name": "团队资料", "url": "https://example.com/original", "description": "样本核对说明"}
+    entry = request(owner, "POST", listing, 201, json=original)
+    target = f"/resources/{entry['id']}"
+    review = target + "/link-status"
+    feedback = {"target_type": "resource", "target_id": entry["id"], "category": "broken_link",
+                "description": "打开链接后无法看到对应文档", "resource_version": entry["version"]}
+    assert entry["link_status"] == "unchecked"
+    request(outsider, "POST", "/feedback", 404, json=feedback)
+    request(outsider, "PUT", review, 404, json={"version": 1, "status": "broken"})
+    request(student, "PUT", review, 403, json={"version": 1, "status": "broken"})
+
+    report = request(student, "POST", "/feedback", 201, json=feedback)
+    updated = request(student, "GET", listing)["items"][0]
+    assert updated["link_status"] == "reported" and updated["version"] == 2
+    assert set(updated) == set(entry) and updated["author_id"] == entry["author_id"] != report["author_id"]
+    assert request(owner, "PUT", review, 409, json={"version": 1, "status": "broken"})["code"] == "VERSION_CONFLICT"
+    broken = request(owner, "PUT", review, json={"version": 2, "status": "broken"})
+    same_link = request(owner, "PUT", target, json=dict(original, name="新标题", version=broken["version"]))
+    assert same_link["link_status"] == "broken"
+    replacement = request(owner, "PUT", target, json=dict(original, url="https://example.com/new", version=same_link["version"]))
+    assert replacement["link_status"] == "unchecked"
+    request(student, "POST", "/feedback", 409, json=dict(feedback, resource_version=broken["version"]))
+    assert request(student, "GET", listing)["items"][0]["link_status"] == "unchecked"
+    working = request(owner, "PUT", review, json={"version": replacement["version"], "status": "working"})
+    assert working["link_status"] == "working"
+    assert [item["id"] for item in request(student, "GET", "/me/feedback")["items"]] == [report["id"]]
+    request(student, "POST", f"/projects/{project_id}/team/leave")
+    request(student, "POST", "/feedback", 404, json=dict(feedback, resource_version=working["version"]))
+
+
 def test_task_assignment_dependencies_and_review():
     owner, student, outsider = account(), account(), account()
     project_id, role_id = project(owner)

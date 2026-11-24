@@ -12,6 +12,12 @@ const taskEvents = {
   approved: ['验收通过', 'Approved'], assignee_departed: ['责任人离队', 'Assignee departed'],
 }
 
+const resourceStatus = {
+  reported: ['有人反馈链接失效，等待核对', 'Reported as broken, awaiting review'],
+  working: ['编辑者已确认链接可用', 'Editor confirmed the link works'],
+  broken: ['链接已确认失效，请联系资料提交者更新', 'Link confirmed broken. Ask the contributor to update it.'],
+}
+
 function form(label, action, fields, saving, version) {
   return `<form data-collab="${action}" method="post" class="work-form">
     <fieldset ${saving ? 'disabled' : ''}>
@@ -154,14 +160,26 @@ export function createCollaboration(projectId, view, params) {
         ${input('url', t('资料链接', 'Resource URL'), value('resource', 'url', edit ? current.url : ''), 'type="url" maxlength="2048"')}
         ${area('description', t('资料说明', 'Description'), value('resource', 'description', edit ? current.description : ''))}`,
       saving, edit ? current.version : null)}
-      ${edit ? link(t('返回资料列表', 'Back to resources')) : ''}
+      ${edit ? `<div class="work-shortcuts">
+        ${link(t('返回资料列表', 'Back to resources'))}
+        ${externalLink(current.url, t('尝试打开当前链接', 'Try the current link'))}
+        </div>
+        ${form(t('保存链接状态', 'Save link status'), 'resource-review', `
+          <label class="field">${t('链接核对结果', 'Link review result')}
+            <select name="status" required>
+              <option value="">${t('选择核对结果', 'Select a result')}</option>
+              <option value="working">${t('确认可用', 'Confirm working')}</option>
+              <option value="broken">${t('确认失效', 'Confirm broken')}</option>
+            </select>
+          </label>`, saving, current.version)}` : ''}
     </section>
     <section class="work-panel work-list"><h2>${t('共享资料', 'Shared resources')}</h2>
       ${resources.map((entry) => `<article class="work-row">
-        <div class="row-content"><h3>${escape(entry.name)}</h3><p>${escape(entry.description)}</p></div>
-        <div class="row-actions">${externalLink(entry.url, t('打开资料', 'Open resource'))}
+        <div class="row-content"><h3>${escape(entry.name)}</h3><p>${escape(entry.description)}</p>
+          ${Object.hasOwn(resourceStatus, entry.link_status) ? `<p><strong>${t(...resourceStatus[entry.link_status])}</strong></p>` : ''}</div>
+        <div class="row-actions">${entry.link_status === 'broken' ? '' : externalLink(entry.url, t('打开资料', 'Open resource'))}
           ${owner || entry.author_id === member.user_id ? link(t('编辑', 'Edit'), { resource: entry.id }) : ''}
-          ${reportLink('resource', entry.id)}</div>
+          ${reportLink('resource', entry.id, { project: projectId, resource_version: entry.version })}</div>
       </article>`).join('') || `<p>${t('团队还没有共享资料。', 'No resources have been shared yet.')}</p>`}
     </section>`
   }
@@ -197,6 +215,11 @@ export function createCollaboration(projectId, view, params) {
       else await api.resources.add(projectId, payload)
       draft.delete(action)
       return {}
+    } else if (action === 'resource-review') {
+      await api.resources.reviewLink(resourceId, version, value('status'))
+      draft.delete(action)
+      await load()
+      return null
     } else if (action === 'start') {
       await api.tasks.start(taskId, version)
     } else if (action === 'submit') {

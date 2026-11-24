@@ -207,11 +207,13 @@ export interface TaskEvent {
   created_at: string
 }
 export interface ResourceInput { name: string; url: string; description: string }
+export type ResourceLinkStatus = 'unchecked' | 'reported' | 'working' | 'broken'
 export interface Resource extends ResourceInput {
   id: number
   project_id: number
   author_id: number
   version: number
+  link_status: ResourceLinkStatus
   updated_at: string
 }
 
@@ -341,6 +343,7 @@ export interface FeedbackInput {
   target_id: number
   category: FeedbackCategory
   description: string
+  resource_version?: number
 }
 export interface Feedback {
   id: number

@@ -11,6 +11,8 @@ from .db import db_session, row
 from .moderation_access import admin_identity, log_moderation
 from .projects import Description, Form
 from .recruitment import RecruitmentError
+from .tasks import require_version
+from .team_workspace import lock_resource, set_link_status
 
 router = APIRouter()
 
@@ -20,6 +22,7 @@ class FeedbackInput(Form):
     target_id: int = Field(gt=0)
     category: Literal["outdated","incorrect","inappropriate","broken_link","other"]
     description: Description
+    resource_version: int | None = Field(default=None, gt=0)
 
 
 class ResolutionInput(Form):
@@ -41,6 +44,11 @@ REPORT_SOURCES = {
 def submit_feedback(data: FeedbackInput, user=Depends(identity), db: Session = Depends(db_session)):
     if not row(db,REPORT_SOURCES[data.target_type],id=data.target_id,u=user["id"]):
         raise RecruitmentError(404,"FEEDBACK_TARGET_NOT_FOUND","反馈对象不存在")
+    if data.target_type == "resource" and data.category == "broken_link" and data.resource_version is not None:
+        _, resource = lock_resource(db, data.target_id, user["id"])
+        require_version(resource, data.resource_version)
+        if resource.link_status not in {"reported", "broken"}:
+            set_link_status(db, resource, "reported")
     target_ids = {f"{kind}_id": data.target_id if kind == data.target_type else None for kind in REPORT_SOURCES}
     report = row(db, """INSERT INTO feedback(author_id,project_id,article_id,resource_id,category,description)
         VALUES (:u,:project_id,:article_id,:resource_id,:category,:description) RETURNING *""",
