@@ -1,7 +1,11 @@
 import { api, beijingDate, directions, escape, isUnauthorized, linkTo, pageLink, projectCategories, t } from './live-ui.js'
 
 const directionLabel = (value) => Object.hasOwn(directions, value) ? t(...directions[value]) : value
-const coverImages = { ai: 'plant', web: 'campus', hardware: 'sensor' }
+const coverImages = {
+  ai: { file: 'plant', subject: /植物|plant/i },
+  web: { file: 'campus', subject: /活动|event/i },
+  hardware: { file: 'sensor', subject: /传感|sensor/i },
+}
 const icon = (name) => `<span data-icon="${name}" aria-hidden="true"></span>`
 let favorites = new Set()
 let activeFavorite = null
@@ -17,7 +21,7 @@ function favoriteButton(project) {
 function projectCard(project) {
   const minimum = Math.min(...project.roles.map((role) => role.min_hours))
   const title = escape(project.title)
-  const cover = coverImages[project.direction]
+  const cover = coverImages[project.direction].file
   const url = escape(linkTo('projects.html', { project: project.id }))
   const topic = Object.hasOwn(projectCategories, project.category) ? t(...projectCategories[project.category]) : project.category
   const skills = [...new Set(project.roles.flatMap((role) => role.required_skills))].slice(0, 2)
@@ -74,9 +78,10 @@ function guideCard() {
 }
 
 async function recommendedProjects() {
-  const choices = await Promise.all(Object.keys(coverImages).map(async (direction) => {
+  const choices = await Promise.all(Object.entries(coverImages).map(async ([direction, cover]) => {
     const { items } = await api.projects.list({ direction })
-    return items.find((project) => project.roles.length)
+    const available = items.filter((project) => project.roles.length)
+    return available.find((project) => cover.subject.test(project.title)) ?? available[0]
   }))
   return choices.filter(Boolean)
 }
