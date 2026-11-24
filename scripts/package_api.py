@@ -24,7 +24,7 @@ def git_source():
         return None
 
 
-def build(rehearsal=False):
+def build(rehearsal=False, *, output=None):
     files = [
         "backend/alembic.ini", "backend/requirements.txt", "backend/requirements.lock",
         "backend/migrations/env.py", "backend/migrations/script.py.mako",
@@ -42,7 +42,7 @@ def build(rehearsal=False):
         files.extend(path.relative_to(ROOT).as_posix() for path in (ROOT/"backend/tests").glob("test_*.py"))
     entries = {name:(ROOT/name).read_bytes() for name in sorted(files)}
     stamp = datetime.now(timezone.utc)
-    output = ROOT/"dist"
+    output = output if output is not None else ROOT/"dist"
     output.mkdir(exist_ok=True)
     kind = "rehearsal" if rehearsal else "pilot"
     manifest = {"created_at":stamp.isoformat(),"kind":kind,"source":git_source(),

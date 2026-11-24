@@ -1,6 +1,7 @@
 """Build and verify both Tongyan packages against an empty PostgreSQL test database."""
 import argparse
 from hashlib import file_digest
+import json
 import os
 from pathlib import Path
 import re
@@ -11,6 +12,7 @@ import sys
 from tempfile import TemporaryDirectory
 from threading import Thread
 import time
+from zipfile import ZipFile
 
 import httpx
 from sqlalchemy import create_engine, make_url, text
@@ -20,7 +22,7 @@ import uvicorn
 from check_pilot_proxy import PAGE_MODULES
 import package
 import package_api
-from serve_live_catalog import DEFAULT_ARCHIVE, ROOT, catalog_app
+from serve_live_catalog import ROOT, catalog_app
 
 BACKEND = ROOT / "backend"
 PILOT = ROOT / "deploy/pilot"
@@ -60,12 +62,40 @@ def verify_package(script, archive):
     with archive.open("rb") as source:
         digest = file_digest(source, "sha256").hexdigest()
     subprocess.run([sys.executable, str(PILOT / script), str(archive), "--sha256", digest, "--check-only"], check=True)
+    return {"file": archive.name, "sha256": digest}
+
+
+def release_source():
+    source = package_api.git_source()
+    if not source or source["dirty"]:
+        raise ValueError("A release directory requires a clean Git checkout.")
+    return source
+
+
+def write_release_manifest(directory, source, site, api, packages, schema):
+    if release_source() != source:
+        raise ValueError("The Git checkout changed during verification.")
+    for name, archive in (("site", site), ("api", api)):
+        with ZipFile(archive) as package_file:
+            if json.loads(package_file.read("manifest.json")).get("source") != source:
+                raise ValueError(f"{archive.name} does not match the verified Git commit.")
+        with archive.open("rb") as archive_file:
+            if file_digest(archive_file, "sha256").hexdigest() != packages[name]["sha256"]:
+                raise ValueError(f"{archive.name} changed during verification.")
+    manifest = directory / "release.json"
+    temporary = manifest.with_suffix(".tmp")
+    temporary.write_text(json.dumps({"commit": source["commit"], "schema": schema, **packages}, indent=2) + "\n",
+                         encoding="utf-8")
+    temporary.replace(manifest)
+    print(f"Verified release manifest: {manifest}", flush=True)
 
 
 def check_site(client):
     ready = client.get("/tongyan/api/v1/health")
     ready.raise_for_status()
-    if ready.json().get("ready") is not True:
+    health = ready.json()
+    schema = health.get("schema")
+    if health.get("ready") is not True or not isinstance(schema, str) or not schema:
         raise RuntimeError("The local API is not ready.")
     for name, module in PAGE_MODULES.items():
         response = client.get("/tongyan/" + name)
@@ -75,9 +105,10 @@ def check_site(client):
     if client.get("/tongyan/missing-script.js").status_code != 404:
         raise RuntimeError("A missing resource did not return 404.")
     print(f"Checked {len(PAGE_MODULES)} packaged page routes and API readiness.", flush=True)
+    return schema
 
 
-def verify_http():
+def verify_http(site):
     with socket.socket() as listener, TemporaryDirectory(prefix="tongyan-verify-") as staging:
         listener.bind((HOST, 0))
         port = listener.getsockname()[1]
@@ -85,7 +116,7 @@ def verify_http():
         os.environ.update(APP_ORIGIN=origin, JWT_SECRET=secrets.token_urlsafe(42),
                           TONGYAN_TEST_DB="1", TONGYAN_TEST_LIVE_HTTP="1")
         subprocess.run([sys.executable, "-m", "alembic", "upgrade", "head"], cwd=BACKEND, check=True)
-        server = uvicorn.Server(uvicorn.Config(catalog_app(DEFAULT_ARCHIVE, staging), host=HOST, port=port,
+        server = uvicorn.Server(uvicorn.Config(catalog_app(site, staging), host=HOST, port=port,
                                                access_log=False, log_level="warning"))
         thread = Thread(target=server.run, kwargs={"sockets": [listener]}, daemon=True)
         thread.start()
@@ -96,28 +127,37 @@ def verify_http():
             if not server.started:
                 raise RuntimeError("The local verification server did not start.")
             with httpx.Client(base_url=origin, trust_env=False, timeout=5) as client:
-                check_site(client)
+                schema = check_site(client)
             subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider"],
                            cwd=BACKEND, check=True)
         finally:
             server.should_exit = True
             thread.join(timeout=8)
+    return schema
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--tsc", type=Path, help="Alternate TypeScript compiler location")
+    parser.add_argument("--release-dir", type=Path, help="Write the verified pair and manifest to a new directory")
     args = parser.parse_args()
     try:
         address = database_url()
+        directory = args.release_dir
+        source = release_source() if directory else None
         engine = create_engine(address, connect_args={"connect_timeout": 5})
         try:
             with engine.connect() as connection:
                 require_empty_database(connection, address.database)
-                package.main(live_catalog=True, compiler=args.tsc)
-                verify_package("stage_site.py", DEFAULT_ARCHIVE)
-                verify_package("stage_release.py", package_api.build())
-                verify_http()
+                if directory:
+                    directory.mkdir(parents=True, exist_ok=False)
+                site = package.main(live_catalog=True, compiler=args.tsc, output=directory)
+                api = package_api.build(output=directory)
+                packages = {"site": verify_package("stage_site.py", site),
+                            "api": verify_package("stage_release.py", api)}
+                schema = verify_http(site)
+                if directory:
+                    write_release_manifest(directory, source, site, api, packages, schema)
         finally:
             engine.dispose()
     except (OSError, ValueError, RuntimeError, subprocess.SubprocessError, SQLAlchemyError, httpx.HTTPError) as error:

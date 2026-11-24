@@ -120,7 +120,7 @@ def live_home_markup(html):
     return html
 
 
-def main(live_catalog=False, compiler=None):
+def main(live_catalog=False, compiler=None, *, output=None):
     contents = {name: (ROOT / name).read_bytes() for name in FILES}
     if live_catalog:
         add_live_catalog(contents, compiler or ROOT / 'frontend/node_modules/typescript/bin/tsc')
@@ -138,7 +138,7 @@ def main(live_catalog=False, compiler=None):
                 'files': {n: hashlib.sha256(v).hexdigest() for n, v in contents.items()}}
     if live_catalog:
         manifest.update(kind='live-catalog', source=git_source())
-    output = ROOT / 'dist'
+    output = output if output is not None else ROOT / 'dist'
     output.mkdir(exist_ok=True)
     archive_name = 'tongyan-live-catalog.zip' if live_catalog else 'tongyan-static.zip'
     archive = output / archive_name
@@ -150,6 +150,7 @@ def main(live_catalog=False, compiler=None):
         package.write(ROOT / nginx, 'nginx.conf')
         package.write(ROOT / 'deploy/README.md', 'DEPLOY.md')
     print(f'Validated {len(contents)} site files. Release: {archive}', flush=True)
+    return archive
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
