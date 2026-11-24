@@ -59,11 +59,16 @@ TASK_SELECT = """SELECT t.*, coalesce(
      FROM task_dependencies d WHERE d.task_id=t.id), ARRAY[]::bigint[]) AS prerequisite_ids,
     t.status<>'completed' AND t.deadline<clock_timestamp() AS overdue,
     t.status<>'completed' AND t.assignee_membership_id IS NULL AS needs_reassignment,
+    coalesce(assignee_profile.display_name, assignee_user.username) AS assignee_name,
+    assignee.left_at IS NOT NULL AS assignee_departed,
     coalesce(
       (SELECT array_agg(d.prerequisite_id ORDER BY d.prerequisite_id)
        FROM task_dependencies d JOIN team_tasks p ON p.id=d.prerequisite_id
        WHERE d.task_id=t.id AND p.status<>'completed'), ARRAY[]::bigint[]) AS unfinished_prerequisite_ids
-    FROM team_tasks t"""
+    FROM team_tasks t
+    LEFT JOIN memberships assignee ON assignee.id=t.assignee_membership_id AND assignee.project_id=t.project_id
+    LEFT JOIN users assignee_user ON assignee_user.id=assignee.user_id
+    LEFT JOIN profiles assignee_profile ON assignee_profile.user_id=assignee.user_id"""
 
 
 def task_view(db, task_id):
@@ -141,9 +146,23 @@ def list_tasks(project_id: int, user=Depends(identity), db: Session = Depends(db
 
 @router.get("/tasks/{task_id}/history")
 def task_history(task_id: int, user=Depends(identity), db: Session = Depends(db_session)):
-    task_access(db, task_id, user["id"])
-    events = db.execute(text("SELECT * FROM task_history WHERE task_id=:id ORDER BY id"),
-                        {"id": task_id}).mappings()
+    project, _, _ = task_access(db, task_id, user["id"])
+    events = db.execute(text("""SELECT h.*,
+        coalesce(actor_profile.display_name, actor.username) AS actor_name,
+        coalesce(previous_profile.display_name, previous_user.username) AS previous_assignee_name,
+        coalesce(next_profile.display_name, next_user.username) AS next_assignee_name
+        FROM task_history h
+        JOIN users actor ON actor.id=h.actor_id
+        LEFT JOIN profiles actor_profile ON actor_profile.user_id=actor.id
+        LEFT JOIN memberships previous_member ON previous_member.project_id=:project
+            AND previous_member.id=CAST(h.before_state->>'assignee_membership_id' AS bigint)
+        LEFT JOIN users previous_user ON previous_user.id=previous_member.user_id
+        LEFT JOIN profiles previous_profile ON previous_profile.user_id=previous_member.user_id
+        LEFT JOIN memberships next_member ON next_member.project_id=:project
+            AND next_member.id=CAST(h.after_state->>'assignee_membership_id' AS bigint)
+        LEFT JOIN users next_user ON next_user.id=next_member.user_id
+        LEFT JOIN profiles next_profile ON next_profile.user_id=next_member.user_id
+        WHERE h.task_id=:id ORDER BY h.id"""), {"project": project.id, "id": task_id}).mappings()
     return {"items": [dict(event) for event in events]}
 
 

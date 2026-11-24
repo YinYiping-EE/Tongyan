@@ -153,18 +153,48 @@ def test_private_links_departure_and_reassignment():
         json=dict(entry, version=1, url="https://example.com/revised"))
     assert revised["version"] == 2
     task = request(owner, "POST", board, 201, json=task_input(member_id))
-    request(student, "POST", f"/tasks/{task['id']}/start", json={"version":1})
+    task_path = f"/tasks/{task['id']}"
+    first_output = "https://example.com/initial-result"
+    request(student, "POST", task_path+"/start", json={"version":1})
+    request(student, "POST", task_path+"/submit", json={"version":2,"output_url":first_output})
+    finished = request(owner, "POST", board, 201, json=task_input(member_id, title="完成标注复核"))
+    finished_path = f"/tasks/{finished['id']}"
+    request(student, "POST", finished_path+"/start", json={"version":1})
+    request(student, "POST", finished_path+"/submit", json={"version":2,"output_url":"https://example.com/final-review"})
+    request(owner, "POST", finished_path+"/review", json={"version":3,"decision":"approve","note":"已核对"})
     request(student, "POST", team+"/leave")
     request(student, "GET", links, 404)
     request(student, "GET", board, 404)
     request(student, "GET", team, 404)
     assert request(owner, "GET", f"/projects/{project_id}")["roles"][0]["remaining_capacity"] == 1
-    moved = request(owner, "GET", board)["items"][0]
+    request(student, "GET", task_path+"/history", 404)
+    request(outsider, "GET", task_path+"/history", 404)
+    moved, retained = request(owner, "GET", board)["items"]
     assert moved["needs_reassignment"] and moved["assignee_membership_id"] is None
-    assert request(owner, "GET", f"/tasks/{task['id']}/history")["items"][-1]["before_state"]["assignee_membership_id"] == member_id
+    assert moved["output_url"] is None
+    assert (retained["status"], retained["assignee_name"], retained["assignee_departed"]) == ("completed", "联调学生", True)
+    original_history = request(owner, "GET", task_path+"/history")["items"]
+    submitted, departed = original_history[-2:]
+    assert submitted["action"] == "submitted" and submitted["actor_name"] == "联调学生"
+    assert submitted["after_state"]["output_url"] == first_output
+    assert departed["action"] == "assignee_departed" and departed["actor_name"] == "联调学生"
+    assert departed["before_state"]["assignee_membership_id"] == member_id
+    assert departed["previous_assignee_name"] == "联调学生" and departed["next_assignee_name"] is None
     new_member = join(owner, outsider, project_id, role_id)
-    assigned = request(owner, "PUT", f"/tasks/{task['id']}", json=task_input(new_member, version=moved["version"]))
+    request(outsider, "PUT", "/me/profile", json={
+        "display_name": "接手成员", "skills": ["Python"], "interest": "ai", "weekly_hours": 4,
+    })
+    assigned = request(owner, "PUT", task_path, json=task_input(new_member, version=moved["version"]))
     assert not assigned["needs_reassignment"]
+    assert assigned["assignee_name"] == "接手成员" and not assigned["assignee_departed"]
+    reassigned = request(outsider, "GET", task_path+"/history")["items"][-1]
+    assert reassigned["action"] == "reassigned" and reassigned["actor_name"] != "接手成员"
+    assert reassigned["previous_assignee_name"] is None and reassigned["next_assignee_name"] == "接手成员"
+    request(outsider, "POST", task_path+"/start", json={"version":assigned["version"]})
+    second_output = "https://example.com/updated-result"
+    request(outsider, "POST", task_path+"/submit", json={"version":assigned["version"]+1,"output_url":second_output})
+    history = request(owner, "GET", task_path+"/history")["items"]
+    assert [event["after_state"]["output_url"] for event in history if event["action"] == "submitted"] == [first_output, second_output]
     request(owner, "POST", team+f"/members/{new_member}/remove")
     request(outsider, "GET", links, 404)
     assert request(owner, "GET", board)["items"][0]["needs_reassignment"]

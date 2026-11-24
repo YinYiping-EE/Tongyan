@@ -105,6 +105,7 @@ export function createCollaboration(projectId, view, params) {
           const column = tasks.filter((item) => item.status === state)
           return `<section class="task-column"><h2>${t(...label)} <span>${column.length}</span></h2>
             ${column.map((item) => `<article class="task-item"><h3>${link(escape(item.title), { task: item.id }, 'text-button')}</h3>
+              ${item.assignee_name ? `<p>${escape(item.assignee_name)}${item.assignee_departed ? t('（已离队）', ' (Departed)') : ''}</p>` : ''}
               ${item.overdue ? `<p>${t('已逾期', 'Overdue')}</p>` : ''}
               ${item.needs_reassignment ? `<p>${t('需要重新分配', 'Needs reassignment')}</p>` : ''}</article>`).join('')}
           </section>`
@@ -114,6 +115,7 @@ export function createCollaboration(projectId, view, params) {
 
   function taskDetail(item, team, member, owner, saving) {
     const assigned = team.members.find((entry) => entry.id === item.assignee_membership_id)
+    const assigneeName = item.assignee_name ?? assigned?.display_name ?? t('未分配', 'Unassigned')
     const unfinished = item.unfinished_prerequisite_ids.map((id) => tasks.find((task) => task.id === id)?.title).filter(Boolean)
     const canEdit = owner && ['todo', 'in_progress'].includes(item.status)
     let action = ''
@@ -133,7 +135,7 @@ export function createCollaboration(projectId, view, params) {
     }
     return `<section class="work-panel">
       <header><h2>${escape(item.title)}</h2><span class="work-status">${t(...taskStates[item.status])}</span></header>
-      <p>${t('责任人', 'Assignee')} · ${escape(assigned?.display_name ?? t('未分配或已离队', 'Unassigned or departed'))}</p>
+      <p>${t('责任人', 'Assignee')} · ${escape(assigneeName)}${item.assignee_departed ? t('（已离队）', ' (Departed)') : ''}</p>
       <p>${t('截止（北京时间）', 'Deadline (China time)')} · ${beijingDate(item.deadline)} ${item.overdue ? t('· 已逾期', '· Overdue') : ''}</p>
       <p><strong>${t('交付成果', 'Deliverable')}</strong> · ${escape(item.deliverable)}</p>
       <p><strong>${t('验收标准', 'Acceptance criteria')}</strong> · ${escape(item.criteria)}</p>
@@ -145,8 +147,14 @@ export function createCollaboration(projectId, view, params) {
     <section class="work-panel"><h2>${t('任务记录', 'Task history')}</h2>
       <ol class="plain-list">${history.map((event) => {
         const actionLabel = Object.hasOwn(taskEvents, event.action) ? t(...taskEvents[event.action]) : event.action
+        const assigneeChanged = event.action === 'reassigned' || event.action === 'assignee_departed'
+        const unassigned = t('未分配', 'Unassigned')
         return `<li><strong>${escape(actionLabel)}</strong> · ${beijingDate(event.created_at)}
-          ${event.note ? `<p>${escape(event.note)}</p>` : ''}</li>`
+          ${event.actor_name ? `<span> · ${escape(event.actor_name)}</span>` : ''}
+          ${assigneeChanged ? `<p>${t('责任人', 'Assignee')} · ${escape(event.previous_assignee_name ?? unassigned)} → ${escape(event.next_assignee_name ?? unassigned)}</p>` : ''}
+          ${event.note ? `<p>${escape(event.note)}</p>` : ''}
+          ${event.action === 'submitted' ? externalLink(event.after_state?.output_url,
+            t('查看本次提交的成果', 'Open this submission')) : ''}</li>`
       }).join('')}</ol>
     </section>${link(t('返回看板', 'Back to task board'))}`
   }
