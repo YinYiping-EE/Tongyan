@@ -1,10 +1,15 @@
-"""Verify the HTTPS pilot route and a two-account recruitment flow."""
+"""Verify the HTTPS pilot release, optionally exercising an isolated recruitment flow."""
 import argparse
 from datetime import datetime, timedelta, timezone
+from hashlib import sha256
+import json
 import os
+from pathlib import Path, PurePosixPath
+import re
 import secrets
 import ssl
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
+from zipfile import BadZipFile, ZipFile
 
 import httpx
 
@@ -17,6 +22,7 @@ PAGE_MODULES = {
     "feedback.html": "live-feedback.js", "manage.html": "live-manage.js", "match.html": "live-match.js",
     "guide.html": "live-guide.js",
 }
+SHARED_ROUTES = ("/", "/api/health", "/scriptchisel/", "/tongyan/")
 
 
 def check_site(client):
@@ -43,6 +49,55 @@ def call(client, method, path, status=200, **options):
     return response
 
 
+def check_release_files(client, archive):
+    with ZipFile(archive) as package:
+        manifest = json.loads(package.read("manifest.json"))
+    if not isinstance(manifest, dict) or manifest.get("kind") != "live-catalog":
+        raise ValueError("Expected a live-catalog release archive.")
+    files = manifest.get("files")
+    required = (set(PAGE_MODULES) - {""}) | {"index.html", *PAGE_MODULES.values()}
+    if not isinstance(files, dict) or not required <= files.keys():
+        raise ValueError("The release manifest does not include all pilot pages and modules.")
+    for name, expected in files.items():
+        path = PurePosixPath(name)
+        if (path.is_absolute() or path.as_posix() != name or ".." in path.parts or "\\" in name
+                or not isinstance(expected, str) or not re.fullmatch(r"[0-9a-f]{64}", expected)):
+            raise ValueError("Invalid public release path or SHA-256.")
+        response = client.get(SITE+"/"+quote(name))
+        if response.status_code != 200:
+            raise RuntimeError(f"{name}: expected 200, received {response.status_code}")
+        if sha256(response.content).hexdigest() != expected:
+            raise RuntimeError(f"{name}: served SHA-256 does not match the release manifest")
+    return len(files)
+
+
+def check_deployment(options, expected_schema=None, site_archive=None, check_shared=False):
+    guest_options = {key: options[key] for key in ("base_url", "verify", "trust_env", "timeout")}
+    with httpx.Client(**guest_options) as visitor:
+        for path in (SITE+"/", API+"/health"):
+            response = visitor.get(path)
+            if response.status_code != 401 or "basic" not in response.headers.get("www-authenticate", "").lower():
+                raise RuntimeError(f"{path}: expected HTTP Basic protection")
+        if check_shared:
+            for path in SHARED_ROUTES:
+                response = visitor.get(path)
+                if response.status_code != 200:
+                    raise RuntimeError(f"{path}: shared route returned {response.status_code}")
+    with httpx.Client(**options) as client:
+        check_site(client)
+        health = call(client,"GET","/health").json()
+        if not isinstance(health, dict) or health.get("ready") is not True or not health.get("schema"):
+            raise RuntimeError("The pilot API is not ready or did not report a schema.")
+        if expected_schema and health["schema"] != expected_schema:
+            raise RuntimeError(f"Expected schema {expected_schema}, received {health['schema']}")
+        redirect = call(client,"GET","/health/",307).headers["location"]
+        if urlsplit(redirect).path != API+"/health":
+            raise RuntimeError("The canonical health redirect left the pilot API path.")
+        call(client,"GET","/auth/me",401)
+        count = check_release_files(client, site_archive) if site_archive else None
+    return health["schema"], count
+
+
 def signup(client, code, name):
     username = name + secrets.token_hex(5)
     password = secrets.token_urlsafe(22) + "a1"
@@ -57,20 +112,8 @@ def signup(client, code, name):
     assert call(client,"GET","/auth/me").json()["username"] == username
 
 
-def run(origin, verify):
-    basic = (os.environ["TONGYAN_SMOKE_BASIC_USER"],os.environ["TONGYAN_SMOKE_BASIC_PASSWORD"])
-    with httpx.Client(base_url=origin,verify=verify,trust_env=False,timeout=10) as visitor:
-        assert "basic" in call(visitor,"GET","/health",401).headers["www-authenticate"].lower()
-        private_site = visitor.get(SITE+"/")
-        assert private_site.status_code == 401 and "basic" in private_site.headers["www-authenticate"].lower()
-    options = {"base_url":origin,"verify":verify,"trust_env":False,"timeout":10,
-               "headers":{"Origin":origin},"auth":basic}
+def exercise_recruitment(options):
     with httpx.Client(**options) as owner, httpx.Client(**options) as student:
-        check_site(owner)
-        assert call(owner,"GET","/health").json()["ready"]
-        # Canonical redirect stays inside the protected pilot prefix.
-        redirect = call(owner,"GET","/health/",307).headers["location"]
-        assert urlsplit(redirect).path == API+"/health"
         assert call(student,"GET","/auth/me",401)
         retired_session = os.environ.get("TONGYAN_SMOKE_RETIRED_SESSION")
         if retired_session:
@@ -119,20 +162,42 @@ def run(origin, verify):
         assert not any(item.name=="tongyan_session" for item in student.cookies.jar)
         call(student,"GET","/auth/me",401)
 
-    print("PASS: pilot TLS, static and API routes, access protection, redirects, cookie scope, CSRF, two-account recruitment, logout")
+    print("PASS: cookie scope, CSRF, two-account recruitment, logout")
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("origin",help="HTTPS origin for the isolated pilot")
+    parser.add_argument("origin",help="HTTPS origin for the pilot")
     parser.add_argument("--ca",help="Optional CA certificate file for a local TLS rehearsal")
+    parser.add_argument("--read-only", action="store_true", help="Use only GET requests and skip the two-account test")
+    parser.add_argument("--expected-schema", help="Expected Alembic migration at the HTTPS endpoint")
+    parser.add_argument("--site-archive", type=Path, help="Compare served files to this trusted live-catalog archive")
+    parser.add_argument("--check-shared-routes", action="store_true", help="Also check the shared host's existing public routes")
     args = parser.parse_args()
     origin = args.origin.rstrip("/")
     address = urlsplit(origin)
-    if address.scheme!="https" or not address.netloc or address.path or address.query or address.fragment:
+    if (address.scheme!="https" or not address.netloc or address.path or address.query or address.fragment
+            or address.username is not None or address.password is not None):
         parser.error("Provide an HTTPS origin without a path.")
     ca = ssl.create_default_context(cafile=args.ca) if args.ca else True
-    run(origin,ca)
+    variables = ["TONGYAN_SMOKE_BASIC_USER", "TONGYAN_SMOKE_BASIC_PASSWORD"]
+    if not args.read_only:
+        variables.extend(["TONGYAN_SMOKE_OWNER_CODE", "TONGYAN_SMOKE_STUDENT_CODE"])
+    missing = [name for name in variables if not os.environ.get(name)]
+    if missing:
+        parser.error("Missing environment variables: " + ", ".join(missing))
+    basic = (os.environ["TONGYAN_SMOKE_BASIC_USER"],os.environ["TONGYAN_SMOKE_BASIC_PASSWORD"])
+    options = {"base_url":origin,"verify":ca,"trust_env":False,"timeout":10,
+               "headers":{"Origin":origin},"auth":basic}
+    try:
+        schema, count = check_deployment(options, args.expected_schema, args.site_archive, args.check_shared_routes)
+        assets = f", {count} release file digests" if count is not None else ""
+        shared = ", existing public routes" if args.check_shared_routes else ""
+        print(f"PASS: pilot TLS, access, routes, readiness {schema}{assets}{shared}")
+        if not args.read_only:
+            exercise_recruitment(options)
+    except (AssertionError, BadZipFile, KeyError, OSError, ValueError, RuntimeError, httpx.HTTPError) as error:
+        parser.exit(1, f"Pilot verification failed: {error}\n")
 
 
 if __name__ == "__main__":
