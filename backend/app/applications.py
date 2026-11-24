@@ -234,8 +234,10 @@ def decline(invitation_id: int, data: Decision, user=Depends(identity), db: Sess
 @router.get("/me/teams")
 def teams(user=Depends(identity), db: Session = Depends(db_session)):
     records = db.execute(text("""SELECT m.id AS membership_id, m.project_id, m.role_id, p.status,
-        CASE WHEN p.hidden_at IS NULL THEN p.title END AS title, p.owner_id=m.user_id AS is_owner
+        CASE WHEN p.hidden_at IS NULL THEN p.title END AS title, p.owner_id=m.user_id AS is_owner,
+        r.name AS role_name
         FROM memberships m JOIN projects p ON p.id=m.project_id
+        LEFT JOIN recruitment_roles r ON r.id=m.role_id AND r.project_id=m.project_id
         WHERE m.user_id=:u AND m.left_at IS NULL ORDER BY m.id DESC"""),
         {"u": user["id"]}).mappings()
     return {"items": [dict(team) for team in records]}

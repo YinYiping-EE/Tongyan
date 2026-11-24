@@ -50,7 +50,7 @@ export function pageLink(page, text, params = {}, style = 'secondary-button') {
 
 export function signInLink() {
   return pageLink('workspace.html', t('登录同研', 'Sign in to Tongyan'),
-    { return: location.pathname + location.search }, 'primary-button')
+    { return: location.pathname + location.search + location.hash }, 'primary-button')
 }
 
 export function reportLink(kind, id, context = {}) {

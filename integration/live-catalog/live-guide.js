@@ -22,7 +22,7 @@ function draw() {
   const join = section(t('找项目并申请', 'Find and apply to a project'), [
     t('打开项目库，根据是否接收新手、每周投入、类别或技能筛选，进入详情核对所需基础、职责、名额和截止时间。', 'Open the project catalog. Filter by beginner eligibility, weekly hours, category or skill. Check prerequisites, responsibilities, places and the deadline in the details.'),
     t('选择一个岗位并提交加入意向。回到工作台的“我的申请”查看审核进度。', 'Select a role and submit your application. Open “My applications” in the workspace to check its status.'),
-    t('收到邀请后，核对岗位条件，再点“确认加入”。加入后可从“我的申请”进入团队。', 'When invited, review the role requirements and choose “Confirm and join.” You can then open the team from “My applications.”'),
+    t('收到邀请后，核对岗位条件，再点“确认加入”。之后可在工作台的“我的团队”进入团队。', 'When invited, review the role requirements and choose “Confirm and join.” You can then open the team from “My teams.”'),
   ], [
     pageLink('projects.html', t('浏览项目库', 'Browse projects')),
     pageLink('workspace.html', t('查看我的申请', 'My applications'), { tab: 'applications' }),
@@ -36,10 +36,10 @@ function draw() {
     pageLink('workspace.html', t('我发起的项目', 'My projects'), { tab: 'manage' }),
   ])
   const team = section(t('分任务与共享资料', 'Assign tasks and share resources'), [
-    t('负责人在任务看板填写交付成果、责任人、截止时间、前置任务和验收标准。', 'In the task board, the owner sets the deliverable, assignee, deadline, prerequisites and acceptance criteria.'),
+    t('从“我的团队”打开任务看板或共享资料。负责人可在看板设置交付成果、责任人、截止时间、前置任务和验收标准。', 'Open the task board or shared resources from “My teams.” Owners can set the deliverable, assignee, deadline, prerequisites and acceptance criteria on the board.'),
     t('责任人开始任务并提交成果链接。负责人验收，也可以填写意见后退回修改。', 'The assignee starts the task and submits a link to the output. The owner reviews it and can request changes with a note.'),
     t('在“共享资料”保存链接。发现链接打不开时，点击资料旁的“反馈问题”。资料提交者或负责人可核对状态并替换地址。', 'Save links in “Shared resources.” If one does not open, use “Report an issue” beside it. The contributor or owner can review its status and replace the address.'),
-  ])
+  ], [pageLink('workspace.html', t('查看我的团队', 'My teams'), { tab: 'teams' })])
   drawPage(root, t('试用指南', 'Pilot guide'), `<div class="work-single">${access}${join}${recruit}${team}</div>`)
 }
 

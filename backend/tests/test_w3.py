@@ -80,7 +80,11 @@ def test_profile_bookmark_and_team_formation():
     joined = request(student, "POST", accept)
     assert request(student, "POST", accept)["membership"]["id"] == joined["membership"]["id"]
     assert request(student, "GET", "/me/applications")["items"][0]["status"] == "joined"
-    assert request(student, "GET", "/me/teams")["items"][0]["project_id"] == project_id
+    joined_team = request(student, "GET", "/me/teams")["items"][0]
+    assert (joined_team["project_id"], joined_team["role_name"], joined_team["is_owner"]) == (project_id, "样本标注", False)
+    owner_team = request(owner, "GET", "/me/teams")["items"][0]
+    assert (owner_team["project_id"], owner_team["role_name"], owner_team["is_owner"]) == (project_id, None, True)
+    assert request(outsider, "GET", "/me/teams")["items"] == []
     assert len(request(student, "GET", path+"/team")["members"]) == 2
     roles = request(student, "GET", path)["roles"]
     assert [role["remaining_capacity"] for role in roles] == [0, 1]

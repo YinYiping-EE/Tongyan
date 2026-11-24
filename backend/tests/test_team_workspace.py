@@ -166,6 +166,7 @@ def test_private_links_departure_and_reassignment():
     request(student, "GET", links, 404)
     request(student, "GET", board, 404)
     request(student, "GET", team, 404)
+    assert request(student, "GET", "/me/teams")["items"] == []
     assert request(owner, "GET", f"/projects/{project_id}")["roles"][0]["remaining_capacity"] == 1
     request(student, "GET", task_path+"/history", 404)
     request(outsider, "GET", task_path+"/history", 404)

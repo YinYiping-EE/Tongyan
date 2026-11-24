@@ -8,6 +8,7 @@ const tabs = {
   saved: ['我的收藏', 'Saved projects'],
   profile: ['个人资料', 'My profile'],
   applications: ['我的申请', 'My applications'],
+  teams: ['我的团队', 'My teams'],
   manage: ['我发起的项目', 'My projects'],
 }
 const requestedTab = document.body.dataset.page === 'profile' ? 'profile' : params.get('tab')
@@ -19,7 +20,7 @@ let saving = false
 let profile = null
 let favorites = []
 let applications = []
-let memberships = new Set()
+let teams = []
 let projects = []
 let notice = null
 
@@ -33,7 +34,7 @@ function returnAddress() {
     if (address.origin !== location.origin || address.username || address.password ||
         !allowed) return null
     address.searchParams.set('lang', i18n.language)
-    return address.pathname + address.search
+    return address.pathname + address.search + address.hash
   } catch {
     return null
   }
@@ -146,6 +147,7 @@ function myApplications() {
   </section>`
   const ordered = [...applications].sort((left, right) =>
     Number(right.status === 'awaiting_confirmation') - Number(left.status === 'awaiting_confirmation'))
+  const activeProjectIds = new Set(teams.map((item) => item.project_id))
   return `<section class="work-panel work-list">
     ${ordered.map((entry) => `<article class="work-row">
       <div class="row-content">
@@ -162,10 +164,33 @@ function myApplications() {
           data-withdraw="${entry.id}" ${saving ? 'disabled' : ''}>${t('撤回申请', 'Withdraw application')}</button>` : ''}
         ${entry.status === 'awaiting_confirmation' && entry.project_title
           ? pageLink('apply.html', t('查看邀请', 'Review invitation'), { invitation: entry.invitation_id }, 'primary-button') : ''}
-        ${entry.status === 'joined' && memberships.has(entry.project_id)
+        ${entry.status === 'joined' && activeProjectIds.has(entry.project_id)
           ? pageLink('team.html', t('进入团队', 'Open team'), { project: entry.project_id }) : ''}
       </div>
     </article>`).join('')}
+  </section>`
+}
+
+function myTeams() {
+  if (!teams.length) return `<section class="work-panel work-empty">
+    <h2>${t('还没有加入或发起团队', 'You have no active teams')}</h2>
+    <div class="work-shortcuts">${pageLink('projects.html', t('浏览项目库', 'Browse projects'))}
+      ${pageLink('workspace.html', t('查看我的申请', 'My applications'), { tab: 'applications' })}</div>
+  </section>`
+  return `<section class="work-panel work-list">
+    ${teams.map((team) => {
+      const project = team.project_id
+      const title = team.title ?? t(`项目 #${project}（已下架）`, `Project #${project} (removed)`)
+      const role = team.is_owner ? t('项目负责人', 'Project owner') : team.role_name ?? t('团队成员', 'Team member')
+      return `<article class="work-row">
+        <div class="row-content"><h2>${escape(title)}</h2><p>${escape(role)}</p></div>
+        <div class="row-actions">
+          ${pageLink('team.html', t('进入团队', 'Open team'), { project }, 'primary-button')}
+          ${pageLink('team.html', t('任务看板', 'Task board'), { project, view: 'tasks' }, 'text-button')}
+          ${pageLink('team.html', t('共享资料', 'Shared resources'), { project, view: 'resources' }, 'text-button')}
+        </div>
+      </article>`
+    }).join('')}
   </section>`
 }
 
@@ -208,7 +233,7 @@ function workBody(draft) {
       ${pageLink('guide.html', t('试用指南', 'Pilot guide'), {}, 'text-button')}
     </nav>
     <div class="work-body">${({ saved: savedProjects, profile: () => profileForm(draft),
-      applications: myApplications, manage: myProjects }[tab])()}</div>
+      applications: myApplications, teams: myTeams, manage: myProjects }[tab])()}</div>
   </div>`
 }
 
@@ -240,7 +265,7 @@ function clearPrivateData() {
   profile = null
   favorites = []
   applications = []
-  memberships = new Set()
+  teams = []
   projects = []
 }
 
@@ -254,10 +279,11 @@ async function load() {
     if (await api.auth.restoreSession()) {
       if (tab === 'profile') profile = await api.profile.get()
       else if (tab === 'applications') {
-        const [entries, teams] = await Promise.all([api.applications.mine(), api.teams.mine()])
+        const [entries, activeTeams] = await Promise.all([api.applications.mine(), api.teams.mine()])
         applications = entries.items
-        memberships = new Set(teams.items.map((item) => item.project_id))
+        teams = activeTeams.items
       }
+      else if (tab === 'teams') teams = (await api.teams.mine()).items
       else if (tab === 'manage') projects = await api.projects.mine()
       else favorites = (await api.favorites.list()).items
     }
@@ -378,9 +404,9 @@ async function updateAccountData(action, id) {
       notice = { text: t('登录已失效，请重新登录。', 'Your session ended. Sign in again.'), error: true }
     } else if (action === 'withdraw' && ['APPLICATION_STATE', 'INVITATION_EXPIRED'].includes(error.code)) {
       try {
-        const [entries, teams] = await Promise.all([api.applications.mine(), api.teams.mine()])
+        const [entries, activeTeams] = await Promise.all([api.applications.mine(), api.teams.mine()])
         applications = entries.items
-        memberships = new Set(teams.items.map((item) => item.project_id))
+        teams = activeTeams.items
         notice = { text: t('申请状态已更新，请查看最新进展。', 'The application has changed. Check its current status.'), error: true }
       } catch {
         notice = { text: t('无法刷新申请状态，请重新打开页面。', 'Could not refresh applications. Reopen the page.'), error: true }

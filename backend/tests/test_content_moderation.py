@@ -135,6 +135,9 @@ def test_admin_project_takedown_and_signup_code():
     favorite = request(student,"GET","/me/favorites")["items"][0]
     assert favorite["status"] == "unavailable" and favorite["title"] is None
     assert request(owner,"GET","/projects/mine")[0]["id"] == saved["id"]
+    hidden_team = request(owner, "GET", "/me/teams")["items"][0]
+    assert hidden_team["project_id"] == saved["id"] and hidden_team["is_owner"] and hidden_team["title"] is None
+    request(owner, "GET", path+"/team")
 
 
 def test_team_resource_feedback_context_follows_membership():
