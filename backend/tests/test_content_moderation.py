@@ -3,7 +3,7 @@ from datetime import datetime, timezone
 from sqlalchemy import text
 
 from test_w2 import account, engine, scenario
-from test_w3 import request
+from test_w3 import invite, profile, project, request, submit
 
 
 def administrator():
@@ -100,7 +100,11 @@ def test_article_review_revision_and_hidden_search():
     request(author,"POST",resolve,403,json={"action":"hide","resolution":"下架"})
     assert request(author,"GET","/me/feedback")["items"] == []
     assert request(reader,"GET","/me/feedback")["items"][0]["article_title"] == update["title"]
+    queued = next(item for item in request(admin, "GET", "/admin/feedback")["items"] if item["id"] == report["id"])
+    assert queued["public_target_available"]
     request(admin,"POST",resolve,json={"action":"hide","resolution":"文章已下架"})
+    resolved = request(admin, "GET", "/admin/feedback", params={"status": "resolved"})["items"][0]
+    assert resolved["id"] == report["id"] and not resolved["public_target_available"]
     request(reader,"GET",article_path,404)
     results = request(reader,"GET","/articles",params={"direction":original["direction"],"q":"图像标注"})
     assert draft["article_id"] not in {article["id"] for article in results["items"]}
@@ -131,3 +135,38 @@ def test_admin_project_takedown_and_signup_code():
     favorite = request(student,"GET","/me/favorites")["items"][0]
     assert favorite["status"] == "unavailable" and favorite["title"] is None
     assert request(owner,"GET","/projects/mine")[0]["id"] == saved["id"]
+
+
+def test_team_resource_feedback_context_follows_membership():
+    admin, owner, reporter, outsider = administrator(), account(), account(), account()
+    project_id, role_id = project(owner)
+    profile(reporter)
+    invitation = invite(owner, submit(reporter, project_id, role_id))
+    request(reporter, "POST", f"/invitations/{invitation['id']}/accept")
+    team_path = f"/projects/{project_id}"
+    original = {"name": "样本复核表", "url": "https://example.com/synthetic-private", "description": "仅供队内核对的资料说明"}
+    resource = request(owner, "POST", team_path+"/resources", 201, json=original)
+    report = request(reporter, "POST", "/feedback", 201, json={
+        "target_type": "resource", "target_id": resource["id"], "category": "broken_link",
+        "description": "请检查链接", "resource_version": resource["version"],
+    })
+    assert request(outsider, "GET", "/me/feedback")["items"] == []
+    request(outsider, "GET", "/admin/feedback", 403)
+    request(admin, "GET", team_path+"/resources", 404)
+    queued = next(item for item in request(admin, "GET", "/admin/feedback")["items"] if item["id"] == report["id"])
+    assert (queued["resource_name"], queued["resource_project_id"], queued["resource_project_title"]) == (
+        original["name"], project_id, request(owner, "GET", team_path)["title"],
+    )
+    assert not queued["public_target_available"]
+    assert original["description"] not in str(queued) and original["url"] not in str(queued)
+    report_details = request(reporter, "GET", "/me/feedback")["items"][0]
+    assert (report_details["resource_project_id"], report_details["resource_name"]) == (project_id, original["name"])
+    request(admin, "POST", f"/admin/feedback/{report['id']}/resolve",
+            json={"action": "request_changes", "resolution": "请维护者核对链接"})
+    notice = request(owner, "GET", "/me/moderation-notices")["items"][0]
+    assert (notice["resource_project_id"], notice["resource_name"]) == (project_id, original["name"])
+    request(reporter, "POST", team_path+"/team/leave")
+    previous = request(reporter, "GET", "/me/feedback")["items"][0]
+    assert previous["resource_id"] == resource["id"] and previous["status"] == "resolved"
+    assert previous["resolution"] == "请维护者核对链接"
+    assert previous["resource_project_id"] is None and previous["resource_name"] is None

@@ -48,6 +48,12 @@ function targetLabel(info) {
   return `${label(kinds, info.kind)} #${info.id}${info.title ? ' · ' + info.title : ''}`
 }
 
+function viewResource(item) {
+  if (!item.resource_id || !item.resource_project_id) return ''
+  const target = linkTo('team.html', { project: item.resource_project_id, view: 'resources' })
+  return `<a class="secondary-button" href="${escape(target + '#resource-' + item.resource_id)}">${t('查看团队资料', 'View team resource')}</a>`
+}
+
 function navigation() {
   const allowed = api.auth.account()?.is_admin ? ['mine', 'notices', 'queue', 'audit'] : ['mine', 'notices']
   return `<nav class="work-subnav" aria-label="${t('反馈导航', 'Feedback navigation')}">
@@ -107,17 +113,18 @@ function decisionForm(item, info) {
 function reportCard(item) {
   const info = targetInfo(item)
   const page = info.kind === 'project' ? 'projects.html' : 'library.html'
-  const details = view === 'mine' && info.title && info.kind !== 'resource'
-    ? `<div class="work-shortcuts">${pageLink(page, t('查看公开内容', 'View public content'),
-      info.kind === 'project' ? { project: info.id } : { id: info.id })}</div>` : ''
+  const publicTarget = info.kind !== 'resource' && (view === 'mine' ? info.title : item.public_target_available)
+  const details = publicTarget ? pageLink(page, t('查看公开内容', 'View public content'),
+    info.kind === 'project' ? { project: info.id } : { id: info.id }) : view === 'mine' ? viewResource(item) : ''
   return `<article class="work-panel">
     <header><h2>${escape(targetLabel(info))}</h2><span class="work-status">
       ${item.status === 'open' ? t('待处理', 'Open') : t('已处理', 'Resolved')}</span></header>
     <p class="work-note">${label(categories, item.category)} · ${beijingDate(item.created_at)}</p>
+    ${view === 'queue' && item.resource_project_title ? `<p class="work-note">${t('所属项目', 'Project')} #${item.resource_project_id} · ${escape(item.resource_project_title)}</p>` : ''}
     <p style="white-space:pre-wrap">${escape(item.description)}</p>
     ${item.resolution ? `<p><strong>${label(actions, item.resolution_action)}</strong> · ${beijingDate(item.handled_at)}</p>
       <p style="white-space:pre-wrap">${escape(item.resolution)}</p>` : ''}
-    ${details}
+    ${details ? `<div class="work-shortcuts">${details}</div>` : ''}
     ${view === 'queue' && item.status === 'open' ? decisionForm(item, info) : ''}
   </article>`
 }
@@ -127,6 +134,7 @@ function noticeCard(item) {
     <h2>${escape(targetLabel(targetInfo(item)))}</h2>
     <p class="work-note">${label(actions, item.resolution_action)} · ${beijingDate(item.handled_at)}</p>
     <p style="white-space:pre-wrap">${escape(item.resolution)}</p>
+    ${viewResource(item)}
   </article>`
 }
 

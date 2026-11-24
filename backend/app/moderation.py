@@ -62,12 +62,14 @@ def my_feedback(page: int = Query(1,ge=1,le=100000), user=Depends(identity), db:
     reports = db.execute(text("""SELECT f.*,
         CASE WHEN p.hidden_at IS NULL AND p.status <> 'draft' THEN p.title END AS project_title,
         CASE WHEN a.hidden_at IS NULL THEN v.title END AS article_title,
-        CASE WHEN EXISTS (SELECT 1 FROM memberships m
-            WHERE m.project_id=r.project_id AND m.user_id=:u AND m.left_at IS NULL) THEN r.name END AS resource_name
+        CASE WHEN reporter_membership.id IS NOT NULL THEN r.name END AS resource_name,
+        CASE WHEN reporter_membership.id IS NOT NULL THEN r.project_id END AS resource_project_id
         FROM feedback f LEFT JOIN projects p ON p.id=f.project_id
         LEFT JOIN articles a ON a.id=f.article_id
         LEFT JOIN article_versions v ON v.id=a.published_version_id
         LEFT JOIN team_resources r ON r.id=f.resource_id
+        LEFT JOIN memberships reporter_membership ON reporter_membership.project_id=r.project_id
+            AND reporter_membership.user_id=:u AND reporter_membership.left_at IS NULL
         WHERE f.author_id=:u ORDER BY f.id DESC LIMIT 21 OFFSET :offset"""),
         {"u":user["id"],"offset":(page-1)*20}).mappings().all()
     return {"items":[dict(report) for report in reports[:20]],"has_more":len(reports)>20}
@@ -77,10 +79,16 @@ def my_feedback(page: int = Query(1,ge=1,le=100000), user=Depends(identity), db:
 def feedback_queue(status: Literal["open","resolved"] = "open",
                    page: int = Query(1,ge=1,le=100000), user=Depends(admin_identity),
                    db: Session = Depends(db_session)):
-    reports = db.execute(text("""SELECT f.*,p.title AS project_title,v.title AS article_title
+    reports = db.execute(text("""SELECT f.*,p.title AS project_title,v.title AS article_title,
+        r.name AS resource_name,rp.title AS resource_project_title,r.project_id AS resource_project_id,
+        CASE WHEN p.id IS NOT NULL THEN p.status<>'draft' AND p.hidden_at IS NULL
+             WHEN a.id IS NOT NULL THEN a.published_version_id IS NOT NULL AND a.hidden_at IS NULL
+             ELSE false END AS public_target_available
         FROM feedback f LEFT JOIN projects p ON p.id=f.project_id
         LEFT JOIN articles a ON a.id=f.article_id
         LEFT JOIN article_versions v ON v.id=a.published_version_id
+        LEFT JOIN team_resources r ON r.id=f.resource_id
+        LEFT JOIN projects rp ON rp.id=r.project_id
         WHERE f.status=:s ORDER BY f.id DESC LIMIT 21 OFFSET :offset"""),
         {"s":status,"offset":(page-1)*20}).mappings().all()
     return {"items":[dict(report) for report in reports[:20]],"has_more":len(reports)>20}
@@ -134,7 +142,8 @@ def hide_article(target_id: int, user=Depends(admin_identity), db: Session = Dep
 @router.get("/me/moderation-notices")
 def moderation_notices(user=Depends(identity), db: Session = Depends(db_session)):
     reports = db.execute(text("""SELECT f.id,f.project_id,f.article_id,f.resource_id,f.resolution_action,
-        f.resolution,f.handled_at,p.title AS project_title,v.title AS article_title,r.name AS resource_name
+        f.resolution,f.handled_at,p.title AS project_title,v.title AS article_title,
+        r.name AS resource_name,r.project_id AS resource_project_id
         FROM feedback f LEFT JOIN projects p ON p.id=f.project_id
         LEFT JOIN articles a ON a.id=f.article_id
         LEFT JOIN article_versions v ON v.id=a.published_version_id

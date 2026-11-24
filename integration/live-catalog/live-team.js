@@ -128,10 +128,12 @@ async function load() {
   } finally {
     loading = false
     draw()
-    if (view === 'members' && owner && /^#application-\d+$/.test(location.hash)) {
-      const application = document.getElementById(location.hash.slice(1))
-      application?.focus({ preventScroll: true })
-      application?.scrollIntoView({ block: 'center' })
+    const applicationLink = view === 'members' && owner && /^#application-\d+$/.test(location.hash)
+    const resourceLink = view === 'resources' && team && /^#resource-\d+$/.test(location.hash)
+    if (applicationLink || resourceLink) {
+      const linkedRecord = document.getElementById(location.hash.slice(1))
+      linkedRecord?.focus({ preventScroll: true })
+      linkedRecord?.scrollIntoView({ block: 'center' })
     }
   }
 }

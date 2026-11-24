@@ -182,7 +182,7 @@ export function createCollaboration(projectId, view, params) {
           </label>`, saving, current.version)}` : ''}
     </section>
     <section class="work-panel work-list"><h2>${t('共享资料', 'Shared resources')}</h2>
-      ${resources.map((entry) => `<article class="work-row">
+      ${resources.map((entry) => `<article class="work-row" id="resource-${entry.id}" tabindex="-1">
         <div class="row-content"><h3>${escape(entry.name)}</h3><p>${escape(entry.description)}</p>
           ${Object.hasOwn(resourceStatus, entry.link_status) ? `<p><strong>${t(...resourceStatus[entry.link_status])}</strong></p>` : ''}</div>
         <div class="row-actions">${entry.link_status === 'broken' ? '' : externalLink(entry.url, t('打开资料', 'Open resource'))}
