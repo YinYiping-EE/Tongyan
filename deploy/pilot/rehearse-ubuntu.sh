@@ -165,7 +165,19 @@ stop_api
 recovery_started=$SECONDS
 restored=tongyan_restored_cloud
 runuser -u nobody --preserve-environment -- createdb "$restored"
-runuser -u nobody --preserve-environment -- "$py" ../deploy/restore_backup.py "$backup" --database "$restored" --sha256 "$backup_sha"
+schema=$(runuser -u nobody --preserve-environment -- psql -XAtq -c 'SELECT version_num FROM public.alembic_version')
+restore=(runuser -u nobody --preserve-environment -- "$py" ../deploy/restore_backup.py
+         "$backup" --database "$restored" --sha256 "$backup_sha")
+if "${restore[@]}" --expected-schema invalid_schema >"$scratch/logs/restore-mismatch.log" 2>&1; then
+    printf 'A mismatched revision was accepted.\n' >&2
+    exit 1
+fi
+if ! grep -q 'Unexpected backup schema revision' "$scratch/logs/restore-mismatch.log"; then
+    cat "$scratch/logs/restore-mismatch.log" >&2
+    exit 1
+fi
+# The same recovery database must be reusable after the failed transaction.
+"${restore[@]}" --expected-schema "$schema"
 runuser -u nobody --preserve-environment -- "$py" ../scripts/check_restore.py "$PGDATABASE" "$restored"
 export PGDATABASE="$restored"
 export DATABASE_URL="postgresql+psycopg:///$restored?host=$PGHOST"

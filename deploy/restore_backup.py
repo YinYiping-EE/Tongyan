@@ -4,47 +4,75 @@ from hashlib import file_digest
 from pathlib import Path
 import re
 import subprocess
-import sys
+from tempfile import TemporaryFile
 import time
 
 
-def query(database, sql):
-    result = subprocess.run(
-        ["psql", "--no-psqlrc", "--no-password", "--set", "ON_ERROR_STOP=1",
-         "--quiet", "--tuples-only", "--no-align", "--dbname", database, "--command", sql],
-        check=True, capture_output=True, text=True, timeout=30,
-    )
-    return result.stdout.strip()
+RECOVERY_DATABASE = re.compile(r"tongyan_restore[a-z0-9_]{1,48}")
+SCHEMA_VERSION = re.compile(r"[a-z0-9_]{1,32}")
 
 
-def restore(archive, database, expected):
+def restore(archive, database, expected, expected_schema=None):
     started = time.monotonic()
-    archive = archive.resolve()
-    with archive.open("rb") as source:
+    if not RECOVERY_DATABASE.fullmatch(database):
+        raise ValueError("Select a separate recovery database whose name starts with tongyan_restore.")
+    if expected_schema is not None and not SCHEMA_VERSION.fullmatch(expected_schema):
+        raise ValueError("Invalid expected Alembic revision.")
+    # Both interpolated values are restricted to the identifier patterns above.
+    preflight = f"""
+        BEGIN;
+        DO $$ BEGIN
+            IF current_database() <> '{database}' THEN
+                RAISE EXCEPTION 'Unexpected PostgreSQL database.';
+            END IF;
+            IF NOT pg_try_advisory_xact_lock(625435893) THEN
+                RAISE EXCEPTION 'Another recovery is using this database.';
+            END IF;
+            IF EXISTS (
+                SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+                WHERE n.nspname NOT IN ('pg_catalog', 'information_schema')
+                    AND n.nspname !~ '^pg_'
+            ) THEN
+                RAISE EXCEPTION 'Recovery database must be empty. Create a separate empty database.';
+            END IF;
+        END $$;
+    """
+    version_condition = f" OR revision <> '{expected_schema}'" if expected_schema is not None else ""
+    postflight = f"""
+        DO $$ DECLARE revision text; BEGIN
+            SELECT version_num INTO STRICT revision FROM public.alembic_version;
+            IF revision IS NULL OR revision !~ '^[a-z0-9_]{{1,32}}$'{version_condition} THEN
+                RAISE EXCEPTION 'Unexpected backup schema revision: %', revision;
+            END IF;
+        END $$;
+        TRUNCATE TABLE public.sessions;
+        SELECT version_num FROM public.alembic_version;
+        COMMIT;
+    """
+    with archive.open("rb") as source, TemporaryFile() as output:
         if file_digest(source, "sha256").hexdigest() != expected:
             raise ValueError("Backup SHA-256 mismatch.")
-    if query(database, "SELECT current_database()") != database:
-        raise ValueError("Unexpected PostgreSQL database.")
-    relations = query(database, """
-        SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
-        WHERE n.nspname NOT IN ('pg_catalog', 'information_schema')
-            AND n.nspname !~ '^pg_';
-    """)
-    if relations != "0":
-        raise ValueError("Recovery database must be empty. Create a separate empty database.")
-
-    subprocess.run(
-        ["pg_restore", "--list", str(archive)],
-        check=True, stdout=subprocess.DEVNULL, timeout=120,
-    )
-    subprocess.run(
-        ["pg_restore", "--no-password", "--single-transaction", "--exit-on-error",
-         "--no-owner", "--no-acl", "--dbname", database, str(archive)],
-        check=True, timeout=1800,
-    )
-    # Older archives may contain sessions. Require a fresh login after recovery.
-    query(database, "TRUNCATE TABLE public.sessions;")
-    schema = query(database, "SELECT version_num FROM public.alembic_version;")
+        source.seek(0)
+        command = ["psql", "--no-psqlrc", "--no-password", "--set", "ON_ERROR_STOP=1",
+                   "--quiet", "--tuples-only", "--no-align", "--dbname", database, "--file", "-"]
+        with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=output) as client:
+            try:
+                with client.stdin as stream:
+                    stream.write(preflight.encode("ascii"))
+                    stream.flush()
+                    # Stream the archive SQL in the open transaction. If the producer fails,
+                    # close the connection without sending COMMIT.
+                    subprocess.run(["pg_restore", "--no-owner", "--no-acl", "--file", "-"],
+                                   stdin=source, stdout=stream, check=True, timeout=1800)
+                    stream.write(postflight.encode("ascii"))
+                if client.wait(timeout=120) != 0:
+                    raise subprocess.CalledProcessError(client.returncode, command)
+            except BaseException:
+                if client.poll() is None:
+                    client.kill()
+                raise
+        output.seek(0)
+        schema = output.read().decode("ascii").splitlines()[-1]
     return schema, time.monotonic() - started
 
 
@@ -53,17 +81,14 @@ def main():
     parser.add_argument("archive", type=Path)
     parser.add_argument("--database", required=True, help="An existing empty database named tongyan_restore*")
     parser.add_argument("--sha256", required=True, help="Digest obtained from the verified backup source")
+    parser.add_argument("--expected-schema", help="Require this Alembic revision before committing the recovery")
     args = parser.parse_args()
-    if not re.fullmatch(r"tongyan_restore[a-z0-9_]{1,48}", args.database):
-        parser.error("Select a separate recovery database whose name starts with tongyan_restore.")
     expected = args.sha256.lower()
     if not re.fullmatch(r"[a-f0-9]{64}", expected):
         parser.error("--sha256 must be a complete SHA-256 digest.")
     try:
-        schema, elapsed = restore(args.archive, args.database, expected)
+        schema, elapsed = restore(args.archive, args.database, expected, args.expected_schema)
     except (OSError, ValueError, subprocess.SubprocessError) as error:
-        if isinstance(error, subprocess.CalledProcessError) and error.stderr:
-            print(error.stderr.strip(), file=sys.stderr)
         parser.exit(1, f"Recovery failed: {error}\n")
     print(f"Restored {args.database} at schema {schema} in {elapsed:.2f}s; fresh login required.")
 
