@@ -204,15 +204,7 @@ tls_args=(req -x509 -newkey rsa:2048 -nodes -days 1 -config "$scratch/proxy/tls.
 openssl "${tls_args[@]}" 2>"$scratch/logs/tls.log"
 chmod 0600 "$scratch/proxy/test-key.pem"
 
-export TONGYAN_SMOKE_BASIC_USER=pilot
-export TONGYAN_SMOKE_BASIC_PASSWORD
-TONGYAN_SMOKE_BASIC_PASSWORD=$("$py" -c 'import secrets; print(secrets.token_urlsafe(28))')
-basic_hash=$(printf '%s\n' "$TONGYAN_SMOKE_BASIC_PASSWORD" | openssl passwd -apr1 -stdin)
-printf '%s:%s\n' "$TONGYAN_SMOKE_BASIC_USER" "$basic_hash" >"$scratch/proxy/users.htpasswd"
-chown root:nogroup "$scratch/proxy/users.htpasswd"
-chmod 0640 "$scratch/proxy/users.htpasswd"
-route_edits=(-e "s#/etc/nginx/tongyan-pilot.htpasswd#$scratch/proxy/users.htpasswd#"
-             -e "s#/opt/websites/tongyan-pilot/current/public#$scratch/site/public#"
+route_edits=(-e "s#/opt/websites/tongyan-pilot/current/public#$scratch/site/public#"
              -e 's#127.0.0.1:8014#127.0.0.1:18114#')
 sed "${route_edits[@]}" ../deploy/pilot/nginx-api.conf >"$scratch/proxy/route.conf"
 

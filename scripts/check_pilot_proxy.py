@@ -72,19 +72,16 @@ def check_release_files(client, archive):
 
 
 def check_deployment(options, expected_schema=None, site_archive=None, check_shared=False):
-    guest_options = {key: options[key] for key in ("base_url", "verify", "trust_env", "timeout")}
-    with httpx.Client(**guest_options) as visitor:
-        for path in (SITE+"/", API+"/health"):
-            response = visitor.get(path)
-            if response.status_code != 401 or "basic" not in response.headers.get("www-authenticate", "").lower():
-                raise RuntimeError(f"{path}: expected HTTP Basic protection")
+    with httpx.Client(**options) as client:
         if check_shared:
             for path in SHARED_ROUTES:
-                response = visitor.get(path)
+                response = client.get(path)
                 if response.status_code != 200:
                     raise RuntimeError(f"{path}: shared route returned {response.status_code}")
-    with httpx.Client(**options) as client:
         check_site(client)
+        signup_page = client.get(SITE+"/workspace.html", params={"mode": "register"})
+        if signup_page.status_code != 200 or "www-authenticate" in signup_page.headers:
+            raise RuntimeError("The registration page is not available without a browser login.")
         health = call(client,"GET","/health").json()
         if not isinstance(health, dict) or health.get("ready") is not True or not health.get("schema"):
             raise RuntimeError("The pilot API is not ready or did not report a schema.")
@@ -93,7 +90,11 @@ def check_deployment(options, expected_schema=None, site_archive=None, check_sha
         redirect = call(client,"GET","/health/",307).headers["location"]
         if urlsplit(redirect).path != API+"/health":
             raise RuntimeError("The canonical health redirect left the pilot API path.")
-        call(client,"GET","/auth/me",401)
+        call(client, "GET", "/projects")
+        for path in ("/auth/me", "/me/profile", "/me/teams", "/admin/feedback"):
+            guest = call(client, "GET", path, 401)
+            if "application/json" not in guest.headers["content-type"] or "www-authenticate" in guest.headers:
+                raise RuntimeError(f"{path}: expected the application to reject an anonymous session.")
         count = check_release_files(client, site_archive) if site_archive else None
     return health["schema"], count
 
@@ -102,7 +103,10 @@ def signup(client, code, name):
     username = name + secrets.token_hex(5)
     password = secrets.token_urlsafe(22) + "a1"
     fields = {"username":username,"password":password}
+    call(client, "POST", "/auth/register", 422, json=fields)
+    call(client, "POST", "/auth/register", 400, json=dict(fields, invite_code=secrets.token_urlsafe(24)))
     call(client,"POST","/auth/register",201,json=dict(fields,invite_code=code))
+    call(client, "POST", "/auth/register", 400, json=dict(fields, username=name + secrets.token_hex(5), invite_code=code))
     login = call(client,"POST","/auth/login",json=fields)
     client.headers["X-CSRF-Token"] = login.json()["csrf"]
     cookie = next((item for item in client.cookies.jar if item.name=="tongyan_session"),None)
@@ -162,7 +166,7 @@ def exercise_recruitment(options):
         assert not any(item.name=="tongyan_session" for item in student.cookies.jar)
         call(student,"GET","/auth/me",401)
 
-    print("PASS: cookie scope, CSRF, two-account recruitment, logout")
+    print("PASS: required single-use invitations, cookie scope, CSRF, two-account recruitment, logout")
 
 
 def main():
@@ -180,15 +184,12 @@ def main():
             or address.username is not None or address.password is not None):
         parser.error("Provide an HTTPS origin without a path.")
     ca = ssl.create_default_context(cafile=args.ca) if args.ca else True
-    variables = ["TONGYAN_SMOKE_BASIC_USER", "TONGYAN_SMOKE_BASIC_PASSWORD"]
-    if not args.read_only:
-        variables.extend(["TONGYAN_SMOKE_OWNER_CODE", "TONGYAN_SMOKE_STUDENT_CODE"])
+    variables = [] if args.read_only else ["TONGYAN_SMOKE_OWNER_CODE", "TONGYAN_SMOKE_STUDENT_CODE"]
     missing = [name for name in variables if not os.environ.get(name)]
     if missing:
         parser.error("Missing environment variables: " + ", ".join(missing))
-    basic = (os.environ["TONGYAN_SMOKE_BASIC_USER"],os.environ["TONGYAN_SMOKE_BASIC_PASSWORD"])
     options = {"base_url":origin,"verify":ca,"trust_env":False,"timeout":10,
-               "headers":{"Origin":origin},"auth":basic}
+               "headers":{"Origin":origin}}
     try:
         schema, count = check_deployment(options, args.expected_schema, args.site_archive, args.check_shared_routes)
         assets = f", {count} release file digests" if count is not None else ""

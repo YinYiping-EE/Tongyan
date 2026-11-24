@@ -12,7 +12,6 @@ function section(title, steps, links = []) {
 
 function draw() {
   const access = section(t('注册与登录', 'Register and sign in'), [
-    t('浏览器要求输入账号和密码时，使用组织者发放的试用站访问凭据。', 'If your browser asks for a username and password, use the pilot access credentials from your organizer.'),
     t('在工作台选择“使用邀请码注册”，填写自己的用户名、密码和单次邀请码。注册完成后，用刚创建的平台账号登录。', 'In the workspace, choose “Register with an invitation.” Enter your own username and password and a single-use invitation code. Then sign in with the account you created.'),
     t('在“个人资料”填写技能、感兴趣的方向和每周可投入时间。联系方式默认仅自己可见。', 'In “My profile,” add your skills, focus and available hours per week. Your contact details are private by default.'),
   ], [

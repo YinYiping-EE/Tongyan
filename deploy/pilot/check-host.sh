@@ -3,7 +3,7 @@
 set -euo pipefail
 
 missing=0
-for command in python3 nginx psql pg_dump pg_restore htpasswd curl; do
+for command in python3 nginx psql pg_dump pg_restore curl; do
     if ! command -v "$command" >/dev/null; then
         printf 'Missing command: %s\n' "$command"
         missing=1
@@ -40,4 +40,4 @@ df -h /
 if (( missing > 0 )); then
     exit 2
 fi
-printf '\nHost prerequisites are present. Validate the HTTPS include and pilot credentials before release.\n'
+printf '\nHost prerequisites are present. Validate the HTTPS include before release.\n'
