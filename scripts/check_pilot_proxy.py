@@ -9,6 +9,30 @@ from urllib.parse import urlsplit
 import httpx
 
 API = "/tongyan-pilot/api/v1"
+SITE = "/tongyan-pilot"
+PAGE_MODULES = {
+    "": "live-home.js", "projects.html": "catalog.js", "profile.html": "live-workspace.js",
+    "workspace.html": "live-workspace.js", "publish.html": "live-publish.js", "apply.html": "live-apply.js",
+    "team.html": "live-team.js", "clubs.html": "live-content.js", "library.html": "live-content.js",
+    "feedback.html": "live-feedback.js", "manage.html": "live-manage.js", "match.html": "live-match.js",
+}
+
+
+def check_site(client):
+    redirect = client.get(SITE, params={"lang": "en"})
+    assert redirect.status_code == 308
+    target = urlsplit(redirect.headers["location"])
+    assert target.path == SITE+"/" and target.query == "lang=en"
+    for name, marker in PAGE_MODULES.items():
+        response = client.get(f"{SITE}/{name}")
+        assert response.status_code == 200 and "text/html" in response.headers["content-type"], name or SITE
+        assert marker in response.text and "no-store" in response.headers["cache-control"]
+    for name in {*PAGE_MODULES.values(), "live-ui.js", "catalog-client.js"}:
+        response = client.get(f"{SITE}/{name}")
+        assert response.status_code == 200 and "javascript" in response.headers["content-type"], name
+    assert client.get(SITE+"/missing-script.js").status_code == 404
+    missing_api = client.get(API+"/missing-endpoint")
+    assert missing_api.status_code == 404 and "application/json" in missing_api.headers["content-type"]
 
 
 def call(client, method, path, status=200, **options):
@@ -36,9 +60,12 @@ def run(origin, verify):
     basic = (os.environ["TONGYAN_SMOKE_BASIC_USER"],os.environ["TONGYAN_SMOKE_BASIC_PASSWORD"])
     with httpx.Client(base_url=origin,verify=verify,trust_env=False,timeout=10) as visitor:
         assert "basic" in call(visitor,"GET","/health",401).headers["www-authenticate"].lower()
+        private_site = visitor.get(SITE+"/")
+        assert private_site.status_code == 401 and "basic" in private_site.headers["www-authenticate"].lower()
     options = {"base_url":origin,"verify":verify,"trust_env":False,"timeout":10,
                "headers":{"Origin":origin},"auth":basic}
     with httpx.Client(**options) as owner, httpx.Client(**options) as student:
+        check_site(owner)
         assert call(owner,"GET","/health").json()["ready"]
         # Canonical redirect stays inside the protected pilot prefix.
         redirect = call(owner,"GET","/health/",307).headers["location"]
@@ -91,7 +118,7 @@ def run(origin, verify):
         assert not any(item.name=="tongyan_session" for item in student.cookies.jar)
         call(student,"GET","/auth/me",401)
 
-    print("PASS: pilot TLS, access protection, redirect, cookie scope, CSRF, two-account recruitment, logout")
+    print("PASS: pilot TLS, static and API routes, access protection, redirects, cookie scope, CSRF, two-account recruitment, logout")
 
 
 def main():

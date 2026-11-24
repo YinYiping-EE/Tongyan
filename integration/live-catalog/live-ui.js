@@ -1,6 +1,6 @@
 import { createTongyanClient, TongyanApiError } from './catalog-client.js'
 
-export const api = createTongyanClient()
+export const api = createTongyanClient({ basePath: new URL('./api/v1', import.meta.url).pathname })
 export const i18n = window.TongyanI18n
 export const t = (zh, en) => i18n.language === 'en' ? en : zh
 export const directions = {

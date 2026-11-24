@@ -2,12 +2,14 @@
 # Temporary Ubuntu 24.04 rehearsal. No packages or system services are installed.
 set -euo pipefail
 
-if [[ ${EUID} != 0 || $# != 1 ]]; then
-    printf 'Usage (root): bash rehearse-ubuntu.sh /path/to/tongyan-rehearsal-api.zip\n' >&2
+if [[ ${EUID} != 0 || $# != 3 ]]; then
+    printf 'Usage (root): bash rehearse-ubuntu.sh REHEARSAL_API_ZIP LIVE_CATALOG_ZIP LIVE_CATALOG_SHA256\n' >&2
     exit 2
 fi
 
 archive=$(realpath -e -- "$1")
+site_archive=$(realpath -e -- "$2")
+site_sha256=$3
 scratch=$(mktemp -d /tmp/tongyan-rehearsal.XXXXXXXX)
 chmod 0755 "$scratch"
 mkdir "$scratch/pg" "$scratch/source"
@@ -62,6 +64,8 @@ with ZipFile(sys.argv[1]) as z:
             raise SystemExit("Archive file digest mismatch.")
     z.extractall(sys.argv[2])
 PY
+(umask 022; python3 "$scratch/source/deploy/pilot/stage_site.py" "$site_archive" \
+    --sha256 "$site_sha256" --release-dir "$scratch/site")
 
 (
     cd "$scratch/packages"
@@ -196,6 +200,7 @@ printf '%s:%s\n' "$TONGYAN_SMOKE_BASIC_USER" "$basic_hash" >"$scratch/proxy/user
 chown root:nogroup "$scratch/proxy/users.htpasswd"
 chmod 0640 "$scratch/proxy/users.htpasswd"
 route_edits=(-e "s#/etc/nginx/tongyan-pilot.htpasswd#$scratch/proxy/users.htpasswd#"
+             -e "s#/opt/websites/tongyan-pilot/current/public#$scratch/site/public#"
              -e 's#127.0.0.1:8014#127.0.0.1:18114#')
 sed "${route_edits[@]}" ../deploy/pilot/nginx-api.conf >"$scratch/proxy/route.conf"
 
@@ -206,6 +211,8 @@ worker_processes 1;
 pid $scratch/logs/nginx.pid;
 events { worker_connections 256; }
 http {
+    include /etc/nginx/mime.types;
+    default_type application/octet-stream;
     access_log off;
     client_body_temp_path $scratch/run/client;
     proxy_temp_path $scratch/run/proxy;

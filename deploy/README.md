@@ -6,6 +6,8 @@
 
 ## 发布
 
+本文的发布命令沿用公开静态原型。带真实后端的发行包使用独立的 `/tongyan-pilot/`，操作见 [试用部署与验收](../docs/W6-试用部署与验收.md)。
+
 在前端根目录执行 `python scripts/publish.py`。依赖 Python 3 标准库和系统 ssh/scp，使用已配置的 `aliyun-ubuntu` SSH 别名。脚本先打包、校验 SHA256，再解压到独立 release，备份配置、切换链接、检查 Nginx 和新旧站点。失败时恢复旧链接及配置。
 
 - 静态产物：`dist/tongyan-static.zip`，仅白名单页面、脚本、样式及图片进入 site。

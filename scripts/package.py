@@ -10,6 +10,7 @@ import re
 import subprocess
 from tempfile import TemporaryDirectory
 import zipfile
+from package_api import git_source
 
 ROOT = Path(__file__).resolve().parents[1]
 FILES = ['index.html', 'clubs.html', 'library.html', 'styles.css',
@@ -132,6 +133,8 @@ def main(live_catalog=False, compiler=None):
             contents[name] = html.encode('utf-8')
     manifest = {'builtAt': datetime.now(timezone.utc).isoformat(),
                 'files': {n: hashlib.sha256(v).hexdigest() for n, v in contents.items()}}
+    if live_catalog:
+        manifest.update(kind='live-catalog', source=git_source())
     output = ROOT / 'dist'
     output.mkdir(exist_ok=True)
     archive_name = 'tongyan-live-catalog.zip' if live_catalog else 'tongyan-static.zip'
@@ -140,7 +143,8 @@ def main(live_catalog=False, compiler=None):
         for name, data in contents.items():
             package.writestr('site/' + name, data)
         package.writestr('manifest.json', json.dumps(manifest, ensure_ascii=False, indent=2))
-        package.write(ROOT / 'deploy/nginx.conf', 'nginx.conf')
+        nginx = 'deploy/pilot/nginx-api.conf' if live_catalog else 'deploy/nginx.conf'
+        package.write(ROOT / nginx, 'nginx.conf')
         package.write(ROOT / 'deploy/README.md', 'DEPLOY.md')
     print(f'Validated {len(contents)} site files. Release: {archive}')
 
