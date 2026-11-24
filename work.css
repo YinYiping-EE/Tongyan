@@ -171,3 +171,19 @@ body[data-page] .page-footer,body[data-page] .page-footer>span:first-child{color
 .project-summary {
   white-space: pre-wrap;
 }
+
+.skill-inputs {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 12rem);
+  gap: 12px;
+}
+
+.skill-message:empty {
+  display: none;
+}
+
+@media (max-width: 560px) {
+  .skill-inputs {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

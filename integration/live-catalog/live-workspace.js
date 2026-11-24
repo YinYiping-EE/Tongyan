@@ -1,5 +1,6 @@
 import { api, applicationStatus, beijingDate, directions, escape, i18n, isUnauthorized, linkTo, pageLink,
   projectStatus, requestError, showMessage, t } from './live-ui.js'
+import { bindSkillFields, skillField, skillTags } from './skill-tags.js'
 
 const root = document.querySelector('#work-root')
 const params = new URLSearchParams(location.search)
@@ -92,10 +93,7 @@ function profileForm(draft) {
         <label class="field">${t('每周可投入时间（小时）', 'Available hours per week')}
           <input type="number" name="weekly_hours" required min="0.5" max="40" step="any" value="${escape(draft.weekly_hours ?? profile?.weekly_hours)}">
         </label>
-        <label class="field">${t('已有技能', 'Skills')}
-          <input name="skills" required value="${escape(draft.skills ?? profile?.skills.join(', '))}">
-          <small>${t('填写 1–30 项，以逗号分隔，例如 Python, Git。', 'Enter 1–30 skills separated by commas, e.g. Python, Git.')}</small>
-        </label>
+        ${skillField('skills', t('已有技能', 'Skills'), draft.skills ?? profile?.skills.join(', '), { required: true })}
         <label class="field wide">${t('感兴趣的岗位', 'Preferred roles')}
           <input name="preferred_roles" value="${escape(draft.preferred_roles ?? profile?.preferred_roles.join(', '))}">
           <small>${t('选填，最多 12 项，以逗号分隔。', 'Optional. Enter up to 12 roles separated by commas.')}</small>
@@ -281,7 +279,7 @@ function tags(value, existing) {
 }
 
 function profileInput(values) {
-  const skills = tags(values.skills, profile?.skills)
+  const skills = skillTags(values.skills, profile?.skills)
   const preferred_roles = tags(values.preferred_roles, profile?.preferred_roles)
   if (!skills.length || skills.length > 30 || preferred_roles.length > 12 ||
       [...skills, ...preferred_roles].some((tag) => tag.length > 100)) return null
@@ -388,6 +386,7 @@ async function updateAccountData(action, id) {
 }
 
 i18n.init()
+bindSkillFields(root)
 root.style.overflowWrap = 'anywhere'
 document.addEventListener('tongyan:languagechange', () => render())
 window.addEventListener('pageshow', (event) => { if (event.persisted) location.reload() })

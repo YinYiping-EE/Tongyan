@@ -56,7 +56,8 @@ def add_live_catalog(contents, compiler):
         'manage.html': 'live-manage.js',
         'match.html': 'live-match.js',
     }
-    modules = ('live-ui.js', 'team-collaboration.js', 'team-coverage.js', 'article-desk.js', *dict.fromkeys(pages.values()))
+    modules = ('live-ui.js', 'skill-tags.js', 'team-collaboration.js', 'team-coverage.js', 'article-desk.js',
+               *dict.fromkeys(pages.values()))
     imports = {'catalog-client.js': hashlib.sha256(contents['catalog-client.js']).hexdigest()[:12]}
     for module in modules:
         data = (ROOT / 'integration/live-catalog' / module).read_bytes()

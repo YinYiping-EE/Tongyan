@@ -1,5 +1,6 @@
 import { api, beijingDate, directions, drawPage, escape, isUnauthorized, pageLink,
   requestError, setupPage, signInLink, t } from './live-ui.js'
+import { bindSkillFields, skillField, skillTags } from './skill-tags.js'
 
 const root = document.querySelector('#work-root')
 let state = 'loading'
@@ -22,10 +23,7 @@ function criteriaForm() {
     <form method="post" class="work-form" data-match-form>
       <fieldset ${busy ? 'disabled' : ''}>
         <div class="form-grid">
-          <label class="field wide">${t('已有技能', 'Current skills')}
-            <input name="skills" value="${escape(criteria.skills)}">
-            <small>${t('用逗号分隔，例如 Python, Git。', 'Separate skills with commas, such as Python, Git.')}</small>
-          </label>
+          ${skillField('skills', t('已有技能', 'Current skills'), criteria.skills, { limit: 50 })}
           <label class="field">${t('每周可投入时间（小时）', 'Available hours per week')}
             <input type="number" name="hours" min="0.5" max="40" step="any" value="${escape(criteria.hours)}" required>
           </label>
@@ -123,8 +121,7 @@ async function load() {
 async function match() {
   if (busy || state !== 'ready') return
   store()
-  const skills = profile?.skills.join(', ') === criteria.skills
-    ? profile.skills : [...new Set(criteria.skills.split(/[,，]/).map((skill) => skill.trim()).filter(Boolean))]
+  const skills = skillTags(criteria.skills, profile?.skills)
   if (skills.length > 50 || skills.some((skill) => skill.length > 100)) {
     const message = t('最多填写 50 项技能，每项不超过 100 字。', 'Enter up to 50 skills, with up to 100 characters each.')
     notice = { text: message, error: true }
@@ -152,6 +149,7 @@ async function match() {
   }
 }
 
+bindSkillFields(root)
 setupPage(root, () => { store(); draw() })
 root.addEventListener('input', (event) => {
   if (!event.target.form?.hasAttribute('data-match-form')) return

@@ -1,5 +1,6 @@
 import { api, beijingDate, directions, drawPage, escape, isUnauthorized, linkTo, pageLink, projectCategories as categories, projectStatus, readId, requestError,
   setupPage, signInLink, t } from './live-ui.js'
+import { bindSkillFields, skillField, skillTags } from './skill-tags.js'
 
 const root = document.querySelector('#work-root')
 const params = new URLSearchParams(location.search)
@@ -80,7 +81,7 @@ function renderRole(role, index, revise) {
       ${t('继续招募此岗位', 'Keep this role open')}</label>` : ''}
     ${textArea('prerequisites', t('必要基础', 'Prerequisites'), role.prerequisites)}
     ${textArea('responsibilities', t('主要职责', 'Responsibilities'), role.responsibilities)}
-    ${textInput('required_skills', t('技能标签（逗号分隔，选填）', 'Skill tags (comma-separated, optional)'), role.required_skills.join(', '), '', true)}
+    ${skillField('required_skills', t('所需技能（选填）', 'Required skills (optional)'), role.required_skills.join(', '))}
     ${roles.length > 1 && (!revise || !role.id) ? `<div class="wide"><button type="button" class="text-button" data-remove-role="${index}">
       ${t('移除此岗位', 'Remove role')}</button></div>` : ''}
   </fieldset>`
@@ -253,8 +254,7 @@ function storeDraft() {
       ...original, name: value('name'), capacity: Number(value('capacity')), min_hours: Number(value('min_hours')),
       accepts_beginners: flag('accepts_beginners'), is_open: flag('is_open') ?? original.is_open,
       prerequisites: value('prerequisites'), responsibilities: value('responsibilities'),
-      required_skills: tags === original.required_skills.join(', ') ? original.required_skills
-        : tags.split(/[,，]/).map((tag) => tag.trim()).filter(Boolean),
+      required_skills: skillTags(tags, original.required_skills),
     }
   })
 }
@@ -362,6 +362,7 @@ async function change(state) {
 }
 
 useProject(null)
+bindSkillFields(root)
 setupPage(root, () => { storeDraft(); draw() })
 root.addEventListener('input', () => {
   dirty = true

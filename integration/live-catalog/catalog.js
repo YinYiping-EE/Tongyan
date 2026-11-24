@@ -1,6 +1,7 @@
 import { TongyanApiError } from './catalog-client.js'
 import { api, directions, escape, i18n, isUnauthorized, linkTo, pageLink, projectCategories,
   projectStatus, reportLink, requestError, showMessage, t } from './live-ui.js'
+import { skillOptions } from './skill-tags.js'
 
 const root = document.querySelector('#work-root')
 const params = new URLSearchParams(location.search)
@@ -115,7 +116,8 @@ function renderFilters(draft, expanded) {
           ${Object.entries(statuses).map(([value, label]) => `<option value="${value}" ${draft.status === value ? 'selected' : ''}>${t(...label)}</option>`).join('')}
         </select></label>
         <label class="field wide">${t('技能标签', 'Skill tag')}
-          <input name="skill" maxlength="100" value="${escape(draft.skill)}" placeholder="${t('例如 Python', 'For example, Python')}">
+          <input name="skill" list="catalog-skill-options" maxlength="100" value="${escape(draft.skill)}" placeholder="${t('例如 Python', 'For example, Python')}">
+          <datalist id="catalog-skill-options">${skillOptions}</datalist>
         </label>
       </div>
     </details>
