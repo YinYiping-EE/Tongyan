@@ -77,7 +77,8 @@ function applyForm() {
 }
 
 function invitationForm() {
-  if (application.status === 'joined') return teamLink()
+  if (application.status === 'joined') return member ? teamLink()
+    : `<p class="work-note">${t('这次入队的成员关系已结束。', 'Your membership from this invitation has ended.')}</p>${workspace()}`
   if (application.status !== 'awaiting_confirmation') {
     return `<p class="work-note">${applicationStatus(application.status)}</p>${workspace()}`
   }
@@ -128,6 +129,7 @@ async function read() {
     application = (await api.applications.mine()).items.find((item) => item.invitation_id === invitationId)
     if (!application) { missing = true; return }
     project = await api.projects.details(application.project_id)
+    member = application.status === 'joined' && (await api.teams.mine()).items.some((item) => item.project_id === project.id)
   } else {
     if (!projectId) { missing = true; return }
     const [details, basics, entries, teams] = await Promise.all([
@@ -168,6 +170,7 @@ async function submit(action) {
     } else if (action === 'accept') {
       await api.applications.accept(invitationId, project.recruitment_revision)
       application = { ...application, status: 'joined' }
+      member = true
       notice = { text: t('已加入团队。', 'You joined the team.') }
     } else {
       await api.applications.decline(invitationId, draft.reason.trim())
@@ -179,14 +182,15 @@ async function submit(action) {
     const termsChanged = action === 'accept' && error.code === 'RECRUITMENT_CHANGED'
     const availabilityChanged = action !== 'decline' &&
       ['RECRUITMENT_CLOSED', 'ROLE_CLOSED', 'ROLE_FULL', 'ROLE_NOT_FOUND'].includes(error.code)
-    if (termsChanged || availabilityChanged) {
+    const invitationChanged = isInvitation && ['APPLICATION_STATE', 'INVITATION_EXPIRED', 'MEMBERSHIP_ENDED'].includes(error.code)
+    if (termsChanged || availabilityChanged || invitationChanged) {
       draft.consent = false
       try {
         await read()
-        notice = { text: termsChanged
-          ? t('招募条件已更新，请核对后重新确认。', 'The terms changed. Review them and confirm again.')
-          : t('原岗位暂时无法申请或确认，已刷新当前招募状态。', 'The role is unavailable. Recruitment status has been refreshed.'),
-        error: true, termsReloaded: termsChanged }
+        let message = t('原岗位暂时无法申请或确认，已刷新当前招募状态。', 'The role is unavailable. Recruitment status has been refreshed.')
+        if (termsChanged) message = t('招募条件已更新，请核对后重新确认。', 'The terms changed. Review them and confirm again.')
+        if (invitationChanged) message = t('邀请状态已更新，请查看最新进展。', 'The invitation has changed. Check its current status.')
+        notice = { text: message, error: true, termsReloaded: termsChanged }
       } catch (refreshError) {
         missing = refreshError.status === 404
         notice = { text: t('无法刷新招募状态，请重新打开页面。', 'Could not refresh recruitment. Reopen the page.'), error: true }

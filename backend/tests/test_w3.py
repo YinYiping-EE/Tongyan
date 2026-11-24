@@ -163,12 +163,24 @@ def test_expiry_rejection_withdrawal_and_paused_recruitment():
     request(owner, "POST", f"/applications/{rejection['id']}/reject", json={"reason": "本轮方向不一致"})
     declined = invite(owner, submit(student, project_id, role_id))
     request(student, "POST", f"/invitations/{declined['id']}/decline", json={"reason": "时间冲突"})
+    invited_application = submit(student, project_id, role_id)
+    withdrawn_invitation = invite(owner, invited_application)
+    withdraw_path = f"/applications/{invited_application['id']}/withdraw"
+    request(owner, "POST", withdraw_path, 404)
+    request(owner, "POST", path+"/recruitment-status", json={"status": "paused"})
+    assert request(student, "POST", withdraw_path)["status"] == "withdrawn"
+    assert request(student, "POST", withdraw_path)["status"] == "withdrawn"
+    owner_entries = request(owner, "GET", path+"/applications")["items"]
+    assert (owner_entries[0]["id"], owner_entries[0]["status"]) == (invited_application["id"], "withdrawn")
+    assert request(student, "POST", f"/invitations/{withdrawn_invitation['id']}/accept", 409)["code"] == "APPLICATION_STATE"
+    request(owner, "POST", path+"/recruitment-status", json={"status": "published"})
     old = invite(owner, submit(student, project_id, role_id))
     with engine.begin() as conn:
         conn.execute(text("UPDATE invitations SET expires_at=clock_timestamp()-interval '1 minute' WHERE id=:i"),
                      {"i": old["id"]})
     assert request(student, "GET", "/me/applications")["items"][0]["status"] == "expired"
     assert request(student, "POST", f"/invitations/{old['id']}/accept", 409)["code"] == "INVITATION_EXPIRED"
+    assert request(student, "POST", f"/applications/{old['application_id']}/withdraw", 409)["code"] == "INVITATION_EXPIRED"
     fresh = invite(owner, submit(student, project_id, role_id))
     request(student, "PUT", f"/me/favorites/{project_id}", 204)
     request(owner, "POST", path+"/recruitment-status", json={"status": "paused"})
@@ -180,3 +192,29 @@ def test_expiry_rejection_withdrawal_and_paused_recruitment():
     saved = request(student, "GET", "/me/favorites")["items"][0]
     assert saved["status"] == "unavailable" and saved["title"] is None
     request(student, "GET", path, 404)
+
+
+def test_withdraw_and_accept_invitation_cannot_both_succeed():
+    owner, student = account(), account()
+    profile(student)
+    project_id, role_id = project(owner, first_role_only=True)
+    application = submit(student, project_id, role_id)
+    invitation = invite(owner, application)
+    barrier = Barrier(2)
+
+    def post(path):
+        barrier.wait(timeout=10)
+        return student.post(PREFIX + path)
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(post, (f"/applications/{application['id']}/withdraw",
+                                       f"/invitations/{invitation['id']}/accept")))
+    assert sorted(result.status_code for result in results) == [200, 409]
+    assert next(result for result in results if result.status_code == 409).json()["code"] == "APPLICATION_STATE"
+    final_status = next(result for result in results if result.status_code == 200).json()["status"]
+    assert request(student, "GET", "/me/applications")["items"][0]["status"] == final_status
+    assert request(owner, "GET", f"/projects/{project_id}/applications")["items"][0]["status"] == final_status
+    assert len(request(student, "GET", "/me/teams")["items"]) == int(final_status == "joined")
+    with engine.connect() as conn:
+        responded = conn.execute(text("SELECT responded_at FROM invitations WHERE id=:i"), {"i": invitation["id"]}).scalar_one()
+    assert responded is not None

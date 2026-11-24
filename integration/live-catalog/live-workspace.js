@@ -144,8 +144,10 @@ function myApplications() {
     <h2>${t('还没有申请', 'No applications yet')}</h2>
     ${pageLink('projects.html', t('浏览项目库', 'Browse projects'))}
   </section>`
+  const ordered = [...applications].sort((left, right) =>
+    Number(right.status === 'awaiting_confirmation') - Number(left.status === 'awaiting_confirmation'))
   return `<section class="work-panel work-list">
-    ${applications.map((entry) => `<article class="work-row">
+    ${ordered.map((entry) => `<article class="work-row">
       <div class="row-content">
         <h3>${escape(entry.project_title ?? t('项目已下架', 'Project removed'))}</h3>
         <span class="work-status ${entry.status === 'joined' ? 'joined' : ''}">${applicationStatus(entry.status)}</span>
@@ -156,7 +158,7 @@ function myApplications() {
           ? `<p>${t('邀请有效至（北京时间）', 'Invitation expires (China time)')} · ${beijingDate(entry.invitation_expires_at)}</p>` : ''}
       </div>
       <div class="row-actions">
-        ${entry.status === 'pending_review' ? `<button type="button" class="text-button"
+        ${['pending_review', 'awaiting_confirmation'].includes(entry.status) ? `<button type="button" class="text-button"
           data-withdraw="${entry.id}" ${saving ? 'disabled' : ''}>${t('撤回申请', 'Withdraw application')}</button>` : ''}
         ${entry.status === 'awaiting_confirmation' && entry.project_title
           ? pageLink('apply.html', t('查看邀请', 'Review invitation'), { invitation: entry.invitation_id }, 'primary-button') : ''}
@@ -349,6 +351,8 @@ async function submit(form) {
 
 async function updateAccountData(action, id) {
   if (saving || !api.auth.account()) return
+  if (action === 'withdraw' && applications.some((entry) => entry.id === id && entry.status === 'awaiting_confirmation')
+    && !window.confirm(t('撤回申请后，当前邀请将失效。确认撤回？', 'Withdrawing closes the current invitation. Withdraw the application?'))) return
   saving = true
   notice = null
   render()
@@ -372,6 +376,15 @@ async function updateAccountData(action, id) {
       clearPrivateData()
       mode = 'login'
       notice = { text: t('登录已失效，请重新登录。', 'Your session ended. Sign in again.'), error: true }
+    } else if (action === 'withdraw' && ['APPLICATION_STATE', 'INVITATION_EXPIRED'].includes(error.code)) {
+      try {
+        const [entries, teams] = await Promise.all([api.applications.mine(), api.teams.mine()])
+        applications = entries.items
+        memberships = new Set(teams.items.map((item) => item.project_id))
+        notice = { text: t('申请状态已更新，请查看最新进展。', 'The application has changed. Check its current status.'), error: true }
+      } catch {
+        notice = { text: t('无法刷新申请状态，请重新打开页面。', 'Could not refresh applications. Reopen the page.'), error: true }
+      }
     } else {
       notice = { text: t('操作失败，请重试。', 'The action failed. Try again.'), error: true }
     }

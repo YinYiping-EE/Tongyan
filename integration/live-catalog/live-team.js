@@ -58,6 +58,8 @@ function teamBody() {
   if (view === 'coverage') return navigation + (owner ? renderCoverage(coverage)
     : `<p class="work-note">${t('仅项目负责人可查看技能覆盖和候选组合。', 'Only the project owner can view skill coverage and candidate groups.')}</p>`)
   if (view !== 'members') return navigation + collaboration.render(team, member, owner, saving)
+  const ordered = [...applications].sort((left, right) =>
+    Number(right.status === 'pending_review') - Number(left.status === 'pending_review'))
   return navigation + `<section class="work-panel">
     <header><h2>${t('团队成员', 'Team members')}</h2>
       ${owner && project.status ? pageLink('publish.html', t('管理招募', 'Manage recruitment'), { id: projectId }) : ''}</header>
@@ -76,7 +78,7 @@ function teamBody() {
   </section>
   ${owner ? `<section class="work-panel work-list" aria-label="${t('申请审核', 'Application review')}">
     <h2>${t('申请审核', 'Application review')}</h2>
-    ${applications.map(applicationCard).join('') || `<p class="work-note">${t('暂时没有申请。', 'There are no applications yet.')}</p>`}
+    ${ordered.map(applicationCard).join('') || `<p class="work-note">${t('暂时没有申请。', 'There are no applications yet.')}</p>`}
   </section>` : ''}`
 }
 

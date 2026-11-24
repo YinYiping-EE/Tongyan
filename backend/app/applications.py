@@ -130,7 +130,11 @@ def apply(project_id: int, data: ApplicationInput, response: Response, user=Depe
 @router.post("/applications/{app_id}/withdraw")
 def withdraw(app_id: int, user=Depends(identity), db: Session = Depends(db_session)):
     _, app = locked_application(db, app_id, user["id"], owner=False)
-    if app.status not in {"pending_review", "withdrawn"}:
+    if app.status == "awaiting_confirmation":
+        invitation = row(db, "SELECT * FROM invitations WHERE application_id=:a", a=app.id)
+        require_pending_invitation(db, app, invitation)
+        mark_invitation_responded(db, invitation.id)
+    elif app.status not in {"pending_review", "withdrawn"}:
         raise RecruitmentError(409, "APPLICATION_STATE", "当前申请状态不能撤回")
     if app.status != "withdrawn":
         update_status(db, app, user["id"], "withdrawn")
@@ -188,6 +192,10 @@ def require_pending_invitation(db, app, invitation):
     return now
 
 
+def mark_invitation_responded(db, invitation_id):
+    db.execute(text("UPDATE invitations SET responded_at=clock_timestamp() WHERE id=:i"), {"i": invitation_id})
+
+
 @router.post("/invitations/{invitation_id}/accept")
 def accept(invitation_id: int, data: AcceptInvitation | None = None, user=Depends(identity),
            db: Session = Depends(db_session)):
@@ -207,7 +215,7 @@ def accept(invitation_id: int, data: AcceptInvitation | None = None, user=Depend
                      accepted_recruitment_revision) VALUES (:p,:u,:r,:a,:i,:revision) RETURNING *""",
                  p=project.id,u=user["id"],r=app.role_id,a=app.id,i=invitation.id,
                  revision=project.recruitment_revision)
-    db.execute(text("UPDATE invitations SET responded_at=clock_timestamp() WHERE id=:i"), {"i": invitation.id})
+    mark_invitation_responded(db, invitation.id)
     update_status(db, app, user["id"], "joined")
     db.commit()
     return {"status": "joined", "membership": dict(member)}
@@ -217,7 +225,7 @@ def accept(invitation_id: int, data: AcceptInvitation | None = None, user=Depend
 def decline(invitation_id: int, data: Decision, user=Depends(identity), db: Session = Depends(db_session)):
     _, app, invitation = locked_invitation(db, invitation_id, user["id"])
     require_pending_invitation(db, app, invitation)
-    db.execute(text("UPDATE invitations SET responded_at=clock_timestamp() WHERE id=:i"), {"i": invitation.id})
+    mark_invitation_responded(db, invitation.id)
     update_status(db, app, user["id"], "rejected", data.reason, event_action="invitation_declined")
     db.commit()
     return {"id": app.id, "status": "rejected"}
