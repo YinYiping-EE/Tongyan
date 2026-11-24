@@ -20,6 +20,43 @@ def task_input(assignee, **overrides):
     }, **overrides)
 
 
+def test_contact_is_private_unless_shared_with_current_teammates():
+    owner, student, outsider = account(), account(), account()
+    project_id, role_id = project(owner)
+    path = f"/projects/{project_id}"
+    team = path+"/team"
+    details = {"display_name": "联调学生", "skills": ["Python"], "interest": "ai", "weekly_hours": 4}
+    contact = "student@example.com"
+    saved = request(student, "PUT", "/me/profile", json=dict(details, contact=contact))
+    assert saved["contact"] == contact and not saved["share_contact"]
+
+    application = submit(student, project_id, role_id)
+    invitation = invite(owner, application)
+    request(student, "GET", team, 404)
+    request(student, "POST", f"/invitations/{invitation['id']}/accept")
+
+    def teammate_contact():
+        return request(owner, "GET", team)["members"][1]["contact"]
+
+    assert teammate_contact() is None
+    request(student, "PUT", "/me/profile", json=dict(details, share_contact=True))
+    saved = request(student, "PUT", "/me/profile", json=details)
+    assert saved["share_contact"] and teammate_contact() == contact
+    request(outsider, "GET", team, 404)
+    assert contact not in str(request(outsider, "GET", path))
+    assert "contact" not in request(owner, "GET", path+"/applications")["items"][0]["profile_snapshot"]
+
+    request(student, "PUT", "/me/profile", json=dict(details, share_contact=False))
+    assert teammate_contact() is None
+    assert request(student, "GET", "/me/profile")["contact"] == contact
+    saved = request(student, "PUT", "/me/profile", json=dict(details, contact="  ", share_contact=True))
+    assert saved["contact"] is None and not saved["share_contact"]
+    request(student, "PUT", "/me/profile", json=dict(details, contact=contact, share_contact=True))
+    request(student, "POST", team+"/leave")
+    request(student, "GET", team, 404)
+    assert len(request(owner, "GET", team)["members"]) == 1
+
+
 def test_task_assignment_dependencies_and_review():
     owner, student, outsider = account(), account(), account()
     project_id, role_id = project(owner)

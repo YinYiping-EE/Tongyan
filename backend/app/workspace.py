@@ -18,6 +18,8 @@ class Profile(Form):
     weekly_hours: float = Field(ge=0.5, le=40)
     preferred_roles: list[Short] = Field(default_factory=list,max_length=12)
     experience: str = Field(default="", max_length=2000)
+    contact: str | None = Field(default=None, max_length=200)
+    share_contact: bool | None = None
 
 
 @router.get("/profile")
@@ -28,13 +30,20 @@ def get_profile(user=Depends(identity), db: Session = Depends(db_session)):
 
 @router.put("/profile")
 def save_profile(data: Profile, user=Depends(identity), db: Session = Depends(db_session)):
-    profile = row(db, """INSERT INTO profiles(user_id, display_name, skills, interest, weekly_hours, experience, preferred_roles)
-        VALUES (:u, :display_name, :skills, :interest, :weekly_hours, :experience, :preferred_roles)
+    fields = data.model_dump()
+    fields["contact"] = data.contact or None
+    profile = row(db, """INSERT INTO profiles(user_id, display_name, skills, interest, weekly_hours, experience,
+        preferred_roles, contact, share_contact)
+        VALUES (:u, :display_name, :skills, :interest, :weekly_hours, :experience, :preferred_roles,
+            :contact, coalesce(:share_contact,false) AND CAST(:contact AS text) IS NOT NULL)
         ON CONFLICT (user_id) DO UPDATE SET display_name=excluded.display_name, skills=excluded.skills,
             interest=excluded.interest, weekly_hours=excluded.weekly_hours, experience=excluded.experience,
             preferred_roles=excluded.preferred_roles,
+            contact=CASE WHEN :contact_supplied THEN excluded.contact ELSE profiles.contact END,
+            share_contact=coalesce(:share_contact,profiles.share_contact)
+                AND (CASE WHEN :contact_supplied THEN excluded.contact ELSE profiles.contact END) IS NOT NULL,
             updated_at=clock_timestamp()
-        RETURNING *""", u=user["id"], **data.model_dump())
+        RETURNING *""", u=user["id"], contact_supplied="contact" in data.model_fields_set, **fields)
     db.commit()
     return dict(profile)
 

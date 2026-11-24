@@ -8,7 +8,7 @@ export interface Account {
 
 export interface Credentials { username: string; password: string }
 
-export interface ProfileInput {
+interface ProfileDetails {
   display_name: string
   skills: string[]
   interest: string
@@ -16,7 +16,13 @@ export interface ProfileInput {
   preferred_roles?: string[]
   experience?: string
 }
-export interface Profile extends Required<ProfileInput> {
+export interface ProfileInput extends ProfileDetails {
+  contact?: string | null
+  share_contact?: boolean
+}
+export interface Profile extends Required<ProfileDetails> {
+  contact: string | null
+  share_contact: boolean
   user_id: number
   updated_at: string
 }
@@ -62,6 +68,7 @@ export interface ProjectInput extends ProjectDates {
   title: string
   direction: string
   category: string
+  summary?: string
   goal: string
   expected_output: string
   roles: RoleInput[]
@@ -70,10 +77,11 @@ export interface RecruitmentRevisionInput extends Omit<ProjectInput,'roles'> {
   revision: number
   roles: ManagedRoleInput[]
 }
-export interface Project extends Omit<ProjectInput,'roles'|'club_id'> {
+export interface Project extends Omit<ProjectInput,'roles'|'club_id'|'summary'> {
   id: number
   owner_id: number
   club_id: number | null
+  summary: string | null
   status: ProjectStatus
   hidden_at: string | null
   recruitment_revision: number
@@ -84,7 +92,10 @@ export interface RecruitmentVersion {
   project_id: number
   revision: number
   actor_id: number
-  terms: Omit<Project,'status'|'hidden_at'|'roles'> & { roles: Omit<Role,'remaining_capacity'>[] }
+  terms: Omit<Project,'status'|'hidden_at'|'roles'|'summary'> & {
+    summary?: string | null
+    roles: Omit<Role,'remaining_capacity'>[]
+  }
   created_at: string
 }
 
@@ -104,7 +115,7 @@ export interface Application extends ApplicationInput {
   project_title: string | null
   role_name: string
   applicant_id: number
-  profile_snapshot: ProfileInput
+  profile_snapshot: ProfileDetails
   status: ApplicationStatus
   reason: string | null
   created_at: string
@@ -148,7 +159,7 @@ export interface TeamSummary {
 }
 export interface Team {
   project_id: number
-  members: (Pick<Membership,'id'|'user_id'|'role_id'|'joined_at'> & { display_name: string })[]
+  members: (Pick<Membership,'id'|'user_id'|'role_id'|'joined_at'> & { display_name: string; contact: string | null })[]
 }
 
 export type TaskStatus = 'todo' | 'in_progress' | 'awaiting_review' | 'completed'

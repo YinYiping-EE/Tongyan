@@ -86,7 +86,7 @@ function renderFilters(draft, expanded) {
     <input type="hidden" name="lang" value="${i18n.language}">
     <div class="form-grid">
     <label class="field wide"><span class="sr-only">${t('搜索项目', 'Search projects')}</span>
-      <input type="search" name="q" value="${escape(draft.q)}" maxlength="100" placeholder="${t('搜索项目名称或目标', 'Search by project name or goal')}">
+      <input type="search" name="q" value="${escape(draft.q)}" maxlength="100" placeholder="${t('搜索项目名称、简介或目标', 'Search by name, summary or goal')}">
     </label>
     <label class="field"><span class="sr-only">${t('项目方向', 'Project focus')}</span>
       <select name="direction">
@@ -156,6 +156,7 @@ function renderDetail() {
       <span class="work-status ${stillRecruiting ? 'published' : 'ended'}">${stillRecruiting
         ? t('招募中', 'Recruiting') : t('当前不招募', 'Recruitment closed')}</span>
     </header>
+    ${project.summary ? `<h2>${t('项目简介', 'Project summary')}</h2><p class="project-summary">${escape(project.summary)}</p>` : ''}
     <h2>${t('项目目标', 'Project goal')}</h2><p>${escape(project.goal)}</p>
     <h2>${t('预期成果', 'Expected outcome')}</h2><p>${escape(project.expected_output)}</p>
     <p class="work-note">${t('项目周期', 'Project dates')} · ${date(project.starts_at)} – ${date(project.ends_at)}</p>

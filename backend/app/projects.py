@@ -28,6 +28,7 @@ class ProjectFields(Form):
     title: str = Field(min_length=5, max_length=60)
     category: Short
     direction: Short
+    summary: str | None = Field(default=None, max_length=2000)
     goal: Description
     expected_output: Description
     starts_at: AwareDatetime
@@ -97,8 +98,10 @@ def insert_roles(db, pid, roles):
 
 def create_draft(db, data, owner):
     require_club_permission(db,data.club_id,owner)
-    p = row(db, """INSERT INTO projects(owner_id,title,category,direction,goal,expected_output,starts_at,ends_at,deadline,club_id)
-        VALUES(:owner,:title,:category,:direction,:goal,:expected_output,:starts_at,:ends_at,:deadline,:club_id) RETURNING *""",
+    p = row(db, """INSERT INTO projects(owner_id,title,category,direction,summary,goal,expected_output,
+        starts_at,ends_at,deadline,club_id)
+        VALUES(:owner,:title,:category,:direction,:summary,:goal,:expected_output,:starts_at,:ends_at,:deadline,:club_id)
+        RETURNING *""",
         owner=owner, **data.model_dump(exclude={"roles"}))
     insert_roles(db, p.id, data.roles)
     result = attach_roles(db,[p])[0]
@@ -120,7 +123,8 @@ def edit_draft(project_id:int, data:Project, user=Depends(identity), db:Session=
         raise HTTPException(409,"仅草稿可以修改")
     require_club_permission(db,data.club_id,user["id"])
     saved = row(db,"""UPDATE projects SET title=:title,category=:category,direction=:direction,club_id=:club_id,
-        goal=:goal,expected_output=:expected_output,starts_at=:starts_at,ends_at=:ends_at,deadline=:deadline
+        summary=coalesce(:summary,summary),goal=:goal,expected_output=:expected_output,
+        starts_at=:starts_at,ends_at=:ends_at,deadline=:deadline
         WHERE id=:p RETURNING *""",p=project_id,**data.model_dump(exclude={"roles"}))
     db.execute(text("DELETE FROM recruitment_roles WHERE project_id=:p"),{"p":project_id})
     insert_roles(db, project_id, data.roles)
@@ -180,7 +184,8 @@ def revise_recruitment(project_id: int, data: ProjectRevision, user=Depends(iden
             raise RecruitmentError(409,"CAPACITY_BELOW_MEMBERS","岗位名额不能小于已确认成员数")
 
     saved = row(db, """UPDATE projects SET title=:title,category=:category,direction=:direction,
-        club_id=:club_id,goal=:goal,expected_output=:expected_output,starts_at=:starts_at,ends_at=:ends_at,
+        club_id=:club_id,summary=coalesce(:summary,summary),goal=:goal,expected_output=:expected_output,
+        starts_at=:starts_at,ends_at=:ends_at,
         deadline=:deadline,recruitment_revision=recruitment_revision+1 WHERE id=:p RETURNING *""",
         p=project_id,**data.model_dump(exclude={"roles","revision"}))
     updates = [role.model_dump() for role in data.roles if role.id is not None]
@@ -270,7 +275,8 @@ def discover(direction: str = "", beginners: bool = False, max_hours: float = Qu
                   q=q.strip(),category=category.strip(),skill=skill.strip())
     projects = db.execute(text(f"""SELECT p.* FROM projects p WHERE p.hidden_at IS NULL AND ({state})
         AND (:direction='' OR direction=:direction) AND (:category='' OR category=:category)
-        AND (:q='' OR position(lower(:q) in lower(p.title))>0 OR position(lower(:q) in lower(p.goal))>0)
+        AND (:q='' OR position(lower(:q) in lower(p.title))>0 OR position(lower(:q) in lower(p.summary))>0
+            OR position(lower(:q) in lower(p.goal))>0)
         AND EXISTS(SELECT 1 FROM {ROLES_WITH_REMAINING} r WHERE r.project_id=p.id AND {predicates})
         ORDER BY p.id DESC LIMIT 21 OFFSET :offset"""), params).mappings().all()
     items = attach_roles(db,projects[:20],predicates,params)

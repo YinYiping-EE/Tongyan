@@ -65,6 +65,8 @@ function teamBody() {
       const role = project.roles.find((item) => item.id === member.role_id)
       const label = role?.name ?? (member.user_id === project.owner_id ? t('负责人', 'Project owner') : t('成员', 'Member'))
       return `<li><strong>${escape(member.display_name)}</strong> · ${escape(label)}
+        ${member.contact ? `<span class="work-note team-contact"><strong>${t('联系方式', 'Contact')}</strong> ·
+          ${escape(member.contact)}</span>` : ''}
         ${owner && member.user_id !== project.owner_id
           ? `<button class="text-button" type="button" data-remove-member="${member.id}" ${saving ? 'disabled' : ''}
             aria-label="${t('移除成员', 'Remove member')} · ${escape(member.display_name)}">${t('移除', 'Remove')}</button>` : ''}

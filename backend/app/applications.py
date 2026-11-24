@@ -237,7 +237,8 @@ def teams(user=Depends(identity), db: Session = Depends(db_session)):
 def team(project_id: int, user=Depends(identity), db: Session = Depends(db_session)):
     team_access(db, project_id, user["id"])
     members = db.execute(text("""SELECT m.id, m.role_id, m.joined_at, m.user_id,
-        coalesce(profiles.display_name, users.username) AS display_name
+        coalesce(profiles.display_name, users.username) AS display_name,
+        CASE WHEN profiles.share_contact THEN profiles.contact END AS contact
         FROM memberships m JOIN users ON users.id=m.user_id
         LEFT JOIN profiles ON profiles.user_id=m.user_id
         WHERE m.project_id=:p AND m.left_at IS NULL ORDER BY m.id"""),

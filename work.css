@@ -158,3 +158,16 @@ body[data-page] .page-footer,body[data-page] .page-footer>span:first-child{color
 #catalog-filters [data-advanced-filters] > summary {
   display: list-item;
 }
+
+.team-contact,
+.project-summary {
+  overflow-wrap: anywhere;
+}
+
+.team-contact {
+  display: block;
+}
+
+.project-summary {
+  white-space: pre-wrap;
+}

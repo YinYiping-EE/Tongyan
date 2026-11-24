@@ -1,5 +1,6 @@
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
+from secrets import token_hex
 from threading import Barrier
 
 from test_w2 import PREFIX, account
@@ -35,6 +36,28 @@ def revision(project):
         "revision":project["recruitment_revision"],
         "roles":[{k:role[k] for k in ROLE_FIELDS} for role in project["roles"]],
     }
+
+
+def test_summary_is_searchable_and_preserved_in_revisions_and_copies():
+    owner, reader = account(), account()
+    original = create(owner)
+    path = f"/projects/{original['id']}"
+    summary = f"整理带噪声的语料 {token_hex(4)}"
+    changed = request(owner, "PUT", path+"/recruitment", json=dict(revision(original), summary=summary))
+    assert request(reader, "GET", path)["summary"] == summary
+    assert request(reader, "GET", path)["goal"] == original["goal"]
+    assert [p["id"] for p in request(reader, "GET", "/projects", params={"q": summary})["items"]] == [original["id"]]
+    assert request(owner, "PUT", path+"/recruitment", json=revision(changed))["summary"] == summary
+    history = request(owner, "GET", path+"/recruitment/history")["items"]
+    assert [record["terms"]["summary"] for record in history] == [summary, summary, None]
+
+    dates = {"starts_at": time_after(5), "ends_at": time_after(30), "deadline": time_after(4)}
+    copied = request(owner, "POST", path+"/copy", 201, json=dates)
+    assert copied["summary"] == summary
+    draft_fields = {key: copied[key] for key in PROJECT_FIELDS}
+    draft_fields["roles"] = [{key: role[key] for key in ROLE_FIELDS if key not in {"id", "is_open"}}
+                             for role in copied["roles"]]
+    assert request(owner, "PUT", f"/projects/{copied['id']}", json=draft_fields)["summary"] == summary
 
 
 def test_terms_revision_rechecks_pending_invitation_and_preserves_history():

@@ -103,6 +103,13 @@ function profileForm(draft) {
         <label class="field wide">${t('相关经历', 'Relevant experience')}
           <textarea name="experience" maxlength="2000">${escape(draft.experience ?? profile?.experience)}</textarea>
         </label>
+        <label class="field wide">${t('联系方式（选填）', 'Contact information (optional)')}
+          <input name="contact" maxlength="200" value="${escape(draft.contact ?? profile?.contact)}">
+        </label>
+        <label class="check-option wide"><input name="share_contact" type="checkbox" value="1"
+          ${(draft.share_contact ?? profile?.share_contact) ? 'checked' : ''}>
+          ${t('向我已加入团队的当前成员共享联系方式', 'Share my contact information with current teammates')}
+        </label>
       </div>
       <div class="form-actions">
         <button class="primary-button" type="submit">${saving ? t('正在保存…', 'Saving…') : t('保存资料', 'Save profile')}</button>
@@ -209,7 +216,8 @@ function workBody(draft) {
 function render(keepDraft = true) {
   const form = root.querySelector('form')
   const draft = keepDraft && form ? Object.fromEntries(
-    Array.from(form.elements).filter((control) => control.name).map((control) => [control.name, control.value])
+    Array.from(form.elements).filter((control) => control.name)
+      .map((control) => [control.name, control.type === 'checkbox' ? control.checked : control.value])
   ) : {}
   const account = ready ? api.auth.account() : null
   const heading = !ready ? t('我的工作台', 'My workspace')
@@ -278,6 +286,7 @@ function profileInput(values) {
   return {
     display_name: values.display_name.trim(), interest: values.interest,
     skills, preferred_roles, weekly_hours: Number(values.weekly_hours), experience: values.experience.trim(),
+    contact: values.contact.trim() || null, share_contact: values.share_contact === '1',
   }
 }
 

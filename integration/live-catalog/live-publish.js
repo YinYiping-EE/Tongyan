@@ -38,6 +38,7 @@ function useProject(next) {
   draft = {
     title: next?.title ?? '', category: next?.category ?? '学生科研', direction: next?.direction ?? 'ai',
     club_id: next?.club_id ? String(next.club_id) : '',
+    summary: next?.summary ?? '',
     goal: next?.goal ?? '', expected_output: next?.expected_output ?? '',
     ...Object.fromEntries(Object.keys(dateFields).map((key) => [key, localTime(next?.[key])])),
   }
@@ -60,8 +61,8 @@ function textInput(name, label, value, attributes = '', wide = false) {
   </label>`
 }
 
-function textArea(name, label, value) {
-  return `<label class="field wide">${label}<textarea name="${name}" maxlength="2000" required>${escape(value)}</textarea></label>`
+function textArea(name, label, value, required = true) {
+  return `<label class="field wide">${label}<textarea name="${name}" maxlength="2000" ${required ? 'required' : ''}>${escape(value)}</textarea></label>`
 }
 
 function renderRole(role, index, revise) {
@@ -117,6 +118,7 @@ function historyView() {
       <dl class="article-provenance" style="grid-template-columns:max-content minmax(0,1fr)">
         ${item(t('类别', 'Category'), label(terms.category, categories))}
         ${item(t('方向', 'Focus'), label(terms.direction, directions))}
+        ${terms.summary ? item(t('项目简介', 'Project summary'), escape(terms.summary)) : ''}
         ${item(t('目标', 'Goal'), escape(terms.goal))}
         ${item(t('成果', 'Outcome'), escape(terms.expected_output))}
         ${Object.entries(dateFields).map(([key, text]) => item(t(...text), beijingDate(terms[key]))).join('')}
@@ -176,6 +178,7 @@ function projectForm() {
           <select name="club_id"><option value="">${t('不关联社团', 'No club affiliation')}</option>
           ${clubOptions.map((club) => `<option value="${club.id}" ${draft.club_id === String(club.id) ? 'selected' : ''}>${escape(club.name)}</option>`).join('')}
           </select></label>` : ''}
+        ${textArea('summary', t('项目简介', 'Project summary'), draft.summary, !project)}
         ${textArea('goal', t('项目目标', 'Project goal'), draft.goal)}
         ${textArea('expected_output', t('预期成果', 'Expected outcome'), draft.expected_output)}
         <h2 class="wide">${t('时间安排（北京时间）', 'Schedule (China time)')}</h2>
