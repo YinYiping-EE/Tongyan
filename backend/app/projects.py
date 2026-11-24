@@ -212,6 +212,22 @@ def recruitment_history(project_id: int, page: int = Query(1,ge=1,le=100000),
     return {"items":[dict(version) for version in revisions[:20]],"has_more":len(revisions)>20}
 
 
+@router.get("/{project_id}/recruitment/events")
+def recruitment_events(project_id: int, before: int | None = Query(None, ge=1, le=9223372036854775807),
+                       user=Depends(identity), db: Session = Depends(db_session)):
+    if not row(db, "SELECT id FROM projects WHERE id=:p AND owner_id=:u", p=project_id, u=user["id"]):
+        raise RecruitmentError(404, "PROJECT_NOT_FOUND", "项目不存在")
+    query = """SELECT id, actor_id, application_id, action, created_at
+        FROM recruitment_events WHERE project_id=:p"""
+    params = {"p": project_id}
+    if before is not None:
+        query += " AND id<:before"
+        params["before"] = before
+    records = db.execute(text(query + " ORDER BY id DESC LIMIT 21"), params).mappings().all()
+    page = records[:20]
+    return {"items": [dict(event) for event in page], "next_before": page[-1].id if len(records) > 20 else None}
+
+
 @router.post("/{project_id}/copy", status_code=201)
 def copy_project(project_id: int, dates: CopyProject, user=Depends(identity), db: Session = Depends(db_session)):
     source = row(db, """SELECT * FROM projects WHERE id=:p AND owner_id=:u AND hidden_at IS NULL FOR SHARE""",
@@ -246,7 +262,8 @@ def set_recruitment_status(project_id: int, data: RecruitmentStatus, user=Depend
     if project.status != data.status:
         db.execute(text("UPDATE projects SET status=:status WHERE id=:p"),
                    {"status": data.status, "p":project.id})
-        record_event(db, project.id, user["id"], data.status)
+        action = "resumed" if data.status == "published" else data.status
+        record_event(db, project.id, user["id"], action)
     db.commit()
     return {"id":project.id,"status":data.status}
 

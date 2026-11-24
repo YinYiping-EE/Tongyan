@@ -126,6 +126,8 @@ export function createTongyanClient(options: ClientOptions = {}) {
         send<T.Project>('PUT',`/projects/${id}/recruitment`,revision),
       history: (id:RecordId,page=1) =>
         send<T.Page<T.RecruitmentVersion>>('GET',withQuery(`/projects/${id}/recruitment/history`,{page})),
+      recruitmentEvents: (id:RecordId,before?:number) =>
+        send<T.RecruitmentEventPage>('GET',withQuery(`/projects/${id}/recruitment/events`,{before})),
       copy: (id:RecordId,dates:T.ProjectDates) => send<T.Project>('POST',`/projects/${id}/copy`,dates),
       status: (id:RecordId,status:Exclude<T.ProjectStatus,'draft'>) =>
         send<T.ProjectState>('POST',`/projects/${id}/recruitment-status`,{status}),

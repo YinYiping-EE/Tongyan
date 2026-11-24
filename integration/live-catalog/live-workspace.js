@@ -190,6 +190,8 @@ function myProjects() {
           ? pageLink('team.html', t('审核与团队', 'Review and team'), { project: project.id }) : ''}
         ${project.status !== 'draft'
           ? pageLink('publish.html', t('招募版本', 'Recruitment history'), { id: project.id, view: 'history' }, 'text-button') : ''}
+        ${project.status !== 'draft'
+          ? pageLink('publish.html', t('招募操作记录', 'Recruitment activity'), { id: project.id, view: 'events' }, 'text-button') : ''}
       </div>
     </article>`).join('') || `<p class="work-note">${t('还没有发起项目。', 'You have not created any projects.')}</p>`}
   </section>`

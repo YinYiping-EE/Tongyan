@@ -57,10 +57,10 @@ def current_time(db):
     return db.execute(text("SELECT clock_timestamp()")).scalar_one()
 
 
-def update_status(db, app, user_id, status, reason=None):
+def update_status(db, app, user_id, status, reason=None, *, event_action=None):
     db.execute(text("""UPDATE applications SET status=:status, reason=:reason, updated_at=clock_timestamp()
                     WHERE id=:a"""), dict(status=status, reason=reason, a=app.id))
-    record_event(db, app.project_id, user_id, status, app.id)
+    record_event(db, app.project_id, user_id, event_action or status, app.id)
 
 
 def locked_application(db, app_id, user_id, *, owner):
@@ -218,7 +218,7 @@ def decline(invitation_id: int, data: Decision, user=Depends(identity), db: Sess
     _, app, invitation = locked_invitation(db, invitation_id, user["id"])
     require_pending_invitation(db, app, invitation)
     db.execute(text("UPDATE invitations SET responded_at=clock_timestamp() WHERE id=:i"), {"i": invitation.id})
-    update_status(db, app, user["id"], "rejected", data.reason)
+    update_status(db, app, user["id"], "rejected", data.reason, event_action="invitation_declined")
     db.commit()
     return {"id": app.id, "status": "rejected"}
 

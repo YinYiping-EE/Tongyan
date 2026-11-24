@@ -6,6 +6,7 @@ const params = new URLSearchParams(location.search)
 const requestedId = params.get('id')
 const view = params.get('view')
 const historyPage = Math.min(100000, Math.max(1, Math.floor(Number(params.get('page')) || 1)))
+const eventsBefore = readId(params.get('before'))
 let projectId = readId(requestedId)
 let project = null
 let managedClubs = []
@@ -17,6 +18,7 @@ let saving = false
 let dirty = false
 let notice
 let revisions
+let events
 let copyDates = {}
 
 function blankRole() {
@@ -94,6 +96,7 @@ function stateActions() {
   } else {
     actions = pageLink('team.html', t('审核与团队', 'Review and team'), { project: project.id })
     actions += pageLink('publish.html', t('招募版本', 'Recruitment history'), { id: project.id, view: 'history' })
+    actions += pageLink('publish.html', t('招募操作记录', 'Recruitment activity'), { id: project.id, view: 'events' })
     if (project.status !== 'ended') {
       const pause = project.status === 'published'
       actions += `<button type="button" class="secondary-button" data-state="${pause ? 'paused' : 'published'}" ${saving ? 'disabled' : ''}>
@@ -137,6 +140,45 @@ function historyView() {
     <nav class="work-shortcuts" aria-label="${t('招募版本分页', 'Recruitment history pages')}">
       ${historyPage > 1 ? pageLink('publish.html', t('上一页', 'Previous page'), { id: project.id, view: 'history', page: historyPage - 1 }) : ''}
       ${revisions.has_more && historyPage < 100000 ? pageLink('publish.html', t('下一页', 'Next page'), { id: project.id, view: 'history', page: historyPage + 1 }) : ''}
+    </nav>`
+}
+
+const recruitmentActions = {
+  published: ['开放招募', 'Opened recruitment'],
+  recruitment_revised: ['更新招募条件', 'Updated recruitment terms'],
+  paused: ['暂停招募', 'Paused recruitment'],
+  resumed: ['恢复招募', 'Resumed recruitment'],
+  ended: ['结束招募', 'Ended recruitment'],
+  applied: ['提交申请', 'Submitted application'],
+  withdrawn: ['撤回申请', 'Withdrew application'],
+  awaiting_confirmation: ['发送邀请', 'Sent invitation'],
+  joined: ['确认加入', 'Confirmed membership'],
+  rejected: ['拒绝', 'Declined'],
+  invitation_declined: ['学生拒绝邀请', 'Student declined invitation'],
+  expired: ['邀请已过期', 'Invitation expired'],
+  member_left: ['成员退出', 'Member left'],
+  member_removed: ['移除成员', 'Removed member'],
+}
+
+function eventsView() {
+  const eventParams = { id: project.id, view: 'events' }
+  const back = project.hidden_at
+    ? pageLink('workspace.html', t('返回招募管理', 'Back to my projects'), { tab: 'manage' })
+    : pageLink('publish.html', t('返回招募', 'Back to recruitment'), { id: project.id })
+  return `<div class="work-shortcuts">${back}</div>
+    <section class="work-panel"><h2>${escape(project.title)}</h2>
+      ${events.items.length ? `<ol class="activity-list">${events.items.map((event) => {
+        const action = Object.hasOwn(recruitmentActions, event.action) ? t(...recruitmentActions[event.action]) : event.action
+        const application = event.application_id ? ` · ${t('申请编号', 'Application ID')} ${event.application_id}` : ''
+        return `<li><div><strong>${escape(action)}</strong>
+          <div class="work-note">${t('操作账号编号', 'Actor ID')} ${event.actor_id}${application}</div></div>
+          <time datetime="${escape(event.created_at)}">${beijingDate(event.created_at)}</time>
+        </li>`
+      }).join('')}</ol>` : `<p class="work-note">${t('没有更多招募操作记录。', 'No recruitment activity on this page.')}</p>`}
+    </section>
+    <nav class="work-shortcuts" aria-label="${t('招募操作记录分页', 'Recruitment activity pages')}">
+      ${eventsBefore ? pageLink('publish.html', t('最新记录', 'Most recent'), eventParams) : ''}
+      ${events.next_before ? pageLink('publish.html', t('更早记录', 'Older activity'), { ...eventParams, before: events.next_before }) : ''}
     </nav>`
 }
 
@@ -219,6 +261,7 @@ function storeDraft() {
 
 function draw() {
   const title = view === 'history' ? t('招募版本', 'Recruitment history')
+    : view === 'events' ? t('招募操作记录', 'Recruitment activity')
     : view === 'copy' ? t('复制招募草稿', 'Copy recruitment draft')
       : project && project.status !== 'draft' ? t('管理招募', 'Manage recruitment') : t('发布招募', 'Create a project')
   let body = `<p class="work-note" role="status">${t('正在加载…', 'Loading…')}</p>`
@@ -226,6 +269,7 @@ function draw() {
     if (unavailable) body = pageLink('workspace.html', t('返回招募管理', 'Back to my projects'), { tab: 'manage' })
     else if (!api.auth.account()) body = signInLink()
     else if (view === 'history') body = historyView()
+    else if (view === 'events') body = eventsView()
     else if (view === 'copy') body = copyView()
     else body = projectForm()
   }
@@ -236,13 +280,15 @@ async function load() {
   try {
     if (!await api.auth.restoreSession()) return
     managedClubs = (await api.clubs.mine()).items
-    if (requestedId !== null || view === 'history' || view === 'copy') {
-      const own = (await api.projects.mine()).find((item) => item.id === projectId && (view === 'history' || !item.hidden_at))
+    const viewingRecords = view === 'history' || view === 'events'
+    if (requestedId !== null || viewingRecords || view === 'copy') {
+      const own = (await api.projects.mine()).find((item) => item.id === projectId && (viewingRecords || !item.hidden_at))
       unavailable = !own
       if (unavailable) notice = { text: t('该项目不可编辑。', 'This project is not available to edit.'), error: true }
       if (own) {
         useProject(own)
         if (view === 'history') revisions = await api.projects.history(own.id, historyPage)
+        if (view === 'events') events = await api.projects.recruitmentEvents(own.id, eventsBefore ?? undefined)
         if (view === 'copy' && managedClubs.some((club) => club.active && club.id === own.club_id)) copyDates.club_id = String(own.club_id)
       }
     }

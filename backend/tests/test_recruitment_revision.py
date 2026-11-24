@@ -38,6 +38,43 @@ def revision(project):
     }
 
 
+def test_owner_can_trace_recruitment_events_without_exposing_application_contents():
+    owner, applicant, outsider = account(), account(), account()
+    project = create(owner)
+    path = f"/projects/{project['id']}"
+    events = path + "/recruitment/events"
+    profile(applicant)
+    application = submit(applicant, project["id"], project["roles"][0]["id"])
+    invitation = invite(owner, application)
+    joined = request(applicant, "POST", f"/invitations/{invitation['id']}/accept")["membership"]
+    request(applicant, "GET", events, 404)
+    request(outsider, "GET", events, 404)
+    request(owner, "POST", path + f"/team/members/{joined['id']}/remove")
+
+    previous = submit(applicant, project["id"], project["roles"][0]["id"])
+    invitation = invite(owner, previous)
+    request(applicant, "POST", f"/invitations/{invitation['id']}/decline", json={"reason": "私人说明"})
+    initial = request(owner, "GET", events)["items"]
+    assert [entry["action"] for entry in reversed(initial)] == [
+        "published", "applied", "awaiting_confirmation", "joined", "member_removed",
+        "applied", "awaiting_confirmation", "invitation_declined",
+    ]
+    assert initial[0]["application_id"] == previous["id"] and initial[0]["actor_id"] == joined["user_id"]
+    assert initial[3]["actor_id"] == project["owner_id"] and initial[3]["application_id"] == application["id"]
+    assert set(initial[0]) == {"id", "action", "actor_id", "application_id", "created_at"}
+
+    for _ in range(7):
+        request(owner, "POST", path + "/recruitment-status", json={"status": "paused"})
+        request(owner, "POST", path + "/recruitment-status", json={"status": "published"})
+    first = request(owner, "GET", events)
+    assert len(first["items"]) == 20 and first["items"][0]["action"] == "resumed"
+    request(owner, "POST", path + "/recruitment-status", json={"status": "ended"})
+    earlier = request(owner, "GET", events, params={"before": first["next_before"]})
+    assert earlier["items"] == initial[-2:]
+    assert earlier["next_before"] is None
+    request(owner, "GET", events, 422, params={"before": 0})
+
+
 def test_summary_is_searchable_and_preserved_in_revisions_and_copies():
     owner, reader = account(), account()
     original = create(owner)

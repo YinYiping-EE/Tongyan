@@ -48,8 +48,8 @@ def require_capacity(db, project_id, role_id, hours=None):
 
 
 def record_event(db, project_id, user_id, action, application_id=None):
-    db.execute(text("""INSERT INTO recruitment_events(project_id, actor_id, action, application_id)
-                    VALUES (:p, :u, :action, :a)"""),
+    db.execute(text("""INSERT INTO recruitment_events(project_id, actor_id, action, application_id, created_at)
+                    VALUES (:p, :u, :action, :a, clock_timestamp())"""),
                dict(p=project_id, u=user_id, action=action, a=application_id))
 
 

@@ -98,6 +98,16 @@ export interface RecruitmentVersion {
   }
   created_at: string
 }
+export interface RecruitmentEvent {
+  id: number
+  actor_id: number
+  application_id: number | null
+  action: string
+  created_at: string
+}
+export interface RecruitmentEventPage extends ItemList<RecruitmentEvent> {
+  next_before: number | null
+}
 
 export interface Favorite {
   project_id: number
