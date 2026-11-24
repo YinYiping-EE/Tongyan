@@ -68,6 +68,7 @@ function authForm(draft) {
       <div class="form-actions">
         <button class="primary-button" type="submit">${saving ? t('正在提交…', 'Submitting…') : action}</button>
         <a class="secondary-button" href="${workspaceLink({ tab, mode: register ? 'login' : 'register' })}">${alternate}</a>
+        ${pageLink('guide.html', t('试用指南', 'Pilot guide'), {}, 'text-button')}
       </div>
     </fieldset>
   </form>`
@@ -207,6 +208,7 @@ function workBody(draft) {
       ${pageLink('feedback.html', t('内容反馈', 'Content feedback'), {}, 'text-button')}
       ${pageLink('match.html', t('按条件匹配', 'Match by criteria'), {}, 'text-button')}
       ${pageLink('manage.html', t('社团维护', 'Club maintenance'), {}, 'text-button')}
+      ${pageLink('guide.html', t('试用指南', 'Pilot guide'), {}, 'text-button')}
     </nav>
     <div class="work-body">${({ saved: savedProjects, profile: () => profileForm(draft),
       applications: myApplications, manage: myProjects }[tab])()}</div>

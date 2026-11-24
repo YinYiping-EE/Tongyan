@@ -182,6 +182,10 @@ body[data-page] .page-footer,body[data-page] .page-footer>span:first-child{color
   display: none;
 }
 
+.guide-steps li + li {
+  margin-top: 8px;
+}
+
 @media (max-width: 560px) {
   .skill-inputs {
     grid-template-columns: minmax(0, 1fr);

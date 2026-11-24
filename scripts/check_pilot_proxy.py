@@ -15,6 +15,7 @@ PAGE_MODULES = {
     "workspace.html": "live-workspace.js", "publish.html": "live-publish.js", "apply.html": "live-apply.js",
     "team.html": "live-team.js", "clubs.html": "live-content.js", "library.html": "live-content.js",
     "feedback.html": "live-feedback.js", "manage.html": "live-manage.js", "match.html": "live-match.js",
+    "guide.html": "live-guide.js",
 }
 
 

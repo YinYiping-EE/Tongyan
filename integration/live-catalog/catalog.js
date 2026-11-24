@@ -124,6 +124,7 @@ function renderFilters(draft, expanded) {
     <div class="form-actions">
       <button class="primary-button" type="submit">${t('筛选', 'Filter')}</button>
       ${pageLink('projects.html', t('清空筛选', 'Clear filters'), {}, 'text-button')}
+      ${pageLink('guide.html', t('试用指南', 'Pilot guide'), {}, 'text-button')}
     </div>
   </form>`
 }

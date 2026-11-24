@@ -55,6 +55,7 @@ def add_live_catalog(contents, compiler):
         'feedback.html': 'live-feedback.js',
         'manage.html': 'live-manage.js',
         'match.html': 'live-match.js',
+        'guide.html': 'live-guide.js',
     }
     modules = ('live-ui.js', 'skill-tags.js', 'team-collaboration.js', 'team-coverage.js', 'article-desk.js',
                *dict.fromkeys(pages.values()))
@@ -66,9 +67,10 @@ def add_live_catalog(contents, compiler):
             data = data.replace(f"'{path}'".encode(), f"'{path}?v={digest}'".encode())
         contents[module] = data
         imports[module] = hashlib.sha256(data).hexdigest()[:12]
-    contents['feedback.html'] = contents['workspace.html'].replace(b'data-page="workspace"', b'data-page="feedback"')
-    contents['manage.html'] = contents['workspace.html'].replace(b'data-page="workspace"', b'data-page="manage"')
-    contents['match.html'] = contents['workspace.html'].replace(b'data-page="workspace"', b'data-page="match"')
+    for page in ('feedback', 'manage', 'match', 'guide'):
+        contents[page + '.html'] = contents['workspace.html'].replace(
+            b'data-page="workspace"', f'data-page="{page}"'.encode())
+    contents['guide.html'] = contents['guide.html'].replace(b' aria-current="page"', b'')
     for page, module in pages.items():
         contents[page] = switch_to_live_module(contents[page], page, module)
 
