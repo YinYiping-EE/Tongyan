@@ -1,6 +1,7 @@
 import hashlib
 import hmac
 import os
+import re
 import secrets
 from datetime import datetime, timedelta, timezone
 from uuid import uuid4
@@ -22,6 +23,9 @@ ORIGIN = os.environ["APP_ORIGIN"].rstrip("/")
 KEY = os.environ["JWT_SECRET"]
 if len(KEY) < 32:
     raise RuntimeError("JWT_SECRET requires at least 32 characters")
+REUSABLE_INVITE_SHA256 = os.environ.get("TONGYAN_REUSABLE_INVITE_SHA256", "")
+if REUSABLE_INVITE_SHA256 and not re.fullmatch(r"[0-9a-f]{64}", REUSABLE_INVITE_SHA256):
+    raise RuntimeError("TONGYAN_REUSABLE_INVITE_SHA256 must be a lowercase SHA-256 digest")
 hasher = PasswordHasher(time_cost=2, memory_cost=19456, parallelism=1, type=Type.ID)
 dummy_hash = hasher.hash(secrets.token_hex(20))
 
@@ -39,7 +43,10 @@ def code_digest(code):
 def register(data: Registration, db: Session = Depends(db_session)):
     if not any(c.isalpha() for c in data.password) or not any(c.isdigit() for c in data.password):
         raise HTTPException(422, "密码须包含字母和数字")
-    if not row(db, "UPDATE signup_codes SET used_at=now() WHERE digest=:d AND used_at IS NULL RETURNING digest", d=code_digest(data.invite_code)):
+    digest = code_digest(data.invite_code)
+    reusable = REUSABLE_INVITE_SHA256 and hmac.compare_digest(REUSABLE_INVITE_SHA256, digest)
+    if not reusable and not row(db, """UPDATE signup_codes SET used_at=now()
+        WHERE digest=:d AND used_at IS NULL RETURNING digest""", d=digest):
         raise HTTPException(400, "邀请码无效或已使用")
     try:
         user = row(db, "INSERT INTO users(username,password_hash) VALUES (:n,:p) RETURNING id,username",

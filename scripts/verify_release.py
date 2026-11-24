@@ -1,6 +1,6 @@
 """Build and verify both Tongyan packages against an empty PostgreSQL test database."""
 import argparse
-from hashlib import file_digest
+from hashlib import file_digest, sha256
 import json
 import os
 from pathlib import Path
@@ -113,7 +113,10 @@ def verify_http(site):
         listener.bind((HOST, 0))
         port = listener.getsockname()[1]
         origin = f"http://{HOST}:{port}"
+        reusable_invite = secrets.token_urlsafe(24)
         os.environ.update(APP_ORIGIN=origin, JWT_SECRET=secrets.token_urlsafe(42),
+                          TONGYAN_TEST_REUSABLE_INVITE=reusable_invite,
+                          TONGYAN_REUSABLE_INVITE_SHA256=sha256(reusable_invite.encode()).hexdigest(),
                           TONGYAN_TEST_DB="1", TONGYAN_TEST_LIVE_HTTP="1")
         subprocess.run([sys.executable, "-m", "alembic", "upgrade", "head"], cwd=BACKEND, check=True)
         server = uvicorn.Server(uvicorn.Config(catalog_app(site, staging), host=HOST, port=port,
