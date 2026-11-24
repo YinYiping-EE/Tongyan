@@ -10,6 +10,10 @@ const icon = (name) => `<span data-icon="${name}" aria-hidden="true"></span>`
 let favorites = new Set()
 let activeFavorite = null
 let toastTimer
+let projectGroups = []
+const homeDay = Math.floor((Date.now() + 8 * 3600000) / 86400000)
+const requestedBatch = Number(new URLSearchParams(location.search).get('batch'))
+let batch = Number.isInteger(requestedBatch) && requestedBatch >= 0 && requestedBatch <= 100000 ? requestedBatch : 0
 
 function favoriteButton(project) {
   const saved = favorites.has(project.id)
@@ -24,7 +28,11 @@ function projectCard(project) {
   const cover = coverImages[project.direction].file
   const url = escape(linkTo('projects.html', { project: project.id }))
   const topic = Object.hasOwn(projectCategories, project.category) ? t(...projectCategories[project.category]) : project.category
-  const skills = [...new Set(project.roles.flatMap((role) => role.required_skills))].slice(0, 2)
+  const skills = new Map()
+  for (const skill of project.roles.flatMap((role) => role.required_skills)) {
+    const key = skill.trim().toLowerCase()
+    if (key && !skills.has(key)) skills.set(key, skill.trim())
+  }
   const beginner = project.roles.some((role) => role.accepts_beginners)
   const demo = project.summary?.startsWith('【演示项目】')
   return `<article class="project-card">
@@ -35,15 +43,17 @@ function projectCard(project) {
       <div class="recommendation-title"><h3>${title}</h3>${favoriteButton(project)}</div>
       <p class="club-name">${icon('people')}${escape(directionLabel(project.direction))} · ${escape(topic)}</p>
       <p class="recommendation-deadline">${icon('clock')}${escape(beijingDate(project.deadline))} ${t('截止', 'deadline')}${demo ? t(' · 演示', ' · Demo') : ''}</p>
-      <div class="project-topics">
-        <span>${beginner ? t('接收新手', 'Beginners welcome') : t('需要基础', 'Prior experience')}</span>
-        ${skills.map((skill) => `<span>${escape(skill)}</span>`).join('')}
-      </div>
+      ${skills.size ? `<div class="project-topics" aria-label="${t('岗位技能', 'Role skills')}">
+        ${[...skills].slice(0, 3).map(([key, skill]) => {
+          const tone = Array.from(key).reduce((sum, character) => sum + character.codePointAt(0), 0) % 3
+          return `<span data-tone="${tone}">${escape(skill)}</span>`
+        }).join('')}
+      </div>` : ''}
       <details class="recommendation-detail"><summary>${t('项目简介', 'Project summary')}</summary>
         <p>${escape(project.summary?.replace(/^【演示项目】/, '') || project.goal)}</p>
       </details>
       <div class="recommendation-footer">
-        <span>${t(`每周最低 ${minimum} 小时`, `From ${minimum} hours a week`)}</span>
+        <span>${t(`每周最低 ${minimum} 小时`, `From ${minimum} hours a week`)}${beginner ? t(' · 接收新手', ' · Beginners welcome') : ''}</span>
         <a class="text-button" href="${url}">${t('查看项目', 'View project')}${icon('arrow-up-right')}</a>
       </div>
     </div>
@@ -78,12 +88,27 @@ function guideCard() {
 }
 
 async function recommendedProjects() {
-  const choices = await Promise.all(Object.entries(coverImages).map(async ([direction, cover]) => {
+  const groups = await Promise.all(Object.entries(coverImages).map(async ([direction, cover]) => {
     const { items } = await api.projects.list({ direction })
-    const available = items.filter((project) => project.roles.length)
-    return available.find((project) => cover.subject.test(project.title)) ?? available[0]
+    return items.filter((project) => project.roles.length).sort((left, right) =>
+      Number(cover.subject.test(right.title)) - Number(cover.subject.test(left.title)))
   }))
-  return choices.filter(Boolean)
+  projectGroups = groups.filter((group) => group.length)
+  return currentProjects()
+}
+
+function currentProjects() {
+  return projectGroups.map((group) => group[(homeDay + batch) % group.length])
+}
+
+function nextProjects() {
+  batch = (batch + 1) % 100001
+  const url = new URL(location.href)
+  url.searchParams.set('batch', String(batch))
+  history.replaceState(history.state, '', url)
+  sections.projects.items = currentProjects()
+  render('projects')
+  document.getElementById('home-project-update').textContent = t('推荐项目已更换。', 'Showing a new set of recommended projects.')
 }
 
 const sections = {
@@ -105,9 +130,12 @@ function render(key) {
   const root = document.getElementById(section.root)
   if (key === 'projects') {
     const count = document.getElementById('project-count')
+    const next = document.getElementById('home-next-projects')
     const total = section.items?.length
     count.hidden = !total || section.error
     count.textContent = total ? t(`${total} 个项目`, `${total} ${total === 1 ? 'project' : 'projects'}`) : ''
+    next.hidden = !total || section.error || !projectGroups.some((group) => group.length > 1)
+    next.firstChild.textContent = t('换一批', 'Show more')
   }
   if (section.error) {
     root.innerHTML = `<div class="home-status"><p class="work-note" role="status">${t('暂时无法读取。', 'Could not load.')}</p>
@@ -195,6 +223,7 @@ async function toggleFavorite(id) {
 }
 
 const keys = Object.keys(sections)
+document.getElementById('home-next-projects').addEventListener('click', nextProjects)
 document.addEventListener('tongyan:languagechange', () => keys.forEach(render))
 document.addEventListener('click', (event) => {
   const button = event.target.closest('[data-home-retry]')

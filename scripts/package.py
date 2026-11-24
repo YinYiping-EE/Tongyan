@@ -103,6 +103,12 @@ def live_home_markup(html):
         ('<body>', '<body data-live-home>'),
         ('<span class="count-badge" id="project-count">3 个示例项目</span>',
          '<span class="count-badge" id="project-count" hidden></span>'),
+        ('<a class="text-button" href="./projects.html">浏览项目库<span data-icon="arrow-right"></span></a>',
+         '<div class="home-project-actions"><button type="button" class="text-button" id="home-next-projects" '
+         'aria-controls="project-grid" hidden>换一批<span data-icon="rotate"></span></button>'
+         '<a class="text-button" href="./projects.html">浏览项目库<span data-icon="arrow-right"></span></a></div>'),
+        ('<div class="project-grid" id="project-grid"></div>',
+         '<p id="home-project-update" class="sr-only" role="status"></p><div class="project-grid" id="project-grid"></div>'),
         ('<span class="footer-demo">交互原型 · 示例数据</span>', ''),
     )
     for original, replacement in replacements:

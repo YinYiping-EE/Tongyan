@@ -127,8 +127,20 @@ body[data-page] .page-footer,body[data-page] .page-footer>span:first-child{color
 }
 .recommendation-footer button { min-height: 40px; color: #086b5d; }
 [data-live-home] .recommendation-footer a { min-height: 40px; color: #086b5d; }
+[data-live-home] #project-grid { align-items: stretch; }
+[data-live-home] .home-project-actions { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 4px 16px; }
+[data-live-home] .home-project-actions .text-button { min-height: 40px; }
+[data-live-home] .project-topics span { max-width: 100%; overflow-wrap: anywhere; }
+[data-live-home] .project-topics [data-tone="0"] { color: #21529a; background: #f1f6ff; border-color: #afc8eb; }
+[data-live-home] .project-topics [data-tone="1"] { color: #0a6c58; background: #ebf8f3; border-color: #a5d8c6; }
+[data-live-home] .project-topics [data-tone="2"] { color: #884430; background: #fff3ed; border-color: #e9bcac; }
 [data-live-home] #live-home-clubs { display: contents; }
 [data-live-home] #project-grid > :is(.empty-state, .home-status) { grid-column: 1 / -1; }
+.catalog-project-content { padding-bottom: 18px; }
+.catalog-project-actions { margin-top: auto; }
+.catalog-project-actions :is(.primary-button, .secondary-button) { justify-content: center; white-space: nowrap; min-height: 44px; }
+.catalog-project-actions .primary-button { width: 150px; }
+.catalog-project-actions .secondary-button { width: 90px; }
 @media (max-width: 900px) {
   #project-grid { grid-template-columns: minmax(0, 1fr); }
   #project-grid .project-card { grid-template-columns: minmax(0, 39%) minmax(0, 1fr); }

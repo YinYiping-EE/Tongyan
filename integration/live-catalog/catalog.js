@@ -56,16 +56,16 @@ function roleSummary(role) {
 
 function listCard(project) {
   const category = Object.hasOwn(projectCategories, project.category) ? t(...projectCategories[project.category]) : project.category
-  return `<article class="project-card">
+  return `<article class="project-card catalog-project-card"><div class="catalog-project-content">
     <p class="project-category">${escape(direction(project.direction))} · ${escape(category)} · ${projectStatus(project.recruitment_status ?? project.status)}</p>
     <h2>${escape(project.title)}</h2>
     <p class="project-description">${escape(project.goal)}</p>
     <ul class="plain-list">${project.roles.map((role) => `<li><strong>${escape(role.name)}</strong>
       <span class="work-note"> · ${roleSummary(role)}</span></li>`).join('')}</ul>
-    <p class="work-muted">${t('招募截止', 'Application deadline')} · ${date(project.deadline)}</p>
-    <div class="form-actions"><a class="primary-button" href="${directoryLink({ project: project.id })}"
+    <p class="work-muted">${t('招募截止', 'Application deadline')} · ${date(project.deadline)}</p></div>
+    <div class="form-actions catalog-project-actions"><a class="primary-button" href="${directoryLink({ project: project.id })}"
       aria-label="${t('查看项目详情', 'View project details')} · ${escape(project.title)}">${t('查看项目详情', 'View project details')}</a>
-      ${favoriteAction(project)}</div>
+      ${favoriteAction(project, true)}</div>
   </article>`
 }
 
@@ -170,16 +170,20 @@ function renderDetail() {
     ${back}${favoriteAction(project)}${reportLink('project', project.id)}</div>`
 }
 
-function favoriteAction(project) {
-  if (favoritesLoading || favoritesUnavailable) return ''
+function favoriteAction(project, compact = false) {
+  const save = t('收藏', 'Save')
+  if (favoritesLoading || favoritesUnavailable) return compact
+    ? `<button type="button" class="secondary-button" disabled>${save}</button>` : ''
   if (!api.auth.account()) {
     const address = linkTo('workspace.html', { return: location.pathname + location.search })
-    return `<a class="secondary-button" href="${escape(address)}">${t('登录后收藏', 'Sign in to save')}</a>`
+    const label = t('登录后收藏', 'Sign in to save')
+    return `<a class="secondary-button" href="${escape(address)}" aria-label="${label} · ${escape(project.title)}">${compact ? save : label}</a>`
   }
   const saved = favorites.has(project.id)
   const label = saved ? t('取消收藏', 'Remove saved project') : t('收藏', 'Save project')
+  const buttonText = compact ? (saved ? t('取消收藏', 'Unsave') : save) : label
   return `<button type="button" class="secondary-button" data-favorite="${project.id}" ${saving ? 'disabled' : ''}
-    aria-label="${label} · ${escape(project.title)}">${label}</button>`
+    aria-label="${label} · ${escape(project.title)}">${buttonText}</button>`
 }
 
 function renderStatus() {
