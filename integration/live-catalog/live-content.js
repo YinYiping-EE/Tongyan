@@ -74,13 +74,23 @@ function articleCard(item) {
   </article>`
 }
 
+function emptyDirectory() {
+  if (!clubDirectory && page === 1 && !Object.values(filters).some(Boolean)) {
+    return `<section class="work-panel work-empty">
+      <h2>${t('暂无已发布的经验文章', 'No articles have been published yet')}</h2>
+      ${pageLink('guide.html', t('查看试用指南', 'Read the pilot guide'))}
+    </section>`
+  }
+  return `<section class="work-panel work-empty"><h2>${clubDirectory ? t('找不到匹配的社团', 'No matching clubs')
+    : t('找不到匹配的文章', 'No matching articles')}</h2>
+    ${pageLink(pageName, t('清除筛选', 'Clear filters'))}</section>`
+}
+
 function list() {
   const items = response.items
   const content = items.length ? `<div class="${clubDirectory ? 'club-directory' : 'work-list'}">
       ${items.map(clubDirectory ? clubCard : articleCard).join('')}</div>`
-    : `<section class="work-panel work-empty"><h2>${clubDirectory ? t('找不到匹配的社团', 'No matching clubs')
-      : t('找不到匹配的文章', 'No matching articles')}</h2>
-      ${pageLink(pageName, t('清除筛选', 'Clear filters'))}</section>`
+    : emptyDirectory()
   return directoryForm() + content + `<nav class="work-shortcuts" aria-label="${t('目录分页', 'Directory pages')}">
     ${page > 1 ? pageLink(pageName, t('上一页', 'Previous page'), { ...filters, page: page - 1 }) : ''}
     ${response.has_more && page < 100000 ? pageLink(pageName, t('下一页', 'Next page'), { ...filters, page: page + 1 }) : ''}
