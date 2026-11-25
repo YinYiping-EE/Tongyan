@@ -51,6 +51,7 @@ export function createCollaboration(projectId, view, params) {
   const taskId = readId(params.get('task'))
   const resourceId = readId(params.get('resource'))
   let tasks = []
+  let tasksById = new Map()
   let resources = []
   let history = []
   let batchRequestId
@@ -61,7 +62,8 @@ export function createCollaboration(projectId, view, params) {
   async function load() {
     if (view === 'tasks') {
       tasks = (await listTasks()).items
-      history = tasks.some((item) => item.id === taskId) ? (await api.tasks.history(taskId)).items : []
+      tasksById = new Map(tasks.map((item) => [item.id, item]))
+      history = tasksById.has(taskId) ? (await api.tasks.history(taskId)).items : []
     }
     if (view === 'resources') resources = (await api.resources.list(projectId)).items
   }
@@ -107,9 +109,35 @@ export function createCollaboration(projectId, view, params) {
       ${form(t('保存任务', 'Save task'), 'task', editor, saving, item?.version)}</section>`
   }
 
+  function prerequisiteLinks(item) {
+    return item.unfinished_prerequisite_ids.map((id) => {
+      const title = tasksById.get(id)?.title ?? t(`任务 #${id}`, `Task #${id}`)
+      return link(escape(title), { task: id }, 'text-button')
+    }).join(t('、', ', '))
+  }
+
+  function taskRisks() {
+    const risks = tasks.filter((item) => item.status !== 'completed' && (item.overdue || item.unfinished_prerequisite_ids.length))
+      .sort((left, right) => Date.parse(left.deadline) - Date.parse(right.deadline) || left.id - right.id)
+    if (!risks.length) return ''
+    return `<section class="work-panel" aria-labelledby="task-risk-title">
+      <h2 id="task-risk-title">${t('进度提醒', 'Task risks')}</h2>
+      <ul class="activity-list">${risks.map((item) => `<li>
+        <div><strong>${link(escape(item.title), { task: item.id }, 'text-button')}</strong>
+          ${item.overdue ? `<span class="work-status expired">${t('已逾期', 'Overdue')}</span>` : ''}
+          <p class="work-note">${t('责任人', 'Assignee')} · ${escape(item.assignee_name ?? t('未分配', 'Unassigned'))}
+            ${item.assignee_departed ? t('（已离队）', ' (Departed)') : ''}</p>
+          ${item.unfinished_prerequisite_ids.length ? `<p>${t('前置任务未完成', 'Unfinished prerequisites')} · ${prerequisiteLinks(item)}</p>` : ''}
+        </div>
+        <time datetime="${escape(item.deadline)}">${t('截止（北京时间）', 'Deadline (China time)')} · ${beijingDate(item.deadline)}</time>
+      </li>`).join('')}</ul>
+    </section>`
+  }
+
   function board(owner) {
     return `<div class="work-shortcuts">${owner ? link(t('新建任务', 'New task'), { task: 'new' }, 'primary-button')
       + link(t('批量新建', 'Create tasks in bulk'), { task: 'batch' }) : ''}</div>
+      ${taskRisks()}
       <div class="task-board" style="grid-template-columns:repeat(auto-fit,minmax(min(100%, 13rem),1fr))">
         ${Object.entries(taskStates).map(([state, label]) => {
           const column = tasks.filter((item) => item.status === state)
@@ -160,7 +188,6 @@ export function createCollaboration(projectId, view, params) {
   function taskDetail(item, team, member, owner, saving) {
     const assigned = team.members.find((entry) => entry.id === item.assignee_membership_id)
     const assigneeName = item.assignee_name ?? assigned?.display_name ?? t('未分配', 'Unassigned')
-    const unfinished = item.unfinished_prerequisite_ids.map((id) => tasks.find((task) => task.id === id)?.title).filter(Boolean)
     const canEdit = owner && ['todo', 'in_progress'].includes(item.status)
     let action = ''
     if (item.assignee_membership_id === member.id) {
@@ -183,7 +210,8 @@ export function createCollaboration(projectId, view, params) {
       <p>${t('截止（北京时间）', 'Deadline (China time)')} · ${beijingDate(item.deadline)} ${item.overdue ? t('· 已逾期', '· Overdue') : ''}</p>
       <p><strong>${t('交付成果', 'Deliverable')}</strong> · ${escape(item.deliverable)}</p>
       <p><strong>${t('验收标准', 'Acceptance criteria')}</strong> · ${escape(item.criteria)}</p>
-      ${unfinished.length ? `<p><strong>${t('尚未完成的前置任务', 'Unfinished prerequisites')}</strong> · ${escape(unfinished.join('、'))}</p>` : ''}
+      ${item.status !== 'completed' && item.unfinished_prerequisite_ids.length
+        ? `<p><strong>${t('尚未完成的前置任务', 'Unfinished prerequisites')}</strong> · ${prerequisiteLinks(item)}</p>` : ''}
       ${externalLink(item.output_url, t('查看提交的成果', 'Open submitted deliverable'))}
       ${action}
     </section>
@@ -240,7 +268,7 @@ export function createCollaboration(projectId, view, params) {
     if (view === 'resources') return resourcePanel(member, owner, saving)
     if (params.get('task') === 'new' && owner) return taskEditor(null, team, saving) + link(t('返回看板', 'Back to task board'))
     if (params.get('task') === 'batch' && owner) return taskBatch(team, saving)
-    const item = tasks.find((entry) => entry.id === taskId)
+    const item = tasksById.get(taskId)
     return item ? taskDetail(item, team, member, owner, saving) : board(owner)
   }
 
@@ -260,7 +288,7 @@ export function createCollaboration(projectId, view, params) {
       await api.tasks.createBatch(projectId, batchRequestId, payload)
       return {}
     } else if (action === 'task') {
-      const previous = tasks.find((item) => item.id === taskId)
+      const previous = tasksById.get(taskId)
       const minute = value('deadline')
       const oldMinute = previous
         ? new Date(Date.parse(previous.deadline) + 8 * 3600000).toISOString().slice(0, 16) : ''
