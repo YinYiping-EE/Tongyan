@@ -1,6 +1,9 @@
 from datetime import datetime, timedelta, timezone
+from io import BytesIO
+import json
 from uuid import uuid4
 
+from app import model_gateway
 from test_w2 import account
 from test_w3 import invite, profile, project, request, submit
 
@@ -47,6 +50,74 @@ def test_task_batch_is_atomic_and_retry_safe():
     for task in tasks:
         history = request(owner, "GET", f"/tasks/{task['id']}/history")["items"]
         assert [event["action"] for event in history] == ["created"]
+
+
+def test_ai_task_drafts_recheck_members_and_require_confirmation(monkeypatch):
+    monkeypatch.delenv("TONGYAN_TEST_LIVE_HTTP", raising=False)
+    monkeypatch.setenv("DASHSCOPE_API_KEY", "local-test-key")
+    owner, student, outsider = account(), account(), account()
+    project_id, role_id = project(owner)
+    member = join(owner, student, project_id, role_id)
+    project_path = f"/projects/{project_id}"
+    board = project_path + "/tasks"
+    path = board + "/suggest"
+    goal = {"stage_goal": "整理图像样本，交付首轮标注表。联系人 test@example.invalid"}
+    now = datetime.now(timezone.utc)
+    details = request(owner, "GET", project_path)
+    due = (datetime.fromisoformat(details["starts_at"]) + timedelta(days=1)).isoformat()
+    first = {"title": "整理样本并标注", "deliverable": "首轮样本标注表", "criteria": "所有行有图像编号",
+             "member_ref": "M2", "due_at": due, "depends_on": []}
+    second = dict(first, title="复核样本标注", member_ref="M3", due_at=(now + timedelta(days=999)).isoformat(),
+                  depends_on=[1])
+    calls = 0
+
+    class Provider:
+        def __init__(self, host, timeout):
+            assert host == "dashscope.aliyuncs.com" and timeout == 6
+
+        def request(self, method, endpoint, body, headers):
+            assert (method, endpoint) == ("POST", "/compatible-mode/v1/chat/completions")
+            payload = json.loads(body)
+            context = json.loads(payload["messages"][1]["content"])
+            assert context["roles"] == {"M1": "项目负责人", "M2": "样本标注"}
+            assert "test@example.invalid" not in context["stage_goal"]
+            assert set(context) == {"roles", "project_goal", "expected_output", "stage_goal",
+                                    "earliest_deadline", "latest_deadline"}
+
+        def getresponse(self):
+            nonlocal calls
+            calls += 1
+            if calls == 2:
+                request(owner, "POST", f"{project_path}/team/members/{member}/remove")
+            items = [first, second] if calls < 2 else [first]
+            response = BytesIO(json.dumps({"choices": [{
+                "finish_reason": "stop", "message": {"content": json.dumps({"items": items})},
+            }]}).encode())
+            response.status = 200
+            return response
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(model_gateway, "HTTPSConnection", Provider)
+    assert request(owner, "GET", board)["model_available"]
+    assert "model_available" not in request(student, "GET", board)
+    request(student, "POST", path, 403, json=goal)
+    request(outsider, "POST", path, 404, json=goal)
+    a, b = request(owner, "POST", path, json=goal)["items"]
+    assert a["assignee_membership_id"] == member and datetime.fromisoformat(a["deadline"]) == datetime.fromisoformat(due)
+    assert b["assignee_membership_id"] is None and b["deadline"] is None and b["draft_prerequisites"] == [1]
+    assert request(owner, "GET", board)["items"] == []
+
+    assert request(owner, "POST", path, json=goal)["items"][0]["assignee_membership_id"] is None
+    assert request(owner, "GET", board)["items"] == []
+    payload = {"request_id": str(uuid4()), "tasks": [a]}
+    assert request(owner, "POST", board + "/batch", 422, json=payload)["code"] == "INVALID_ASSIGNEE"
+    owner_member = request(owner, "GET", project_path + "/team")["members"][0]["id"]
+    payload["tasks"] = [dict(a, assignee_membership_id=owner_member),
+                        dict(b, assignee_membership_id=owner_member, deadline=due)]
+    saved = request(owner, "POST", board + "/batch", 201, json=payload)
+    assert request(owner, "GET", board)["items"][1]["prerequisite_ids"] == saved["task_ids"][:1]
 
 
 def test_contact_is_private_unless_shared_with_current_teammates():

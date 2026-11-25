@@ -1,3 +1,4 @@
+from datetime import datetime, timezone
 from graphlib import CycleError, TopologicalSorter
 from hashlib import sha256
 from typing import Literal
@@ -10,8 +11,10 @@ from sqlalchemy.orm import Session
 
 from .accounts import identity
 from .db import db_session, row
+from .model_gateway import model_key, redact
 from .projects import Description, Form
 from .recruitment import RecruitmentError
+from .task_drafts import DraftRequest, MAX_MEMBERS, propose_tasks
 from .team_access import team_access
 
 router = APIRouter()
@@ -152,9 +155,58 @@ def store_dependencies(db, project_id, task_id, prerequisite_ids):
 
 @router.get("/projects/{project_id}/tasks")
 def list_tasks(project_id: int, user=Depends(identity), db: Session = Depends(db_session)):
-    team_access(db, project_id, user["id"])
+    project, _ = team_access(db, project_id, user["id"])
     tasks = db.execute(text(TASK_SELECT + " WHERE t.project_id=:p ORDER BY t.id"), {"p":project_id}).mappings()
-    return {"items": [dict(task) for task in tasks]}
+    result = {"items": [dict(task) for task in tasks]}
+    if project.owner_id == user["id"] and project.ends_at > datetime.now(timezone.utc) and model_key():
+        result["model_available"] = True
+    return result
+
+
+@router.post("/projects/{project_id}/tasks/suggest")
+def suggest_tasks(project_id: int, data: DraftRequest, user=Depends(identity), db: Session = Depends(db_session)):
+    project, _ = team_access(db, project_id, user["id"], owner=True)
+    key = model_key()
+    if not key:
+        raise RecruitmentError(503, "TASK_MODEL_DISABLED", "AI 草稿暂不可用，可使用批量新建")
+    now = datetime.now(timezone.utc)
+    if project.ends_at <= now:
+        raise RecruitmentError(422, "PROJECT_ENDED", "项目已结束")
+    members = db.execute(text("""SELECT m.id, m.role_id,
+            coalesce(r.name, CASE WHEN m.user_id=:owner THEN '项目负责人' ELSE '团队成员' END) AS role
+        FROM memberships m LEFT JOIN recruitment_roles r ON r.id=m.role_id AND r.project_id=m.project_id
+        WHERE m.project_id=:p AND m.left_at IS NULL
+        ORDER BY m.id LIMIT :limit"""), {"p":project_id, "owner":project.owner_id, "limit":MAX_MEMBERS}).mappings()
+    by_ref = {f"M{i}": member for i, member in enumerate(members, 1)}
+    db.rollback()
+
+    suggestions = propose_tasks(key, user["id"], project, data.stage_goal, by_ref, now)
+    if not suggestions:
+        raise RecruitmentError(502, "TASK_MODEL_UNAVAILABLE", "暂时无法生成任务草稿，可重试或使用批量新建")
+    current, _ = team_access(db, project_id, user["id"], owner=True)
+    planning_fields = ("goal", "expected_output", "starts_at", "ends_at")
+    if any(current[field] != project[field] for field in planning_fields):
+        raise RecruitmentError(409, "PROJECT_PLAN_CHANGED", "项目计划已更新，请重新生成")
+    now = datetime.now(timezone.utc)
+    if current.ends_at <= now:
+        raise RecruitmentError(422, "PROJECT_ENDED", "项目已结束")
+    active_roles = dict(db.execute(text("""SELECT id,role_id FROM memberships
+        WHERE project_id=:p AND left_at IS NULL AND id=ANY(:ids)"""),
+        {"p":project_id, "ids":[member.id for member in by_ref.values()]}).tuples().all())
+
+    items = []
+    for i, task in enumerate(suggestions, 1):
+        candidate = by_ref.get(task.member_ref)
+        assignee = None
+        if candidate and candidate.id in active_roles and active_roles[candidate.id] == candidate.role_id:
+            assignee = candidate.id
+        due = task.due_at
+        if due and not max(now, current.starts_at) <= due <= current.ends_at:
+            due = None
+        items.append({"draft_id":i, "title":redact(task.title), "deliverable":redact(task.deliverable),
+                      "criteria":redact(task.criteria), "assignee_membership_id":assignee, "deadline":due,
+                      "draft_prerequisites":task.depends_on})
+    return {"items": items}
 
 
 @router.get("/tasks/{task_id}/history")

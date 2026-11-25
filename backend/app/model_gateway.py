@@ -62,3 +62,22 @@ def request_model(key: str, user_id: int, endpoint: str, payload: dict, response
             connection.close()
     finally:
         SLOTS.release()
+
+
+def structured_chat(key: str, user_id: int, prompt: str, context: dict, max_tokens: int) -> dict:
+    response = request_model(key, user_id, "chat/completions", {
+        "model": "qwen-plus",
+        "enable_thinking": False,
+        "max_tokens": max_tokens,
+        "response_format": {"type": "json_object"},
+        "messages": [
+            {"role": "system", "content": prompt},
+            {"role": "user", "content": json.dumps(context, ensure_ascii=False)},
+        ],
+    }, 65_536)
+    try:
+        choice = response["choices"][0]
+        result = json.loads(choice["message"]["content"]) if choice["finish_reason"] == "stop" else None
+        return result if isinstance(result, dict) else {}
+    except (ValueError, TypeError, KeyError, IndexError):
+        return {}
