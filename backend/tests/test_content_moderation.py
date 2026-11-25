@@ -137,7 +137,7 @@ def test_knowledge_model_uses_verified_public_excerpts(monkeypatch):
 
     from fastapi.testclient import TestClient
 
-    from app import knowledge_model
+    from app import model_gateway
     from test_w2 import ORIGIN, app
 
     # The outbound provider is stubbed in the same process as these API requests.
@@ -188,7 +188,7 @@ def test_knowledge_model_uses_verified_public_excerpts(monkeypatch):
             pass
 
     monkeypatch.setenv("DASHSCOPE_API_KEY", "local-test-key")
-    monkeypatch.setattr(knowledge_model, "HTTPSConnection", Provider)
+    monkeypatch.setattr(model_gateway, "HTTPSConnection", Provider)
     assert request(author, "POST", search, json=query)["model_available"]
     item, = request(author, "POST", answer, json=query)["items"]
     assert item["id"] == draft["article_id"] and item["revision"] == 1 and item["excerpt"] == quote

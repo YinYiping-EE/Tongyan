@@ -1,4 +1,6 @@
 from datetime import datetime, timedelta, timezone
+from io import BytesIO
+import json
 import secrets
 
 from sqlalchemy import text
@@ -7,7 +9,7 @@ from test_w2 import account, engine
 from test_w3 import invite, request, submit
 from test_team_workspace import join
 from test_content_moderation import administrator, article_input
-from app import matching
+from app import matching, model_gateway
 
 
 def save_profile(client, skills, interest, hours=4):
@@ -115,6 +117,66 @@ def test_rule_matching_reproducible_and_excludes_unavailable_roles():
     public = request(student,"POST","/recommendations/preview",json=dict(preview,weekly_hours=4))["items"]
     assert [item["project_id"] for item in public] == [ideal["id"],almost["id"]]
     assert public[1]["matched_skills"] == [learned] and public[1]["missing_skills"] == [missing]
+
+
+def test_semantic_matching_reranks_only_eligible_roles(monkeypatch):
+    # Run against the in-process API so the provider substitute receives its requests.
+    monkeypatch.delenv("TONGYAN_TEST_LIVE_HTTP", raising=False)
+    monkeypatch.setenv("DASHSCOPE_API_KEY", "local-test-key")
+    owner, student = account(), account()
+    direction = "semantic-" + secrets.token_hex(5)
+    for _ in range(3):
+        project(owner, direction, ["Python"])
+    semantic = project(owner, direction, ["Python", "Git"])
+    unreachable = project(owner, direction, ["Python"], hours=12)
+    query = {"skills": ["Python", "account@example.invalid"], "directions": [direction],
+             "weekly_hours": 4, "limit_directions": True}
+    base = request(student, "POST", "/recommendations/rules", json=query)
+    base_ids = [item["project_id"] for item in base["items"]]
+    assert base["model_available"] and len(base_ids) == 3 and semantic["id"] not in base_ids
+
+    calls = 0
+
+    class Provider:
+        def __init__(self, host, timeout):
+            assert host == "dashscope.aliyuncs.com" and timeout == 6
+
+        def request(self, method, path, body, headers):
+            assert (method, path) == ("POST", "/compatible-mode/v1/embeddings")
+            assert headers["Authorization"] == "Bearer local-test-key"
+            payload = json.loads(body)
+            assert payload["model"] == "text-embedding-v4" and payload["dimensions"] == 256
+            texts = payload["input"]
+            assert len(texts) == 5 and "Python" in texts[0] and "account@example.invalid" not in texts[0]
+            assert sum("Git" in text for text in texts[1:]) == 1
+
+        def getresponse(self):
+            nonlocal calls
+            calls += 1
+            if calls == 3:
+                request(owner, "POST", f"/projects/{semantic['id']}/recruitment-status", json={"status": "paused"})
+            entries = [{"index": index, "embedding": coords + [0] * 254}
+                       for index, coords in enumerate(([1, 0], [0, 1], [0, 1], [0, 1], [1, 0]))]
+            response = BytesIO(json.dumps({"data": list(reversed(entries))}).encode())
+            response.status = 503 if calls == 2 else 200
+            return response
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(model_gateway, "HTTPSConnection", Provider)
+    path = "/recommendations/semantic"
+    request(student, "POST", path, 403, headers={"x-csrf-token": ""}, json=query)
+    ranked = request(student, "POST", path, json=query)
+    assert ranked["method"] == matching.SEMANTIC_VERSION
+    first = ranked["items"][0]
+    assert first["project_id"] == semantic["id"] and first["semantic_similarity"] == 1
+    assert first["semantic_score"] > float(first["score"])
+    assert unreachable["id"] not in {item["project_id"] for item in ranked["items"]}
+    assert request(student, "POST", path, json=query)["items"] == base["items"]
+    refreshed = request(student, "POST", path, json=query)
+    assert [item["project_id"] for item in refreshed["items"]] == base_ids
+    assert calls == 3
 
 
 def test_coverage_uses_project_scoped_candidates_and_role_capacity():

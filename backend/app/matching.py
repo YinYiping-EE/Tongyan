@@ -8,12 +8,15 @@ from sqlalchemy.orm import Session
 
 from .accounts import identity
 from .db import db_session, row
+from .matching_model import MAX_CANDIDATES, SEMANTIC_VERSION, match_query, semantic_scores
+from .model_gateway import model_key
 from .projects import Form, Short
 from .recruitment import ROLES_WITH_REMAINING, RecruitmentError
 from .team_access import team_access
 
 router = APIRouter()
 RANKING_VERSION = "tags-70-30-v1"
+RESULT_LIMIT = 3
 COVERAGE_VERSION = "coverage-constraints-v2"
 GROUP_SEARCH_LIMIT = 2000
 
@@ -36,26 +39,66 @@ def normalized(tags):
     return {tag.strip().lower() for tag in tags if tag.strip()}
 
 
-@router.post("/recommendations/rules")
-def recommend(data: MatchInput, user=Depends(identity), db: Session = Depends(db_session)):
-    profile = row(db,"SELECT skills,interest,weekly_hours FROM profiles WHERE user_id=:id",id=user["id"])
+def match_criteria(db: Session, data: MatchInput, user_id: int):
+    profile = row(db,"SELECT skills,interest,weekly_hours FROM profiles WHERE user_id=:id",id=user_id)
     skills = data.skills if data.skills is not None else (profile.skills if profile else [])
     directions = data.directions if data.directions is not None else ([profile.interest] if profile else [])
     hours = data.weekly_hours if data.weekly_hours is not None else (profile.weekly_hours if profile else None)
     if hours is None:
         raise RecruitmentError(422,"AVAILABILITY_REQUIRED","请填写每周可投入时间")
-    return rank_roles(db, skills, directions, hours, data.beginners, data.limit_directions, user_id=user["id"])
+    return dict(skills=skills, directions=directions, hours=hours, beginners=data.beginners,
+                limit_directions=data.limit_directions, user_id=user_id)
+
+
+@router.post("/recommendations/rules")
+def recommend(data: MatchInput, user=Depends(identity), db: Session = Depends(db_session)):
+    criteria = match_criteria(db, data, user["id"])
+    items = rank_roles(db, **criteria)
+    result = match_result(db, items, criteria["hours"])
+    if items and model_key() and match_query(criteria["skills"], criteria["directions"]):
+        result["model_available"] = True
+    return result
+
+
+@router.post("/recommendations/semantic")
+def recommend_semantic(data: MatchInput, user=Depends(identity), db: Session = Depends(db_session)):
+    criteria = match_criteria(db, data, user["id"])
+    key = model_key()
+    query = match_query(criteria["skills"], criteria["directions"])
+    items = rank_roles(db, **criteria, limit=MAX_CANDIDATES)
+    if not key or not query or not items:
+        return match_result(db, items, criteria["hours"])
+
+    db.rollback()
+    scores = semantic_scores(key, user["id"], query, items)
+    current = rank_roles(db, **criteria, limit=MAX_CANDIDATES)
+    if not scores:
+        return match_result(db, current, criteria["hours"])
+
+    versions = {item["role_id"]: item["recruitment_revision"] for item in items}
+    ranked = []
+    for item in current:
+        role_id = item["role_id"]
+        if role_id in scores and versions[role_id] == item["recruitment_revision"]:
+            similarity = scores[role_id]
+            ranked.append(dict(item, semantic_similarity=similarity,
+                               semantic_score=float(item["score"]) * .65 + similarity * .35))
+    if not ranked:
+        return match_result(db, current, criteria["hours"])
+    ranked.sort(key=lambda item: item["semantic_score"], reverse=True)
+    return match_result(db, ranked, criteria["hours"], SEMANTIC_VERSION)
 
 
 @router.post("/recommendations/preview")
 def preview(data: MatchPreviewInput, db: Session = Depends(db_session)):
-    return rank_roles(db, data.skills, data.directions, data.weekly_hours, data.beginners, data.limit_directions)
+    items = rank_roles(db, data.skills, data.directions, data.weekly_hours, data.beginners, data.limit_directions)
+    return match_result(db, items, data.weekly_hours)
 
 
-def rank_roles(db, skills, directions, hours, beginners, limit_directions, *, user_id=None):
+def rank_roles(db, skills, directions, hours, beginners, limit_directions, *, user_id=None, limit=RESULT_LIMIT):
     matches = db.execute(text(f"""
         WITH candidates AS (
-            SELECT p.id AS project_id,p.title,p.direction,p.deadline,p.recruitment_revision,
+            SELECT p.id AS project_id,p.title,p.direction,p.deadline,p.recruitment_revision,p.goal,p.summary,
                 v.created_at AS terms_updated_at,r.id AS role_id,r.name AS role_name,
                 r.min_hours,r.accepts_beginners,r.remaining_capacity,r.prerequisites,r.responsibilities,
                 tags.matched_skills,tags.missing_skills,tags.coverage,
@@ -94,17 +137,23 @@ def rank_roles(db, skills, directions, hours, beginners, limit_directions, *, us
                     ORDER BY coverage*0.7+direction_overlap*0.3 DESC, role_id) AS place
             FROM candidates
         )
-        SELECT project_id,title,direction,deadline,recruitment_revision,terms_updated_at,role_id,role_name,
+        SELECT project_id,title,direction,deadline,recruitment_revision,terms_updated_at,role_id,role_name,goal,summary,
             min_hours,accepts_beginners,remaining_capacity,prerequisites,responsibilities,matched_skills,
             missing_skills,coverage,direction_overlap,score FROM ranked WHERE place=1
-        ORDER BY score DESC,terms_updated_at DESC NULLS LAST,project_id ASC LIMIT 3
+        ORDER BY score DESC,terms_updated_at DESC NULLS LAST,project_id ASC LIMIT :limit
     """), dict(directions=sorted(normalized(directions)),skills=sorted(normalized(skills)),hours=hours,
-               beginners=beginners,limit_directions=limit_directions,user=user_id)).mappings()
-    items = [dict(match) for match in matches]
+               beginners=beginners,limit_directions=limit_directions,user=user_id,limit=limit)).mappings()
+    return [dict(match) for match in matches]
+
+
+def match_result(db, items, hours, method=RANKING_VERSION):
+    items = items[:RESULT_LIMIT]
     by_direction = preparation_articles(db,{item["direction"] for item in items}) if items else {}
-    for item in items:
-        item["preparation_articles"] = by_direction.get(item["direction"],[])
-    return {"method":RANKING_VERSION,"weekly_hours":hours,"items":items}
+    return {"method":method,"weekly_hours":hours,"items":[
+        dict({key: value for key, value in item.items() if key not in {"goal", "summary"}},
+             preparation_articles=by_direction.get(item["direction"], []))
+        for item in items
+    ]}
 
 
 def preparation_articles(db, directions):

@@ -7,7 +7,8 @@ from sqlalchemy.orm import Session
 from .accounts import identity
 from .articles import ExperienceQuestion, search_published_excerpts
 from .db import db_session
-from .knowledge_model import model_key, select_excerpts
+from .knowledge_model import select_excerpts
+from .model_gateway import model_key
 from .projects import public_recruitment_facts
 
 
