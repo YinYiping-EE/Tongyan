@@ -68,17 +68,27 @@ def test_profile_bookmark_and_team_formation():
     assert repeat["id"] == applied["id"]
     assert request(student, "GET", "/me/applications")["items"][0]["status"] == "pending_review"
     assert request(owner, "GET", path+"/applications")["items"][0]["profile_snapshot"]["skills"] == ["Python"]
+    reviews = request(owner, "GET", "/me/action-items")["reviews"]
+    assert [(item["project_id"], item["first_application_id"], item["pending_count"]) for item in reviews] == [
+        (project_id, applied["id"], 1),
+    ]
+    assert request(outsider, "GET", "/me/action-items") == {"invitations": [], "reviews": [], "tasks": []}
     request(outsider, "GET", path+"/applications", 404)
     request(outsider, "POST", f"/applications/{applied['id']}/invite", 404)
     request(student, "GET", path+"/team", 404)
     invitation = invite(owner, applied)
     assert invite(owner, applied)["id"] == invitation["id"]
+    owner_actions = request(owner, "GET", "/me/action-items")
+    assert owner_actions["invitations"] == owner_actions["reviews"] == []
+    student_invitations = request(student, "GET", "/me/action-items")["invitations"]
+    assert [item["id"] for item in student_invitations] == [invitation["id"]]
     assert request(student, "GET", path)["roles"][0]["remaining_capacity"] == 1
     assert request(student, "GET", "/me/applications")["items"][0]["status"] == "awaiting_confirmation"
     accept = f"/invitations/{invitation['id']}/accept"
     request(outsider, "POST", accept, 404)
     joined = request(student, "POST", accept)
     assert request(student, "POST", accept)["membership"]["id"] == joined["membership"]["id"]
+    assert request(student, "GET", "/me/action-items")["invitations"] == []
     assert request(student, "GET", "/me/applications")["items"][0]["status"] == "joined"
     joined_team = request(student, "GET", "/me/teams")["items"][0]
     assert (joined_team["project_id"], joined_team["role_name"], joined_team["is_owner"]) == (project_id, "样本标注", False)

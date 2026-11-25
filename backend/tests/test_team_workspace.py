@@ -112,6 +112,9 @@ def test_task_assignment_dependencies_and_review():
     second = request(owner, "POST", board, 201, json=task_input(member_id,
         prerequisite_ids=[first["id"]]))
     assert second["unfinished_prerequisite_ids"] == [first["id"]]
+    member_tasks = request(student, "GET", "/me/action-items")["tasks"]
+    assert {(item["id"], item["action"]) for item in member_tasks} == {(first["id"], "work"), (second["id"], "work")}
+    assert request(outsider, "GET", "/me/action-items")["tasks"] == []
     path = f"/tasks/{first['id']}"
     assert request(owner, "PUT", path, 409, json=task_input(member_id, version=1,
         prerequisite_ids=[second["id"]]))["code"] == "TASK_CYCLE"
@@ -123,12 +126,16 @@ def test_task_assignment_dependencies_and_review():
     submitted = request(student, "POST", path+"/submit",
         json={"version":2, "output_url":"https://example.com/report"})
     assert submitted["status"] == "awaiting_review"
+    owner_tasks = request(owner, "GET", "/me/action-items")["tasks"]
+    assert next(item["action"] for item in owner_tasks if item["id"] == first["id"]) == "review"
+    assert first["id"] not in {item["id"] for item in request(student, "GET", "/me/action-items")["tasks"]}
     request(student, "POST", path+"/review", 403, json={"version":3,"decision":"approve","note":"通过"})
     returned = request(owner, "POST", path+"/review", json={"version":3,"decision":"return","note":"增加复核列"})
     assert returned["status"] == "in_progress"
     request(student, "POST", path+"/submit", json={"version":4,"output_url":"https://example.com/revised"})
     completed = request(owner, "POST", path+"/review", json={"version":5,"decision":"approve","note":"复核完成"})
     assert completed["status"] == "completed"
+    assert first["id"] not in {item["id"] for item in request(owner, "GET", "/me/action-items")["tasks"]}
     assert request(owner, "GET", board)["items"][1]["unfinished_prerequisite_ids"] == []
     history = request(owner, "GET", path+"/history")["items"]
     assert [event["action"] for event in history] == ["created","started","submitted","returned","submitted","approved"]
@@ -167,11 +174,14 @@ def test_private_links_departure_and_reassignment():
     request(student, "GET", board, 404)
     request(student, "GET", team, 404)
     assert request(student, "GET", "/me/teams")["items"] == []
+    assert request(student, "GET", "/me/action-items")["tasks"] == []
     assert request(owner, "GET", f"/projects/{project_id}")["roles"][0]["remaining_capacity"] == 1
     request(student, "GET", task_path+"/history", 404)
     request(outsider, "GET", task_path+"/history", 404)
     moved, retained = request(owner, "GET", board)["items"]
     assert moved["needs_reassignment"] and moved["assignee_membership_id"] is None
+    owner_tasks = request(owner, "GET", "/me/action-items")["tasks"]
+    assert (moved["id"], "assign") in {(item["id"], item["action"]) for item in owner_tasks}
     assert moved["output_url"] is None
     assert (retained["status"], retained["assignee_name"], retained["assignee_departed"]) == ("completed", "联调学生", True)
     original_history = request(owner, "GET", task_path+"/history")["items"]
