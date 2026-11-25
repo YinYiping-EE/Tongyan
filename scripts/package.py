@@ -57,7 +57,7 @@ def add_live_catalog(contents, compiler):
         'match.html': 'live-match.js',
         'guide.html': 'live-guide.js',
     }
-    modules = ('live-ui.js', 'skill-tags.js', 'team-collaboration.js', 'team-coverage.js', 'article-desk.js', 'guide-content.js',
+    modules = ('live-ui.js', 'skill-tags.js', 'team-collaboration.js', 'team-coverage.js', 'article-desk.js', 'guide-content.js', 'project-outline.js',
                *dict.fromkeys(pages.values()))
     imports = {'catalog-client.js': hashlib.sha256(contents['catalog-client.js']).hexdigest()[:12]}
     for module in modules:

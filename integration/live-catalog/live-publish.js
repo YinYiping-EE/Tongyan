@@ -1,6 +1,7 @@
 import { api, beijingDate, directions, drawPage, escape, isUnauthorized, linkTo, pageLink, projectCategories as categories, projectStatus, readId, requestError,
   setupPage, signInLink, t } from './live-ui.js'
 import { bindSkillFields, skillField, skillTags } from './skill-tags.js'
+import { parseProjectOutline, projectOutlineFields, roleOutlineFields } from './project-outline.js'
 
 const root = document.querySelector('#work-root')
 const params = new URLSearchParams(location.search)
@@ -21,6 +22,9 @@ let notice
 let revisions
 let events
 let copyDates = {}
+let outlineText = ''
+let outlineOpen = false
+let outlinePreview
 
 function blankRole() {
   return { name: '', capacity: 1, min_hours: 4, accepts_beginners: false, prerequisites: '',
@@ -203,6 +207,52 @@ function copyView() {
   </section>`
 }
 
+function canReplaceBlankRole() {
+  if (roles.length !== 1) return false
+  const [role] = roles
+  const initial = blankRole()
+  return !role.name && !role.prerequisites && !role.responsibilities && !role.required_skills.length
+    && role.capacity === initial.capacity && role.min_hours === initial.min_hours && !role.accepts_beginners
+}
+
+function outlineChanges() {
+  const fields = Object.entries(outlinePreview.fields).filter(([key]) => !draft[key].trim())
+  const slots = canReplaceBlankRole() ? 50 : 50 - roles.length
+  return { fields, additions: outlinePreview.roles.slice(0, slots) }
+}
+
+function outlinePanel() {
+  let preview = ''
+  if (outlinePreview) {
+    const { fields, additions } = outlineChanges()
+    const rows = (values, labels) => values.length ? `<dl class="article-provenance">${values.map(([key, value]) =>
+      `<dt>${t(...labels[key])}</dt><dd>${escape(Object.hasOwn(dateFields, key) ? beijingDate(value + ':00+08:00') : value)}</dd>`).join('')}</dl>` : ''
+    const changed = fields.length || additions.length
+    const schedule = { ...draft, ...Object.fromEntries(fields) }
+    const conflictingDates = schedule.ends_at && (
+      (schedule.starts_at && schedule.starts_at >= schedule.ends_at) || (schedule.deadline && schedule.deadline > schedule.ends_at))
+    preview = `<h3>${t('准备填入的内容', 'Fields ready to fill')}</h3>
+      ${changed ? `${rows(fields, projectOutlineFields)}
+        ${additions.map((role) => rows(Object.entries(role), roleOutlineFields)).join('')}
+        <button type="button" class="primary-button" data-use-outline>${t('填入招募表单', 'Fill recruitment form')}</button>`
+      : `<p>${t('没有可填入的内容。可编辑下方表单或调整需求笔记。', 'Nothing to fill. Edit the form below or adjust the notes.')}</p>`}
+      ${outlinePreview.skipped.length ? `<p class="work-note">${t('请核对未导入的行', 'Review lines that were not imported')} · ${outlinePreview.skipped.join(', ')}</p>` : ''}
+      ${conflictingDates ? `<p class="work-note">${t('请调整时间：项目结束须晚于开始，招募截止不能晚于项目结束。',
+        'End the project after its start. Close applications by the project end date.')}</p>` : ''}
+      ${additions.length < outlinePreview.roles.length ? `<p class="work-note">${t('最多可保留 50 个岗位。', 'Up to 50 roles can be included.')}</p>` : ''}`
+  }
+  return `<details class="work-panel" data-outline-panel ${outlineOpen ? 'open' : ''}>
+    <summary>${t('从需求笔记整理草稿', 'Start from project notes')}</summary>
+    <label class="field">${t('需求笔记', 'Project notes')}
+      <textarea data-outline-input maxlength="4000" rows="4" aria-describedby="outline-help">${escape(outlineText)}</textarea>
+    </label>
+    <p class="work-note" id="outline-help">${t('可粘贴一段项目简介，或逐行写“项目目标：…”“预期成果：…”。每个岗位以“岗位：…”开头，随后写名额、每周投入和职责。日期使用北京时间 YYYY-MM-DD HH:mm。已填字段会保留。',
+    'Paste a summary or use labeled lines such as “Project goal: …” and “Expected outcome: …”. Start each role with “Role: …”, then add places, weekly hours and responsibilities. Use China time in YYYY-MM-DD HH:mm format. Existing fields are kept.')}</p>
+    <button type="button" class="secondary-button" data-preview-outline>${t('整理并预览', 'Preview draft')}</button>
+    <div data-outline-preview aria-live="polite">${preview}</div>
+  </details>`
+}
+
 function projectForm() {
   if (project?.status === 'ended') return stateActions()
   const revision = project && project.status !== 'draft'
@@ -211,7 +261,7 @@ function projectForm() {
   const recorded = current && !choices.some((club) => club.id === current)
     ? [{ id: current, name: t(`现有归属 #${current}`, `Current affiliation #${current}`) }] : []
   const clubOptions = [...choices, ...recorded]
-  return `<form method="post" class="work-form" data-project-form>
+  return `${project ? '' : outlinePanel()}<form method="post" class="work-form" data-project-form>
     <fieldset ${saving ? 'disabled' : ''}>
       <section class="work-panel form-grid" data-project-fields>
         ${textInput('title', t('项目名称', 'Project name'), draft.title, 'required minlength="5" maxlength="60"', true)}
@@ -238,6 +288,11 @@ function projectForm() {
 }
 
 function storeDraft() {
+  const panel = root.querySelector('[data-outline-panel]')
+  if (panel) {
+    outlineOpen = panel.open
+    outlineText = panel.querySelector('[data-outline-input]').value
+  }
   const copy = root.querySelector('[data-copy-form]')
   if (copy) copyDates = Object.fromEntries(
     Array.from(copy.elements).filter((input) => input.name).map((input) => [input.name, input.value]),
@@ -247,11 +302,12 @@ function storeDraft() {
   for (const input of fields.querySelectorAll('[name]')) draft[input.name] = input.value
   roles = Array.from(root.querySelectorAll('[data-role]'), (group, index) => {
     const value = (name) => group.querySelector(`[name="${name}"]`).value
+    const number = (name) => value(name) === '' ? '' : Number(value(name))
     const flag = (name) => group.querySelector(`[name="${name}"]`)?.checked
     const original = roles[index]
     const tags = value('required_skills')
     return {
-      ...original, name: value('name'), capacity: Number(value('capacity')), min_hours: Number(value('min_hours')),
+      ...original, name: value('name'), capacity: number('capacity'), min_hours: number('min_hours'),
       accepts_beginners: flag('accepts_beginners'), is_open: flag('is_open') ?? original.is_open,
       prerequisites: value('prerequisites'), responsibilities: value('responsibilities'),
       required_skills: skillTags(tags, original.required_skills),
@@ -364,7 +420,12 @@ async function change(state) {
 useProject(null)
 bindSkillFields(root)
 setupPage(root, () => { storeDraft(); draw() })
-root.addEventListener('input', () => {
+root.addEventListener('input', (event) => {
+  if (event.target.hasAttribute('data-outline-input')) {
+    outlinePreview = null
+    root.querySelector('[data-outline-preview]').replaceChildren()
+    return
+  }
   dirty = true
   const publish = root.querySelector('[data-state="publish"]')
   if (publish) publish.disabled = true
@@ -376,7 +437,28 @@ root.addEventListener('submit', (event) => {
 root.addEventListener('click', (event) => {
   const button = event.target.closest('button')
   if (!button || saving) return
-  if (button.dataset.state) {
+  if (button.hasAttribute('data-preview-outline') && !project) {
+    storeDraft()
+    outlinePreview = parseProjectOutline(outlineText)
+    draw()
+    root.querySelector('[data-preview-outline]').focus()
+  } else if (button.hasAttribute('data-use-outline') && !project && outlinePreview) {
+    storeDraft()
+    const { fields, additions } = outlineChanges()
+    Object.assign(draft, Object.fromEntries(fields))
+    if (additions.length) {
+      if (canReplaceBlankRole()) roles = []
+      roles.push(...additions.map((role) => ({
+        ...blankRole(), capacity: '', min_hours: '', ...role, required_skills: skillTags(role.required_skills ?? ''),
+      })))
+    }
+    outlinePreview = null
+    outlineOpen = false
+    dirty = true
+    notice = { text: t('已填入表单。请核对并补齐招募条件后保存草稿。', 'Draft fields filled. Review and complete the form before saving.') }
+    draw()
+    root.querySelector('[data-project-fields] [name="title"]').focus()
+  } else if (button.dataset.state) {
     change(button.dataset.state)
   } else if (button.hasAttribute('data-add-role') || button.hasAttribute('data-remove-role')) {
     storeDraft()
