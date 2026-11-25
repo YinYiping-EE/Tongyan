@@ -107,6 +107,15 @@ def test_rule_matching_reproducible_and_excludes_unavailable_roles():
     remaining = request(student,"POST","/recommendations/rules",json=query)["items"]
     assert ideal["id"] not in {item["project_id"] for item in remaining}
 
+    project(owner,"other-"+direction,[learned])
+    request(student,"POST","/auth/logout",204)
+    student.cookies.clear()
+    preview = dict(query,skills=[learned],limit_directions=True)
+    request(student,"POST","/recommendations/preview",422,json=preview)
+    public = request(student,"POST","/recommendations/preview",json=dict(preview,weekly_hours=4))["items"]
+    assert [item["project_id"] for item in public] == [ideal["id"],almost["id"]]
+    assert public[1]["matched_skills"] == [learned] and public[1]["missing_skills"] == [missing]
+
 
 def test_coverage_uses_project_scoped_candidates_and_role_capacity():
     owner, a, b, mid, outsider = [account() for _ in range(5)]

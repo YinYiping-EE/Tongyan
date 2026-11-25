@@ -181,6 +181,8 @@ export function createTongyanClient(options: ClientOptions = {}) {
     matching: {
       recommend: (input:T.MatchInput={},signal?:AbortSignal) =>
         send<T.MatchResult>('POST','/recommendations/rules',input,signal),
+      preview: (input:T.MatchPreviewInput, signal?:AbortSignal) =>
+        send<T.MatchResult>('POST','/recommendations/preview',input,signal),
       coverage: (id:RecordId) => send<T.TeamCoverage>('GET',`/projects/${id}/coverage`),
     },
     clubs: {

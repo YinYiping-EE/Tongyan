@@ -229,7 +229,9 @@ export interface MatchInput {
   directions?: string[]
   weekly_hours?: number
   beginners?: boolean
+  limit_directions?: boolean
 }
+export interface MatchPreviewInput extends MatchInput { weekly_hours: number }
 export interface SourceArticle {
   id: number
   title: string

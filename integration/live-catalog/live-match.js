@@ -3,12 +3,20 @@ import { api, beijingDate, directions, drawPage, escape, isUnauthorized, pageLin
 import { bindSkillFields, skillField, skillTags } from './skill-tags.js'
 
 const root = document.querySelector('#work-root')
+const fromHome = new URLSearchParams(location.search).get('from') === 'home'
+const promptInput = new URLSearchParams(location.hash.slice(1))
+const promptHours = Number(promptInput.get('hours'))
 let state = 'loading'
 let busy = false
 let notice
 let profile
 let result
-let criteria = { skills: '', directions: [], hours: '', beginners: false }
+let criteria = fromHome ? {
+  skills: skillTags((promptInput.get('skills') ?? '').slice(0, 1000)).slice(0, 50).join(', '),
+  directions: (promptInput.get('directions') ?? '').split(',').filter((item) => Object.hasOwn(directions, item)),
+  hours: promptHours >= 0.5 && promptHours <= 40 ? String(promptHours) : '',
+  beginners: promptInput.get('beginners') === '1',
+} : { skills: '', directions: [], hours: '', beginners: false }
 
 const join = (items) => escape(items.join(' / '))
 const percent = (value) => Math.round(value * 100) + '%'
@@ -28,14 +36,19 @@ function criteriaForm() {
             <input type="number" name="hours" min="0.5" max="40" step="any" value="${escape(criteria.hours)}" required>
           </label>
         </div>
-        <fieldset><legend>${t('感兴趣的方向', 'Areas of interest')}</legend>
+        <fieldset><legend>${fromHome ? t('筛选项目方向', 'Filter by project focus') : t('感兴趣的方向', 'Areas of interest')}</legend>
           <div class="check-options">${choices().map(([key, names]) => `<label class="check-option">
             <input type="checkbox" name="directions" value="${escape(key)}" ${criteria.directions.includes(key) ? 'checked' : ''}>
             ${escape(t(...names))}</label>`).join('')}</div>
         </fieldset>
         <label class="check-option"><input type="checkbox" name="beginners" ${criteria.beginners ? 'checked' : ''}>
           ${t('只看接收新手的岗位', 'Beginners welcome only')}</label>
-        <div class="form-actions"><button type="submit" class="primary-button">${t('查看匹配项目', 'Find matches')}</button></div>
+        <div class="form-actions"><button type="submit" class="primary-button">${t('查看匹配项目', 'Find matches')}</button>
+          ${fromHome ? pageLink('projects.html', t('浏览项目库', 'Browse projects'), {
+            ...(criteria.directions.length === 1 ? { direction: criteria.directions[0] } : {}),
+            ...(criteria.hours ? { max_hours: criteria.hours } : {}),
+            ...(criteria.beginners ? { beginners: '1' } : {}),
+          }) : ''}</div>
       </fieldset>
     </form>
   </section>`
@@ -101,7 +114,11 @@ function store() {
 
 async function load() {
   try {
-    if (!await api.auth.restoreSession()) state = 'anonymous'
+    const account = await api.auth.restoreSession()
+    if (fromHome) {
+      state = 'ready'
+      if (!criteria.hours) notice = { text: t('填写每周可投入时间后即可查看匹配。', 'Enter your available hours per week to see matches.') }
+    } else if (!account) state = 'anonymous'
     else {
       profile = await api.profile.get()
       criteria = {
@@ -111,11 +128,12 @@ async function load() {
       state = 'ready'
     }
   } catch (error) {
-    state = isUnauthorized(error) ? 'anonymous' : 'failed'
+    state = fromHome ? 'ready' : isUnauthorized(error) ? 'anonymous' : 'failed'
     if (state === 'failed') notice = { text: t('暂时无法读取资料，请重试。', 'Could not load your profile. Try again.'), error: true }
   } finally {
     draw()
   }
+  if (fromHome && criteria.hours) match()
 }
 
 async function match() {
@@ -134,12 +152,14 @@ async function match() {
   result = undefined
   draw()
   try {
-    result = await api.matching.recommend({
+    const recommend = api.auth.account() ? api.matching.recommend : api.matching.preview
+    result = await recommend({
       skills, directions: criteria.directions, weekly_hours: Number(criteria.hours), beginners: criteria.beginners,
+      ...(fromHome ? { limit_directions: true } : {}),
     })
     notice = null
   } catch (error) {
-    if (isUnauthorized(error)) state = 'anonymous'
+    if (isUnauthorized(error) && !fromHome) state = 'anonymous'
     notice = { text: requestError(error, t('无法获取匹配结果，请重试。', 'Could not load matching results. Try again.')), error: true }
   } finally {
     busy = false

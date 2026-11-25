@@ -23,6 +23,13 @@ class MatchInput(Form):
     directions: list[Short] | None = Field(default=None,max_length=20)
     weekly_hours: float | None = Field(default=None,ge=.5,le=40)
     beginners: bool = False
+    limit_directions: bool = False
+
+
+class MatchPreviewInput(MatchInput):
+    skills: list[Short] = Field(default_factory=list, max_length=50)
+    directions: list[Short] = Field(default_factory=list, max_length=20)
+    weekly_hours: float = Field(ge=.5, le=40)
 
 
 def normalized(tags):
@@ -37,7 +44,15 @@ def recommend(data: MatchInput, user=Depends(identity), db: Session = Depends(db
     hours = data.weekly_hours if data.weekly_hours is not None else (profile.weekly_hours if profile else None)
     if hours is None:
         raise RecruitmentError(422,"AVAILABILITY_REQUIRED","请填写每周可投入时间")
+    return rank_roles(db, skills, directions, hours, data.beginners, data.limit_directions, user_id=user["id"])
 
+
+@router.post("/recommendations/preview")
+def preview(data: MatchPreviewInput, db: Session = Depends(db_session)):
+    return rank_roles(db, data.skills, data.directions, data.weekly_hours, data.beginners, data.limit_directions)
+
+
+def rank_roles(db, skills, directions, hours, beginners, limit_directions, *, user_id=None):
     matches = db.execute(text(f"""
         WITH candidates AS (
             SELECT p.id AS project_id,p.title,p.direction,p.deadline,p.recruitment_revision,
@@ -62,7 +77,9 @@ def recommend(data: MatchInput, user=Depends(identity), db: Session = Depends(db
             ) tags
             WHERE p.status='published' AND p.hidden_at IS NULL AND p.deadline>statement_timestamp()
                 AND r.is_open AND r.remaining_capacity>0 AND r.min_hours<=:hours
-                AND (NOT :beginners OR r.accepts_beginners) AND p.owner_id<>:user
+                AND (NOT :beginners OR r.accepts_beginners) AND p.owner_id IS DISTINCT FROM :user
+                AND (NOT :limit_directions OR cardinality(CAST(:directions AS text[]))=0
+                     OR lower(trim(p.direction))=ANY(CAST(:directions AS text[])))
                 AND NOT EXISTS (SELECT 1 FROM memberships m WHERE m.project_id=p.id AND m.user_id=:user
                                 AND m.left_at IS NULL)
                 AND NOT EXISTS (
@@ -82,7 +99,7 @@ def recommend(data: MatchInput, user=Depends(identity), db: Session = Depends(db
             missing_skills,coverage,direction_overlap,score FROM ranked WHERE place=1
         ORDER BY score DESC,terms_updated_at DESC NULLS LAST,project_id ASC LIMIT 3
     """), dict(directions=sorted(normalized(directions)),skills=sorted(normalized(skills)),hours=hours,
-               beginners=data.beginners,user=user["id"])).mappings()
+               beginners=beginners,limit_directions=limit_directions,user=user_id)).mappings()
     items = [dict(match) for match in matches]
     by_direction = preparation_articles(db,{item["direction"] for item in items}) if items else {}
     for item in items:

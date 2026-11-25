@@ -1,6 +1,7 @@
 import { api, beijingDate, directions, escape, isUnauthorized, linkTo, pageLink,
   projectCategories, projectStatus, readId, t } from './live-ui.js'
 import { guideTopics } from './guide-content.js'
+import { mentionedSkills } from './skill-tags.js'
 
 const directionLabel = (value) => Object.hasOwn(directions, value) ? t(...directions[value]) : value
 const coverImages = {
@@ -187,8 +188,11 @@ document.addEventListener('tongyan:find-projects', (event) => {
   event.preventDefault()
   const question = event.detail.normalize('NFKC')
   const criteria = {}
+  const skills = mentionedSkills(question)
+  const weekly = /每周|每星期|一周|\/\s*周|\b(?:per week|a week|weekly)\b|\/\s*(?:week|wk)\b/i.test(question)
+  const otherPeriod = /每天|每日|每月|\/\s*[天日月]|\b(?:per day|a day|daily|per month|a month|monthly)\b/i.test(question)
   const hours = question.match(/(?:\d+(?:\.\d+)?\s*[-–~至到]\s*)?(-?\d+(?:\.\d+)?)\s*(?:个)?\s*(?:小时|hours?\b|hrs?\b|h\b)/i)
-  if (hours) {
+  if (hours && (!skills.length || (weekly && !otherPeriod))) {
     const value = Number(hours[1])
     if (value < 0.5 || value > 40) {
       notify(t('每周投入时间请输入 0.5 到 40 小时。', 'Enter between 0.5 and 40 hours per week.'))
@@ -201,6 +205,13 @@ document.addEventListener('tongyan:find-projects', (event) => {
   if (focuses.length === 1) criteria.direction = focuses[0]
   if (/新手|零基础|\bbeginner\b|\bno experience\b/i.test(question)
     && !/不是新手|不限新手|不接收新手|\bnot a beginner\b/i.test(question)) criteria.beginners = '1'
+  if (skills.length) {
+    const input = new URLSearchParams({ skills: skills.join(','), directions: focuses.join(',') })
+    if (criteria.max_hours) input.set('hours', criteria.max_hours)
+    if (criteria.beginners) input.set('beginners', criteria.beginners)
+    location.assign(linkTo('match.html', { from: 'home' }) + '#' + input)
+    return
+  }
   if (!Object.keys(criteria).length) criteria.q = question.slice(0, 100)
   location.assign(linkTo('projects.html', criteria))
 })
