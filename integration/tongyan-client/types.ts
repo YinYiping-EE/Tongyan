@@ -285,6 +285,7 @@ export interface MatchResult {
 }
 export interface TeamCoverage {
   method: string
+  model_available?: boolean
   project_id: number
   recruitment_revision: number
   required_skills: string[]
@@ -307,6 +308,16 @@ export interface TeamCoverage {
       skills: string[]
       application_status: 'pending_review' | 'awaiting_confirmation'
     }[]
+  }[]
+}
+export interface TeamCoverageExplanation {
+  coverage: TeamCoverage
+  changed: boolean
+  explanations: {
+    group_index: number
+    highlights: {application_id:number; skill:string; unique_to_candidate:boolean; check:'sample'|'experience'}[]
+    next_gap: string | null
+    role_ids: number[]
   }[]
 }
 

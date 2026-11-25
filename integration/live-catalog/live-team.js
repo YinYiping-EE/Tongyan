@@ -19,6 +19,7 @@ let saving = false
 let notice
 let applications = []
 let coverage
+const coverageInsight = { loading: false, items: [], message: '' }
 const reasons = new Map()
 
 function applicationCard(item) {
@@ -55,7 +56,7 @@ function teamBody() {
     ${Object.entries(tabs).filter(([key]) => key !== 'coverage' || owner).map(([key, label]) => `<a href="${escape(linkTo('team.html', { project: projectId, view: key }))}"
       ${view === key ? 'aria-current="page"' : ''}>${t(...label)}</a>`).join('')}
   </nav>`
-  if (view === 'coverage') return navigation + (owner ? renderCoverage(coverage)
+  if (view === 'coverage') return navigation + (owner ? renderCoverage(coverage, coverageInsight)
     : `<p class="work-note">${t('仅项目负责人可查看技能覆盖和候选组合。', 'Only the project owner can view skill coverage and candidate groups.')}</p>`)
   if (view !== 'members') return navigation + collaboration.render(team, member, owner, saving)
   const ordered = [...applications].sort((left, right) =>
@@ -134,6 +135,46 @@ async function load() {
       const linkedRecord = document.getElementById(location.hash.slice(1))
       linkedRecord?.focus({ preventScroll: true })
       linkedRecord?.scrollIntoView({ block: 'center' })
+    }
+  }
+}
+
+async function requestCoverageExplanation() {
+  if (coverageInsight.loading || !owner || !coverage?.model_available) return
+  const focusButton = () => root.querySelector('[data-explain-coverage]')
+  const failure = t('暂时无法生成互补说明，可继续查看候选组合。', 'The AI explanation is unavailable. You can still review the groups.')
+  coverageInsight.loading = true
+  coverageInsight.message = ''
+  draw()
+  focusButton()?.focus({ preventScroll: true })
+  try {
+    const result = await api.matching.explainCoverage(projectId, AbortSignal.timeout(10000))
+    coverage = result.coverage
+    coverageInsight.items = result.explanations
+    if (result.changed) {
+      coverageInsight.message = t('团队或申请状态已更新，已刷新组合。', 'Team or application status changed. The groups have been refreshed.')
+    } else if (!result.explanations.length) {
+      coverageInsight.message = failure
+    } else {
+      coverageInsight.message = t('互补说明已更新。', 'Explanations updated.')
+    }
+  } catch (error) {
+    coverageInsight.items = []
+    if (isUnauthorized(error) || error.code === 'TEAM_NOT_FOUND' || error.code === 'OWNER_REQUIRED') {
+      team = null
+      project = null
+    }
+    coverageInsight.message = failure
+  } finally {
+    const focused = document.activeElement === focusButton()
+    coverageInsight.loading = false
+    draw()
+    if (focused) {
+      const target = focusButton() ?? root.querySelector('#coverage-groups')
+      if (target) {
+        if (!target.matches('button')) target.tabIndex = -1
+        target.focus({ preventScroll: true })
+      }
     }
   }
 }
@@ -232,6 +273,7 @@ async function updateTeam(action, data) {
 
 setupPage(root, () => { storeReasons(); collaboration.saveDraft(root); draw() })
 root.addEventListener('click', (event) => {
+  if (event.target.closest('[data-explain-coverage]')) requestCoverageExplanation()
   const invite = event.target.closest('[data-invite]')
   if (invite) review(Number(invite.dataset.invite), true)
   const remove = event.target.closest('[data-remove-member]')
