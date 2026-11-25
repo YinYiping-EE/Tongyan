@@ -80,6 +80,11 @@ export interface ProjectInput extends ProjectDates {
   expected_output: string
   roles: RoleInput[]
 }
+export interface ProjectOutline {
+  fields: Partial<Pick<ProjectInput, 'title' | 'summary' | 'goal' | 'expected_output'>>
+  roles: (Pick<RoleInput, 'name'> & Partial<Pick<RoleInput, 'prerequisites' | 'responsibilities' | 'required_skills'>>)[]
+  stages: {title:string; deliverable:string}[]
+}
 export interface RecruitmentRevisionInput extends Omit<ProjectInput,'roles'> {
   revision: number
   roles: ManagedRoleInput[]

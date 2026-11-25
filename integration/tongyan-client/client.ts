@@ -120,6 +120,9 @@ export function createTongyanClient(options: ClientOptions = {}) {
         send<T.Page<T.Project>>('GET',withQuery('/projects',filters),undefined,signal),
       details: (id:RecordId) => send<T.Project>('GET',`/projects/${id}`),
       mine: () => send<T.Project[]>('GET','/projects/mine'),
+      outlineAvailable: () => send<{available:boolean}>('GET','/project-outline/capabilities'),
+      generateOutline: (notes:string, declaredRoles:string[], signal?:AbortSignal) =>
+        send<T.ProjectOutline>('POST','/project-outline',{notes,declared_roles:declaredRoles},signal),
       create: (project:T.ProjectInput) => send<T.Project>('POST','/projects',project),
       editDraft: (id:RecordId,project:T.ProjectInput) => send<T.Project>('PUT',`/projects/${id}`,project),
       publish: (id:RecordId) => send<T.ProjectState>('POST',`/projects/${id}/publish`),

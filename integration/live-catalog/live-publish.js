@@ -25,6 +25,9 @@ let copyDates = {}
 let outlineText = ''
 let outlineOpen = false
 let outlinePreview
+let outlineAvailable = false
+let outlineController
+let outlineError
 
 function blankRole() {
   return { name: '', capacity: 1, min_hours: 4, accepts_beginners: false, prerequisites: '',
@@ -218,29 +221,50 @@ function canReplaceBlankRole() {
 function outlineChanges() {
   const fields = Object.entries(outlinePreview.fields).filter(([key]) => !draft[key].trim())
   const slots = canReplaceBlankRole() ? 50 : 50 - roles.length
-  return { fields, additions: outlinePreview.roles.slice(0, slots) }
+  const existingNames = new Set(roles.map((role) => role.name.trim().toLowerCase()))
+  const newRoles = outlinePreview.ai
+    ? outlinePreview.roles.filter((role) => !existingNames.has(role.name.trim().toLowerCase()))
+    : outlinePreview.roles
+  return { fields, additions: newRoles.slice(0, slots), limited: newRoles.length > slots }
 }
 
 function outlinePanel() {
   let preview = ''
   if (outlinePreview) {
-    const { fields, additions } = outlineChanges()
+    const { fields, additions, limited } = outlineChanges()
     const rows = (values, labels) => values.length ? `<dl class="article-provenance">${values.map(([key, value]) =>
-      `<dt>${t(...labels[key])}</dt><dd>${escape(Object.hasOwn(dateFields, key) ? beijingDate(value + ':00+08:00') : value)}</dd>`).join('')}</dl>` : ''
+      `<dt>${t(...labels[key])}</dt><dd>${escape(Object.hasOwn(dateFields, key) ? beijingDate(value + ':00+08:00') : value).replaceAll('\n', '<br>')}</dd>`).join('')}</dl>` : ''
+    const roleRows = (role) => Object.keys(roleOutlineFields).filter((key) => Object.hasOwn(role, key)).map((key) => [key, role[key]])
     const changed = fields.length || additions.length
     const schedule = { ...draft, ...Object.fromEntries(fields) }
     const conflictingDates = schedule.ends_at && (
       (schedule.starts_at && schedule.starts_at >= schedule.ends_at) || (schedule.deadline && schedule.deadline > schedule.ends_at))
-    preview = `<h3>${t('准备填入的内容', 'Fields ready to fill')}</h3>
+    const dateConflict = Object.keys(dateFields).some((field) =>
+      draft[field] && outlinePreview.fields[field] && draft[field] !== outlinePreview.fields[field])
+    const missing = Object.keys(dateFields).filter((field) => !schedule[field]).map((field) => t(...dateFields[field]))
+    const incompleteRoles = additions.filter((role) => !role.capacity || !role.min_hours).map((role) => escape(role.name))
+    const outcomesInPreview = outlinePreview.stagesInOutcomes && fields.some(([key]) => key === 'expected_output')
+    preview = `<h3>${outlinePreview.ai ? t('AI 生成的需求草稿', 'AI-generated project draft')
+      : t('准备填入的内容', 'Fields ready to fill')}</h3>
       ${changed ? `${rows(fields, projectOutlineFields)}
-        ${additions.map((role) => rows(Object.entries(role), roleOutlineFields)).join('')}
+        ${additions.map((role) => rows(roleRows(role), roleOutlineFields)).join('')}
         <button type="button" class="primary-button" data-use-outline>${t('填入招募表单', 'Fill recruitment form')}</button>`
       : `<p>${t('没有可填入的内容。可编辑下方表单或调整需求笔记。', 'Nothing to fill. Edit the form below or adjust the notes.')}</p>`}
+      ${outlinePreview.stages?.length && !outcomesInPreview ? `<h4>${t('阶段产出建议', 'Suggested stage deliverables')}</h4>
+        <ul class="plain-list">${outlinePreview.stages.map((stage) => `<li><strong>${escape(stage.title)}</strong> · ${escape(stage.deliverable)}</li>`).join('')}</ul>` : ''}
+      ${outlinePreview.ai && missing.length ? `<p class="work-note">${t('请填写时间', 'Dates to enter')} · ${missing.join(t('、', ', '))}</p>` : ''}
+      ${outlinePreview.ai && incompleteRoles.length ? `<p class="work-note">${t('请补齐名额或每周投入', 'Enter places or weekly hours for')}
+        · ${incompleteRoles.join(t('、', ', '))}</p>` : ''}
       ${outlinePreview.skipped.length ? `<p class="work-note">${t('请核对未导入的行', 'Review lines that were not imported')} · ${outlinePreview.skipped.join(', ')}</p>` : ''}
+      ${dateConflict ? `<p class="work-note">${t('笔记日期与表单日期有出入，填入时使用表单日期。',
+        'Some dates differ. The dates already in your form will be kept.')}</p>` : ''}
       ${conflictingDates ? `<p class="work-note">${t('请调整时间：项目结束须晚于开始，招募截止不能晚于项目结束。',
         'End the project after its start. Close applications by the project end date.')}</p>` : ''}
-      ${additions.length < outlinePreview.roles.length ? `<p class="work-note">${t('最多可保留 50 个岗位。', 'Up to 50 roles can be included.')}</p>` : ''}`
+      ${limited ? `<p class="work-note">${t('最多可保留 50 个岗位。', 'Up to 50 roles can be included.')}</p>` : ''}`
   }
+  const status = outlineController ? t('正在梳理需求…', 'Preparing the draft…')
+    : outlineError === 'short' ? t('请至少输入 12 个字符的需求笔记。', 'Enter at least 12 characters in the notes.')
+      : outlineError ? t('AI 暂时无法生成草稿，可重试或直接整理笔记。', 'AI drafting is unavailable. Try again or preview the notes.') : ''
   return `<details class="work-panel" data-outline-panel ${outlineOpen ? 'open' : ''}>
     <summary>${t('从需求笔记整理草稿', 'Start from project notes')}</summary>
     <label class="field">${t('需求笔记', 'Project notes')}
@@ -248,9 +272,79 @@ function outlinePanel() {
     </label>
     <p class="work-note" id="outline-help">${t('可粘贴一段项目简介，或逐行写“项目目标：…”“预期成果：…”。每个岗位以“岗位：…”开头，随后写名额、每周投入和职责。日期使用北京时间 YYYY-MM-DD HH:mm。已填字段会保留。',
     'Paste a summary or use labeled lines such as “Project goal: …” and “Expected outcome: …”. Start each role with “Role: …”, then add places, weekly hours and responsibilities. Use China time in YYYY-MM-DD HH:mm format. Existing fields are kept.')}</p>
-    <button type="button" class="secondary-button" data-preview-outline>${t('整理并预览', 'Preview draft')}</button>
-    <div data-outline-preview aria-live="polite">${preview}</div>
+    <div class="work-shortcuts">
+      <button type="button" class="secondary-button" data-preview-outline>${t('整理并预览', 'Preview notes')}</button>
+      ${outlineAvailable ? `<button type="button" class="secondary-button" data-ai-outline
+        aria-disabled="${Boolean(outlineController)}">${t('用 AI 梳理需求', 'Draft with AI')}</button>` : ''}
+    </div>
+    <div data-outline-preview aria-live="polite">${status ? `<p class="work-note">${status}</p>` : ''}${preview}</div>
   </details>`
+}
+
+function mergeAiOutline(local, generated, notes) {
+  const authored = { ...local.fields }
+  if (Object.keys(authored).length === 1 && authored.summary === notes.trim() && generated.fields.summary) {
+    delete authored.summary
+  }
+  const fields = { ...generated.fields, ...authored }
+  let stagesInOutcomes = false
+  if (generated.stages.length) {
+    const outcomes = generated.stages.map(({ title, deliverable }) => `${title} · ${deliverable}`).join('\n')
+    const combined = [fields.expected_output, outcomes].filter(Boolean).join('\n')
+    if (combined.length <= 2000) {
+      fields.expected_output = combined
+      stagesInOutcomes = true
+    }
+  }
+  const generatedRoles = generated.roles.map(({ required_skills, ...role }) => ({
+    ...role, ...(required_skills?.length ? { required_skills: required_skills.join(', ') } : {}),
+  }))
+  const byName = new Map(generatedRoles.map((role) => [role.name, role]))
+  const suggestedRoles = local.roles.length
+    ? local.roles.map((role) => ({ ...byName.get(role.name), ...role }))
+    : generatedRoles
+  return { ...local, fields, roles: suggestedRoles, stages: generated.stages, stagesInOutcomes, ai: true }
+}
+
+function cancelOutlineRequest() {
+  outlineController?.abort()
+  outlineController = undefined
+  outlineError = undefined
+}
+
+async function generateOutline() {
+  if (outlineController) return
+  storeDraft()
+  const notes = outlineText.trim()
+  if (notes.length < 12) {
+    outlineError = 'short'
+    draw()
+    root.querySelector('[data-outline-input]').focus()
+    return
+  }
+  const local = parseProjectOutline(notes)
+  const controller = new AbortController()
+  outlineController = controller
+  outlineError = undefined
+  outlinePreview = undefined
+  draw()
+  root.querySelector('[data-ai-outline]').focus({ preventScroll: true })
+  const timeout = setTimeout(() => controller.abort(), 10000)
+  try {
+    const generated = await api.projects.generateOutline(notes, local.roles.slice(0, 8).map((role) => role.name), controller.signal)
+    if (outlineController === controller) outlinePreview = mergeAiOutline(local, generated, notes)
+  } catch {
+    if (outlineController === controller) outlineError = 'unavailable'
+  } finally {
+    clearTimeout(timeout)
+    if (outlineController === controller) {
+      const focused = document.activeElement?.matches('[data-ai-outline]')
+      storeDraft()
+      outlineController = undefined
+      draw()
+      if (focused) (root.querySelector('[data-use-outline]') ?? root.querySelector('[data-ai-outline]'))?.focus({ preventScroll: true })
+    }
+  }
 }
 
 function projectForm() {
@@ -335,8 +429,14 @@ function draw() {
 async function load() {
   try {
     if (!await api.auth.restoreSession()) return
-    managedClubs = (await api.clubs.mine()).items
     const viewingRecords = view === 'history' || view === 'events'
+    const fresh = requestedId === null && !viewingRecords && view !== 'copy'
+    const [clubs, capability] = await Promise.all([
+      api.clubs.mine(),
+      fresh ? api.projects.outlineAvailable().catch(() => ({ available: false })) : { available: false },
+    ])
+    managedClubs = clubs.items
+    outlineAvailable = capability.available
     if (requestedId !== null || viewingRecords || view === 'copy') {
       const own = (await api.projects.mine()).find((item) => item.id === projectId && (viewingRecords || !item.hidden_at))
       unavailable = !own
@@ -376,6 +476,7 @@ async function change(state) {
   if (saving || !api.auth.account() || (state === 'publish' && dirty)) return
   if (state === 'ended' && !window.confirm(t('结束后无法恢复招募。确定结束？', 'Recruitment cannot resume after it ends. Continue?'))) return
   storeDraft()
+  cancelOutlineRequest()
   saving = true
   notice = null
   draw()
@@ -422,7 +523,9 @@ bindSkillFields(root)
 setupPage(root, () => { storeDraft(); draw() })
 root.addEventListener('input', (event) => {
   if (event.target.hasAttribute('data-outline-input')) {
+    cancelOutlineRequest()
     outlinePreview = null
+    root.querySelector('[data-ai-outline]')?.setAttribute('aria-disabled', 'false')
     root.querySelector('[data-outline-preview]').replaceChildren()
     return
   }
@@ -437,7 +540,10 @@ root.addEventListener('submit', (event) => {
 root.addEventListener('click', (event) => {
   const button = event.target.closest('button')
   if (!button || saving) return
-  if (button.hasAttribute('data-preview-outline') && !project) {
+  if (button.hasAttribute('data-ai-outline') && !project) {
+    generateOutline()
+  } else if (button.hasAttribute('data-preview-outline') && !project) {
+    cancelOutlineRequest()
     storeDraft()
     outlinePreview = parseProjectOutline(outlineText)
     draw()
