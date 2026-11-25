@@ -182,7 +182,8 @@ async function updateTeam(action, data) {
     : t('移除后该成员将失去团队访问权限。确认移除？', 'This member will lose access to the team. Remove them?'))) return
   collaboration.saveDraft(root)
   saving = true
-  notice = null
+  const generating = action === 'suggest-tasks'
+  notice = generating ? { text: t('正在生成任务草稿…', 'Generating task drafts…') } : null
   draw()
   try {
     if (action === 'leave') {
@@ -200,7 +201,8 @@ async function updateTeam(action, data) {
         location.assign(linkTo('team.html', { project: projectId, view, ...next }))
         return
       }
-      notice = { text: t('已保存。', 'Saved.') }
+      notice = { text: generating ? t('草稿已生成，请核对并勾选要保存的任务。', 'Drafts are ready. Review and select tasks to save.')
+        : t('已保存。', 'Saved.') }
     }
   } catch (error) {
     if (isUnauthorized(error) || error.code === 'TEAM_NOT_FOUND') {
@@ -216,7 +218,9 @@ async function updateTeam(action, data) {
         notice = { text: t('暂时无法刷新记录，请稍后重试。', 'Could not refresh the record. Try again.'), error: true }
       }
     } else {
-      const fallback = t('操作未完成，请核对输入后重试。', 'Could not save. Check your entries and try again.')
+      const fallback = generating ? t('暂时无法生成草稿，请重试或使用批量新建。',
+        'Could not generate drafts. Try again or create tasks in bulk.')
+        : t('操作未完成，请核对输入后重试。', 'Could not save. Check your entries and try again.')
       notice = { text: requestError(error, fallback), error: true }
     }
   } finally {

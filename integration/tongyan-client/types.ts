@@ -192,6 +192,10 @@ export interface BatchTaskInput extends TaskInput {
   draft_id: number
   draft_prerequisites: number[]
 }
+export interface TaskSuggestion extends Omit<BatchTaskInput, 'assignee_membership_id' | 'deadline'> {
+  assignee_membership_id: number | null
+  deadline: string | null
+}
 export interface TaskSnapshot extends Omit<Required<TaskInput>,'assignee_membership_id'> {
   id: number
   project_id: number

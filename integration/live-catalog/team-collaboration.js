@@ -24,6 +24,8 @@ const starterTasks = [
   ['复核并归档成果', 'Review and archive the result'],
 ]
 
+const chinaMinute = (date) => date ? new Date(Date.parse(date) + 8 * 3600000).toISOString().slice(0, 16) : ''
+
 function form(label, action, fields, saving, version, canSubmit = true) {
   return `<form data-collab="${action}" method="post" class="work-form">
     <fieldset ${saving ? 'disabled' : ''}>
@@ -55,13 +57,17 @@ export function createCollaboration(projectId, view, params) {
   let resources = []
   let history = []
   let batchRequestId
+  let aiAvailable = false
+  let aiDrafts
   const draft = new Map()
   const link = (text, options = {}, style) => pageLink('team.html', text, { project: projectId, view, ...options }, style)
   const listTasks = () => api.tasks.list(projectId)
 
   async function load() {
     if (view === 'tasks') {
-      tasks = (await listTasks()).items
+      const board = await listTasks()
+      tasks = board.items
+      aiAvailable = Boolean(board.model_available)
       tasksById = new Map(tasks.map((item) => [item.id, item]))
       history = tasksById.has(taskId) ? (await api.tasks.history(taskId)).items : []
     }
@@ -88,8 +94,7 @@ export function createCollaboration(projectId, view, params) {
   }
 
   function taskEditor(item, team, saving) {
-    const deadline = item?.deadline
-      ? new Date(Date.parse(item.deadline) + 8 * 3600000).toISOString().slice(0, 16) : ''
+    const deadline = chinaMinute(item?.deadline)
     const assignee = value('task', 'assignee', item?.assignee_membership_id)
     const selected = draft.has('task') ? draft.get('task').getAll('prerequisite') : (item?.prerequisite_ids ?? []).map(String)
     const editor = `
@@ -136,7 +141,8 @@ export function createCollaboration(projectId, view, params) {
 
   function board(owner) {
     return `<div class="work-shortcuts">${owner ? link(t('新建任务', 'New task'), { task: 'new' }, 'primary-button')
-      + link(t('批量新建', 'Create tasks in bulk'), { task: 'batch' }) : ''}</div>
+      + link(t('批量新建', 'Create tasks in bulk'), { task: 'batch' })
+      + (aiAvailable ? link(t('AI 任务草稿', 'AI task drafts'), { task: 'ai' }) : '') : ''}</div>
       ${taskRisks()}
       <div class="task-board" style="grid-template-columns:repeat(auto-fit,minmax(min(100%, 13rem),1fr))">
         ${Object.entries(taskStates).map(([state, label]) => {
@@ -154,37 +160,55 @@ export function createCollaboration(projectId, view, params) {
   function taskBatch(team, saving) {
     const stored = draft.get('batch')
     const draftLabel = (id) => t(`草稿 ${id}`, `Draft ${id}`)
-    const fields = starterTasks.map((label, index) => {
-      const id = index + 1
-      const checked = !stored || stored.getAll('included').includes(String(id))
+    const suggestions = aiDrafts ?? starterTasks.map((label, index) => ({ draft_id: index + 1, title: t(...label) }))
+    const fields = suggestions.map((item, index) => {
+      const id = item.draft_id
+      const checked = stored ? stored.getAll('included').includes(String(id)) : !aiDrafts
       const field = (name, fallback) => value('batch', `${name}-${id}`, fallback)
+      const selectedDeps = stored?.getAll(`depends-${id}`) ?? (item.draft_prerequisites ?? []).map(String)
       return `<section class="work-panel wide">
         <h3>${draftLabel(id)}</h3>
         <label class="check-option"><input type="checkbox" name="included" value="${id}" ${checked ? 'checked' : ''}>
           ${t('保存这项任务', 'Save this task')}</label>
         <fieldset class="form-grid" data-batch-fields ${checked ? '' : 'disabled'}>
-          ${input(`title-${id}`, t('任务名称', 'Task name'), field('title', t(...label)), 'minlength="2" maxlength="60"')}
-          ${area(`deliverable-${id}`, t('交付成果', 'Deliverable'), field('deliverable'))}
-          ${area(`criteria-${id}`, t('验收标准', 'Acceptance criteria'), field('criteria'))}
-          ${input(`deadline-${id}`, t('截止（北京时间）', 'Deadline (China time)'), field('deadline'), 'type="datetime-local"')}
+          ${input(`title-${id}`, t('任务名称', 'Task name'), field('title', item.title), 'minlength="2" maxlength="60"')}
+          ${area(`deliverable-${id}`, t('交付成果', 'Deliverable'), field('deliverable', item.deliverable))}
+          ${area(`criteria-${id}`, t('验收标准', 'Acceptance criteria'), field('criteria', item.criteria))}
+          ${input(`deadline-${id}`, t('截止（北京时间）', 'Deadline (China time)'),
+            field('deadline', chinaMinute(item.deadline)), 'type="datetime-local"')}
           <label class="field">${t('责任人', 'Assignee')}
             <select required name="assignee-${id}"><option value="">${t('选择成员', 'Choose a member')}</option>
-              ${team.members.map((member) => `<option value="${member.id}" ${field('assignee') === String(member.id) ? 'selected' : ''}>${escape(member.display_name)}</option>`).join('')}
+              ${team.members.map((member) => `<option value="${member.id}" ${String(field('assignee', item.assignee_membership_id)) === String(member.id) ? 'selected' : ''}>${escape(member.display_name)}</option>`).join('')}
             </select></label>
           ${index ? `<label class="field wide">${t('本批前置任务（可多选）', 'Prerequisites from this batch (multiple allowed)')}
             <select name="depends-${id}" multiple size="${index + 1}">
-              ${starterTasks.slice(0, index).map((_, i) => `<option value="${i + 1}" ${stored?.getAll(`depends-${id}`).includes(String(i + 1)) ? 'selected' : ''}>${draftLabel(i + 1)}</option>`).join('')}
+              ${suggestions.slice(0, index).map((earlier) => `<option value="${earlier.draft_id}"
+                ${selectedDeps.includes(String(earlier.draft_id)) ? 'selected' : ''}>${draftLabel(earlier.draft_id)}</option>`).join('')}
             </select></label>` : ''}
         </fieldset>
       </section>`
     }).join('')
-    return `<h2>${t('批量新建任务', 'Create tasks in bulk')}</h2>
+    return `<h2>${aiDrafts ? t('AI 生成的任务草稿', 'AI-generated task drafts') : t('批量新建任务', 'Create tasks in bulk')}</h2>
       <p class="work-note">${t('编辑并勾选要加入看板的任务。需要的前置任务也要勾选。', 'Edit and select the tasks to add. Select any prerequisites they depend on.')}</p>
       ${form(t('确认保存所选任务', 'Save selected tasks'), 'batch', fields, saving,
-        undefined, !stored || stored.getAll('included').length > 0)}
+        undefined, stored ? stored.getAll('included').length > 0 : !aiDrafts)}
       ${link(t('返回看板', 'Back to task board'))}`
   }
 
+  function taskPlanning(team, saving) {
+    if (aiDrafts) return taskBatch(team, saving)
+    return `<section class="work-panel">
+      <h2>${t('AI 任务草稿', 'AI task drafts')}</h2>
+      ${aiAvailable ? form(t('生成任务草稿', 'Generate drafts'), 'suggest-tasks', `<label class="field wide">
+        ${t('本阶段目标或交付成果', 'Goal or deliverable for this stage')}
+        <textarea name="stage_goal" minlength="2" maxlength="500" required>${escape(value('suggest-tasks', 'stage_goal'))}</textarea>
+        <span class="work-note">${t('AI 根据项目目标、阶段成果和团队岗位生成可编辑草稿。',
+          'AI uses the project goal, stage deliverable and team roles to suggest editable tasks.')}</span>
+      </label>`, saving) : `<p>${t('AI 草稿暂不可用。', 'AI drafts are currently unavailable.')}</p>`}
+      <div class="work-shortcuts">${link(t('批量新建', 'Create tasks in bulk'), { task: 'batch' })}
+      ${link(t('返回看板', 'Back to task board'))}</div>
+    </section>`
+  }
   function taskDetail(item, team, member, owner, saving) {
     const assigned = team.members.find((entry) => entry.id === item.assignee_membership_id)
     const assigneeName = item.assignee_name ?? assigned?.display_name ?? t('未分配', 'Unassigned')
@@ -268,6 +292,7 @@ export function createCollaboration(projectId, view, params) {
     if (view === 'resources') return resourcePanel(member, owner, saving)
     if (params.get('task') === 'new' && owner) return taskEditor(null, team, saving) + link(t('返回看板', 'Back to task board'))
     if (params.get('task') === 'batch' && owner) return taskBatch(team, saving)
+    if (params.get('task') === 'ai' && owner) return taskPlanning(team, saving)
     const item = tasksById.get(taskId)
     return item ? taskDetail(item, team, member, owner, saving) : board(owner)
   }
@@ -275,7 +300,11 @@ export function createCollaboration(projectId, view, params) {
   async function submit(action, data) {
     const value = (name) => data.get(name)?.trim() ?? ''
     const version = Number(data.get('version'))
-    if (action === 'batch') {
+    if (action === 'suggest-tasks') {
+      aiDrafts = (await api.tasks.suggest(projectId, value('stage_goal'), AbortSignal.timeout(10000))).items
+      draft.delete('batch')
+      return null
+    } else if (action === 'batch') {
       const selected = data.getAll('included').map(Number)
       if (!selected.length) throw new Error(t('请至少选择一项任务。', 'Select at least one task.'))
       const payload = selected.map((id) => ({
@@ -290,8 +319,7 @@ export function createCollaboration(projectId, view, params) {
     } else if (action === 'task') {
       const previous = tasksById.get(taskId)
       const minute = value('deadline')
-      const oldMinute = previous
-        ? new Date(Date.parse(previous.deadline) + 8 * 3600000).toISOString().slice(0, 16) : ''
+      const oldMinute = chinaMinute(previous?.deadline)
       const payload = {
         title: value('title'), deliverable: value('deliverable'), criteria: value('criteria'),
         deadline: minute === oldMinute && previous ? previous.deadline : minute + ':00+08:00',

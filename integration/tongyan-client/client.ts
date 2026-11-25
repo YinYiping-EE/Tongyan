@@ -159,11 +159,14 @@ export function createTongyanClient(options: ClientOptions = {}) {
         send<{membership_id:number;status:'ended'}>('POST',`/projects/${id}/team/members/${membershipId}/remove`),
     },
     tasks: {
-      list: (projectId:RecordId) => send<T.ItemList<T.TeamTask>>('GET',`/projects/${projectId}/tasks`),
+      list: (projectId:RecordId) =>
+        send<T.ItemList<T.TeamTask> & {model_available?:true}>('GET',`/projects/${projectId}/tasks`),
       history: (id:RecordId) => send<T.ItemList<T.TaskEvent>>('GET',`/tasks/${id}/history`),
       create: (projectId:RecordId,task:T.TaskInput) => send<T.TeamTask>('POST',`/projects/${projectId}/tasks`,task),
       createBatch: (projectId:RecordId,requestId:string,tasks:T.BatchTaskInput[]) =>
         send<{task_ids:number[]}>('POST',`/projects/${projectId}/tasks/batch`,{ request_id:requestId, tasks }),
+      suggest: (projectId:RecordId,stageGoal:string,signal?:AbortSignal) =>
+        send<T.ItemList<T.TaskSuggestion>>('POST',`/projects/${projectId}/tasks/suggest`,{stage_goal:stageGoal},signal),
       edit: (id:RecordId,task:T.TaskInput & {version:number}) => send<T.TeamTask>('PUT',`/tasks/${id}`,task),
       start: (id:RecordId,version:number) => send<T.TeamTask>('POST',`/tasks/${id}/start`,{version}),
       submit: (id:RecordId,version:number,output_url:string) =>
