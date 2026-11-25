@@ -48,6 +48,38 @@ def save_profile(data: Profile, user=Depends(identity), db: Session = Depends(db
     return dict(profile)
 
 
+@router.get("/action-items")
+def action_items(user=Depends(identity), db: Session = Depends(db_session)):
+    actor = {"user_id": user["id"]}
+    invitations = db.execute(text("""SELECT i.id,p.title,r.name AS role_name,i.expires_at
+        FROM invitations i JOIN applications a ON a.id=i.application_id
+        JOIN projects p ON p.id=a.project_id JOIN recruitment_roles r ON r.id=a.role_id
+        WHERE a.applicant_id=:user_id AND a.status='awaiting_confirmation'
+            AND i.expires_at>now() AND p.hidden_at IS NULL
+        ORDER BY i.expires_at,i.id LIMIT 10"""), actor).mappings().all()
+    reviews = db.execute(text("""SELECT p.id AS project_id,p.title,count(*) AS pending_count,
+        min(a.id) AS first_application_id
+        FROM applications a JOIN projects p ON p.id=a.project_id
+        WHERE p.owner_id=:user_id AND p.hidden_at IS NULL AND a.status='pending_review'
+        GROUP BY p.id ORDER BY min(a.created_at),p.id LIMIT 10"""), actor).mappings().all()
+    tasks = db.execute(text("""SELECT t.id,t.project_id,t.title,t.deadline,
+        CASE WHEN p.hidden_at IS NULL THEN p.title END AS project_title,
+        CASE WHEN t.status='awaiting_review' THEN 'review'
+             WHEN t.assignee_membership_id IS NULL THEN 'assign'
+             ELSE 'work' END AS action
+        FROM memberships m JOIN projects p ON p.id=m.project_id
+        JOIN team_tasks t ON t.project_id=p.id
+        WHERE m.user_id=:user_id AND m.left_at IS NULL AND (
+            (t.assignee_membership_id=m.id AND t.status IN ('todo','in_progress'))
+            OR (p.owner_id=m.user_id AND (t.status='awaiting_review'
+                OR (t.assignee_membership_id IS NULL AND t.status='todo')))
+        )
+        ORDER BY t.deadline,t.id LIMIT 10"""), actor).mappings().all()
+    return {"invitations": [dict(item) for item in invitations],
+            "reviews": [dict(item) for item in reviews],
+            "tasks": [dict(item) for item in tasks]}
+
+
 @router.get("/favorites")
 def favorites(user=Depends(identity), db: Session = Depends(db_session)):
     entries = db.execute(text(f"""SELECT f.project_id, f.created_at,

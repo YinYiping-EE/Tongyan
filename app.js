@@ -101,6 +101,8 @@
     });
     $('#ask-label').textContent = mode === 'projects' ? '开始探索' : '提问同研';
     $('#composer-label-text').textContent = mode === 'projects' ? '描述你的基础与时间' : '输入项目名称与问题';
+    if (liveHome) $('#ai-note').lastChild.textContent = mode === 'projects'
+      ? '按方向、可投入时间和新手条件筛选项目库' : '问经验提供示例回答';
     renderPrompts();
     i18n.localize($('.hero-content'));
     startSuggestions(true);
@@ -259,6 +261,11 @@
     if (busy) return;
     const question = input.value.trim();
     if (!question) { notify('先说说你的问题，或选择一个示例提问。'); input.focus(); return; }
+    if (liveHome && mode === 'projects') {
+      const search = new CustomEvent('tongyan:find-projects', { detail: question, cancelable: true });
+      if (document.dispatchEvent(search)) openPage('projects.html');
+      return;
+    }
     busy = true;
     const selectedMode = mode;
     const button = $('#ask-button');

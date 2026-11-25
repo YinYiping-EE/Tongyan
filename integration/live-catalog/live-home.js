@@ -175,6 +175,34 @@ function goToSignIn() {
   location.assign(linkTo('workspace.html', { return: homepage + location.search }))
 }
 
+const focusTerms = {
+  ai: /人工智能|机器学习|计算机视觉|\b(?:ai|machine learning|computer vision)\b/i,
+  web: /网页|网站|前端|后端|软件开发|\b(?:web|frontend|backend)\b/i,
+  hardware: /硬件|嵌入式|单片机|传感器|\b(?:hardware|embedded|stm32|esp32)\b/i,
+}
+
+document.addEventListener('tongyan:find-projects', (event) => {
+  event.preventDefault()
+  const question = event.detail.normalize('NFKC')
+  const criteria = {}
+  const hours = question.match(/(?:\d+(?:\.\d+)?\s*[-–~至到]\s*)?(-?\d+(?:\.\d+)?)\s*(?:个)?\s*(?:小时|hours?\b|hrs?\b|h\b)/i)
+  if (hours) {
+    const value = Number(hours[1])
+    if (value < 0.5 || value > 40) {
+      notify(t('每周投入时间请输入 0.5 到 40 小时。', 'Enter between 0.5 and 40 hours per week.'))
+      document.getElementById('ai-input').focus()
+      return
+    }
+    criteria.max_hours = value
+  }
+  const focuses = Object.keys(focusTerms).filter((focus) => focusTerms[focus].test(question))
+  if (focuses.length === 1) criteria.direction = focuses[0]
+  if (/新手|零基础|\bbeginner\b|\bno experience\b/i.test(question)
+    && !/不是新手|不限新手|不接收新手|\bnot a beginner\b/i.test(question)) criteria.beginners = '1'
+  if (!Object.keys(criteria).length) criteria.q = question.slice(0, 100)
+  location.assign(linkTo('projects.html', criteria))
+})
+
 const accountReady = (async () => {
   if (!await api.auth.restoreSession()) return false
   const { items } = await api.favorites.list()

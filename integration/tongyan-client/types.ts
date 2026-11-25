@@ -6,6 +6,13 @@ export interface Account {
   is_admin: boolean
 }
 
+export interface ActionItems {
+  invitations: { id:number; title:string; role_name:string; expires_at:string }[]
+  reviews: { project_id:number; title:string; pending_count:number; first_application_id:number }[]
+  tasks: { id:number; project_id:number; title:string; project_title:string|null; deadline:string;
+    action:'work' | 'review' | 'assign' }[]
+}
+
 export interface Credentials { username: string; password: string }
 
 interface ProfileDetails {

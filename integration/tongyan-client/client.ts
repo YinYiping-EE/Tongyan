@@ -114,6 +114,7 @@ export function createTongyanClient(options: ClientOptions = {}) {
       get: () => send<T.Profile|null>('GET','/me/profile'),
       save: (profile:T.ProfileInput) => send<T.Profile>('PUT','/me/profile',profile),
     },
+    actionItems: () => send<T.ActionItems>('GET','/me/action-items'),
     projects: {
       list: (filters:T.ProjectFilters={},signal?:AbortSignal) =>
         send<T.Page<T.Project>>('GET',withQuery('/projects',filters),undefined,signal),

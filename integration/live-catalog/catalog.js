@@ -7,6 +7,7 @@ const root = document.querySelector('#work-root')
 const params = new URLSearchParams(location.search)
 const direction = (value) => Object.hasOwn(directions, value) ? t(...directions[value]) : value
 const hours = ['4', '6', '8', '12']
+const requestedHours = Number(params.get('max_hours'))
 const projectId = params.get('project')
 const requestedRole = params.get('role')
 const page = Number(params.get('page')) || 1
@@ -19,7 +20,7 @@ const filter = {
   skill: shortFilter('skill'),
   status: statusFilters.includes(params.get('status')) ? params.get('status') : 'published',
   direction: Object.hasOwn(directions, params.get('direction')) ? params.get('direction') : '',
-  max_hours: hours.includes(params.get('max_hours')) ? params.get('max_hours') : '',
+  max_hours: requestedHours >= 0.5 && requestedHours <= 40 ? String(requestedHours) : '',
   beginners: params.get('beginners') === '1',
 }
 let result
@@ -72,6 +73,8 @@ function listCard(project) {
 function renderFilters(draft, expanded) {
   const categories = Object.entries(projectCategories)
   if (draft.category && !Object.hasOwn(projectCategories, draft.category)) categories.push([draft.category, [draft.category, draft.category]])
+  const hourOptions = filter.max_hours && !hours.includes(filter.max_hours)
+    ? [...hours, filter.max_hours].sort((left, right) => Number(left) - Number(right)) : hours
   return `<form class="work-panel work-form" id="catalog-filters" method="get" action="./projects.html" role="search">
     <input type="hidden" name="lang" value="${i18n.language}">
     <div class="form-grid">
@@ -87,7 +90,7 @@ function renderFilters(draft, expanded) {
     <label class="field"><span class="sr-only">${t('每周可投入时间', 'Weekly availability')}</span>
       <select name="max_hours">
         <option value="">${t('不限投入时间', 'Any time commitment')}</option>
-        ${hours.map((value) => `<option value="${value}" ${draft.max_hours === value ? 'selected' : ''}>${t(`不超过 ${value} 小时`, `Up to ${value} hours`)}</option>`).join('')}
+        ${hourOptions.map((value) => `<option value="${value}" ${draft.max_hours === value ? 'selected' : ''}>${t(`不超过 ${value} 小时`, `Up to ${value} hours`)}</option>`).join('')}
       </select>
     </label>
     <label class="check-option wide"><input type="checkbox" name="beginners" value="1" ${draft.beginners ? 'checked' : ''}>

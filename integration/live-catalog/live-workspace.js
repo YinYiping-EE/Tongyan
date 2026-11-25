@@ -5,6 +5,7 @@ import { bindSkillFields, skillField, skillTags } from './skill-tags.js'
 const root = document.querySelector('#work-root')
 const params = new URLSearchParams(location.search)
 const tabs = {
+  actions: ['待处理', 'To do'],
   saved: ['我的收藏', 'Saved projects'],
   profile: ['个人资料', 'My profile'],
   applications: ['我的申请', 'My applications'],
@@ -12,7 +13,7 @@ const tabs = {
   manage: ['我发起的项目', 'My projects'],
 }
 const requestedTab = document.body.dataset.page === 'profile' ? 'profile' : params.get('tab')
-const tab = Object.hasOwn(tabs, requestedTab) ? requestedTab : 'saved'
+const tab = Object.hasOwn(tabs, requestedTab) ? requestedTab : 'actions'
 let mode = params.get('mode') === 'register' ? 'register' : 'login'
 let ready = false
 let loadFailed = false
@@ -22,6 +23,7 @@ let favorites = []
 let applications = []
 let teams = []
 let projects = []
+let actionItems = null
 let notice = null
 
 function returnAddress() {
@@ -218,6 +220,44 @@ function myProjects() {
   </section>`
 }
 
+function myActionItems() {
+  const { invitations, reviews, tasks } = actionItems
+  if (!invitations.length && !reviews.length && !tasks.length) return `<section class="work-panel work-empty">
+    <h2>${t('暂无待处理事项', 'You’re all caught up')}</h2>
+    <div class="work-shortcuts">${pageLink('projects.html', t('浏览项目库', 'Browse projects'))}
+      ${pageLink('workspace.html', t('查看我的团队', 'My teams'), { tab: 'teams' })}</div>
+  </section>`
+  const group = (title, rows, more) => rows.length ? `<section class="work-panel work-list">
+    <header><h2>${title}</h2>${more}</header>${rows.join('')}
+  </section>` : ''
+  const inviteRows = invitations.map((item) => `<article class="work-row">
+    <div class="row-content"><h3>${escape(item.title)}</h3>
+      <p>${escape(item.role_name)} · ${t('邀请有效至', 'Invitation expires')} ${beijingDate(item.expires_at)}</p></div>
+    <div class="row-actions">${pageLink('apply.html', t('查看邀请', 'Review invitation'), { invitation: item.id })}</div>
+  </article>`)
+  const reviewRows = reviews.map((item) => {
+    const target = linkTo('team.html', { project: item.project_id }) + '#application-' + item.first_application_id
+    return `<article class="work-row"><div class="row-content"><h3>${escape(item.title)}</h3>
+      <p>${t(`${item.pending_count} 份申请待审核`, `${item.pending_count} awaiting review`)}</p></div>
+      <div class="row-actions"><a class="secondary-button" href="${escape(target)}">${t('审核申请', 'Review applications')}</a></div>
+    </article>`
+  })
+  const taskLabels = { work: ['处理任务', 'Open task'], review: ['验收任务', 'Review task'], assign: ['重新指派', 'Reassign task'] }
+  const taskRows = tasks.map((item) => `<article class="work-row">
+    <div class="row-content"><h3>${escape(item.title)}</h3>
+      <p>${escape(item.project_title ?? t(`项目 #${item.project_id}`, `Project #${item.project_id}`))}
+        · ${t('截止', 'Due')} ${beijingDate(item.deadline)}</p></div>
+    <div class="row-actions">${pageLink('team.html', t(...taskLabels[item.action]),
+      { project: item.project_id, view: 'tasks', task: item.id })}</div>
+  </article>`)
+  return group(t('待确认邀请', 'Invitations'), inviteRows,
+    pageLink('workspace.html', t('我的申请', 'My applications'), { tab: 'applications' }, 'text-button'))
+    + group(t('待审核申请', 'Applications to review'), reviewRows,
+      pageLink('workspace.html', t('我发起的项目', 'My projects'), { tab: 'manage' }, 'text-button'))
+    + group(t('待处理任务', 'Tasks'), taskRows,
+      pageLink('workspace.html', t('我的团队', 'My teams'), { tab: 'teams' }, 'text-button'))
+}
+
 function workBody(draft) {
   const account = api.auth.account()
   if (loadFailed) return `<button type="button" class="secondary-button" data-retry>${t('重试', 'Retry')}</button>`
@@ -232,7 +272,7 @@ function workBody(draft) {
       ${pageLink('manage.html', t('社团维护', 'Club maintenance'), {}, 'text-button')}
       ${pageLink('guide.html', t('试用指南', 'Pilot guide'), {}, 'text-button')}
     </nav>
-    <div class="work-body">${({ saved: savedProjects, profile: () => profileForm(draft),
+    <div class="work-body">${({ actions: myActionItems, saved: savedProjects, profile: () => profileForm(draft),
       applications: myApplications, teams: myTeams, manage: myProjects }[tab])()}</div>
   </div>`
 }
@@ -267,6 +307,7 @@ function clearPrivateData() {
   applications = []
   teams = []
   projects = []
+  actionItems = null
 }
 
 async function load() {
@@ -277,7 +318,8 @@ async function load() {
   render(false)
   try {
     if (await api.auth.restoreSession()) {
-      if (tab === 'profile') profile = await api.profile.get()
+      if (tab === 'actions') actionItems = await api.actionItems()
+      else if (tab === 'profile') profile = await api.profile.get()
       else if (tab === 'applications') {
         const [entries, activeTeams] = await Promise.all([api.applications.mine(), api.teams.mine()])
         applications = entries.items

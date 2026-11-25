@@ -45,6 +45,7 @@
     '同研 AI':'Tongyan AI', '说说你的兴趣、已有基础和每周可投入时间…':'Share your interests, skills and available hours per week…',
     '对话类型':'Conversation mode', '找项目':'Find projects', '问经验':'Ask a question', '开始探索':'Start exploring', '提问同研':'Ask Tongyan',
     '试试这样问':'Try a question', '示例数据 · 本地交互演示，输入不会发送至 AI 服务':'Sample data · Local demo. Your input is not sent to an AI service.',
+    '按方向、可投入时间和新手条件筛选项目库':'Filter the project catalog by focus, weekly hours and beginner options.', '问经验提供示例回答':'Experience questions use sample answers.',
     '同研 AI 回答':'Tongyan AI response', '从一个适合你的机会开始':'Start with an opportunity that fits', '发现你的第一个项目':'Discover your first project',
     '招募要求清晰，加入前心中有数':'Clear requirements. Know what to expect.', '项目筛选':'Project filters', '接收新手':'Beginner-friendly',
     '项目方向':'Project area', '全部方向':'All areas', '人工智能':'Artificial intelligence', '软件与 Web':'Software & Web', '嵌入式与硬件':'Embedded & hardware',
