@@ -1,4 +1,6 @@
+import re
 from typing import Literal
+from unicodedata import normalize
 
 from fastapi import APIRouter, Depends, Query
 from pydantic import AnyHttpUrl, Field
@@ -29,27 +31,97 @@ class ReviewInput(Form):
     note: Description
 
 
+class ExperienceQuestion(Form):
+    question: str = Field(min_length=1, max_length=500)
+
+
 PUBLIC_FIELDS = """a.id,a.author_id,coalesce(p.display_name,u.username) AS author_name,
     v.revision,v.title,v.direction,v.stage,v.source,v.source_url,v."authorization",v.updated_at"""
 PUBLIC_SOURCE = """FROM articles a JOIN article_versions v ON v.id=a.published_version_id
     JOIN users u ON u.id=a.author_id LEFT JOIN profiles p ON p.user_id=u.id"""
+PUBLIC_ARTICLE = "a.hidden_at IS NULL AND v.status='published'"
+
+QUESTION_FILLER = re.compile(
+    r"请问|第一次|零基础|想参加|准备什么|怎么开始|怎么做|怎么|如何|需要|哪些|什么|可以|应该|"
+    r"项目|新手|入门|经验|参加|加入|[我你它这那是的了呢吗呀个可要]"
+)
+ENGLISH_FILLER = set("a an and are as at be can do for from how i in is it me my of on or should that the to "
+                     "what when where which with would you your beginner beginners experience first get join "
+                     "project projects start work prepare".split())
+TOPIC_TERMS = {
+    "ai": ("人工智能", "机器学习", "科研", "数据", "标注", "ai", "data", "research", "annotation", "python"),
+    "web": ("网页", "网站", "前端", "后端", "web", "frontend", "backend"),
+    "hardware": ("硬件", "嵌入式", "单片机", "传感器", "板卡", "embedded", "hardware"),
+}
+
+
+def search_patterns(question: str) -> tuple[list[str], str]:
+    question = normalize("NFKC", question).lower()
+    words = re.findall(r"[a-z][a-z0-9]*", question)
+    cjk_phrases = re.findall(r"[\u3400-\u9fff]{2,}", QUESTION_FILLER.sub(" ", question))
+    tokens = dict.fromkeys(word for word in words if word not in ENGLISH_FILLER and len(word) >= 2)
+    for size in (3, 2):
+        for phrase in cjk_phrases:
+            tokens.update(dict.fromkeys(phrase[i:i+size] for i in range(len(phrase)-size+1)))
+    topics = [key for key, names in TOPIC_TERMS.items()
+              if any(name in (words if name.isascii() else question) for name in names)]
+    focus = topics[0] if len(topics) == 1 else ""
+    # Patterns contain only words formed above, with ASCII word boundaries where needed.
+    patterns = [f"(^|[^a-z0-9]){token}($|[^a-z0-9])" if token.isascii() else token
+                for token in list(tokens)[:24]]
+    return patterns, focus
+
+
+def relevant_excerpt(body: str, patterns: list[str]) -> str:
+    paragraphs = [" ".join(paragraph.split()) for paragraph in body.splitlines() if paragraph.strip()]
+    matchers = [re.compile(pattern, re.IGNORECASE) for pattern in patterns]
+    paragraph = max(paragraphs, key=lambda value: sum(bool(pattern.search(value)) for pattern in matchers), default="")
+    first_match = next((match for pattern in matchers if (match := pattern.search(paragraph))), None)
+    start = max(0, first_match.start()-45) if first_match else 0
+    limit = 210
+    end = start+limit
+    return ("…" if start else "") + paragraph[start:end].strip() + ("…" if end < len(paragraph) else "")
 
 
 @router.get("/articles")
 def directory(direction: str = "", stage: str = "", q: str = Query("",max_length=100),
               page: int = Query(1,ge=1,le=100000), db: Session = Depends(db_session)):
-    articles = db.execute(text(f"SELECT {PUBLIC_FIELDS} {PUBLIC_SOURCE}" + """
-        WHERE a.hidden_at IS NULL AND v.status='published' AND (:d='' OR v.direction=:d)
+    articles = db.execute(text(f"""SELECT {PUBLIC_FIELDS} {PUBLIC_SOURCE}
+        WHERE {PUBLIC_ARTICLE} AND (:d='' OR v.direction=:d)
         AND (:s='' OR v.stage=:s) AND (:q='' OR position(lower(:q) in lower(v.title))>0)
         ORDER BY v.updated_at DESC,a.id DESC LIMIT 21 OFFSET :offset"""),
         dict(d=direction,s=stage,q=q.strip(),offset=(page-1)*20)).mappings().all()
     return {"items":[dict(article) for article in articles[:20]],"has_more":len(articles)>20}
 
 
+@router.post("/articles/search")
+def search(data: ExperienceQuestion, db: Session = Depends(db_session)):
+    patterns, focus = search_patterns(data.question)
+    if not patterns:
+        return {"items": []}
+    articles = db.execute(text(f"""SELECT {PUBLIC_FIELDS},v.body {PUBLIC_SOURCE}
+        CROSS JOIN LATERAL (
+            SELECT count(*) FILTER(WHERE v.title ~* pattern) AS title_hits,
+                   count(*) FILTER(WHERE v.body ~* pattern) AS body_hits
+            FROM unnest(CAST(:patterns AS text[])) AS terms(pattern)
+        ) AS hits
+        WHERE {PUBLIC_ARTICLE}
+            AND (title_hits > 0 OR body_hits > 0 OR v.direction=:focus)
+        ORDER BY (2*title_hits + body_hits + 2*(v.direction=:focus)::int) DESC,
+                 v.updated_at DESC,a.id DESC LIMIT 3"""),
+        {"patterns": patterns, "focus": focus}).mappings()
+    results = []
+    for article in articles:
+        result = dict(article)
+        result["excerpt"] = relevant_excerpt(result.pop("body"), patterns)
+        results.append(result)
+    return {"items": results}
+
+
 @router.get("/articles/{article_id}")
 def details(article_id: int, db: Session = Depends(db_session)):
-    article = row(db, f"SELECT {PUBLIC_FIELDS},v.body {PUBLIC_SOURCE}" + """
-                  WHERE a.id=:id AND a.hidden_at IS NULL AND v.status='published'""", id=article_id)
+    article = row(db, f"SELECT {PUBLIC_FIELDS},v.body {PUBLIC_SOURCE} WHERE a.id=:id AND {PUBLIC_ARTICLE}",
+                  id=article_id)
     if not article:
         raise RecruitmentError(404,"ARTICLE_NOT_FOUND","文章不存在")
     return dict(article)

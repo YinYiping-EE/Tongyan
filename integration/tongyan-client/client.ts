@@ -194,6 +194,8 @@ export function createTongyanClient(options: ClientOptions = {}) {
       list: (filters:{direction?:string;stage?:string;q?:string;page?:number}={}) =>
         send<T.Page<T.ArticleSummary>>('GET',withQuery('/articles',filters)),
       details: (id:RecordId) => send<T.ArticleDetail>('GET',`/articles/${id}`),
+      search: (question: string, signal?: AbortSignal) =>
+        send<T.ItemList<T.ArticleExcerpt>>('POST','/articles/search',{question},signal),
       create: (article:T.ArticleInput) => send<T.ArticleVersion>('POST','/articles',article),
       newVersion: (id:RecordId,article:T.ArticleInput) =>
         send<T.ArticleVersion>('POST',`/articles/${id}/versions`,article),

@@ -71,6 +71,9 @@ def test_article_review_revision_and_hidden_search():
     article_path = f"/articles/{draft['article_id']}"
     version_path = f"/article-versions/{draft['id']}"
     request(reader,"GET",article_path,404)
+    search = {"question":"第一次做图像标注，如何核对样本编号？"}
+    assert not any(item["id"] == draft["article_id"]
+                   for item in request(reader,"POST","/articles/search",json=search)["items"])
     request(reader,"GET",f"/me/article-versions/{draft['id']}",404)
     request(reader,"POST",version_path+"/submit",404)
     request(author,"POST",version_path+"/submit")
@@ -79,12 +82,18 @@ def test_article_review_revision_and_hidden_search():
     assert draft["id"] in [v["id"] for v in request(admin,"GET","/admin/article-versions")["items"]]
     request(admin,"POST",version_path+"/review",json=review)
     assert request(reader,"GET",article_path)["revision"] == 1
+    source = next(item for item in request(reader,"POST","/articles/search",json=search)["items"]
+                  if item["id"] == draft["article_id"])
+    assert source["revision"] == 1 and source["excerpt"] in original["body"]
+    assert source["source"] == original["source"] and "body" not in source
 
     revision = request(author,"POST",article_path+"/versions",201,
                        json=article_input("校内图像标注流程修订版"))
     second_path = f"/article-versions/{revision['id']}"
     request(author,"POST",second_path+"/submit")
     assert request(reader,"GET",article_path)["title"] == original["title"]
+    assert next(item for item in request(reader,"POST","/articles/search",json=search)["items"]
+                if item["id"] == draft["article_id"])["revision"] == 1
     request(admin,"POST",second_path+"/review",json={"decision":"return","note":"补充复核口径"})
     assert request(author,"GET",f"/me/article-versions/{revision['id']}")["review_note"] == "补充复核口径"
     update = request(author,"POST",article_path+"/versions",201,
@@ -93,6 +102,8 @@ def test_article_review_revision_and_hidden_search():
     request(author,"POST",third_path+"/submit")
     request(admin,"POST",third_path+"/review",json=review)
     assert request(reader,"GET",article_path)["revision"] == 3
+    assert next(item for item in request(reader,"POST","/articles/search",json=search)["items"]
+                if item["id"] == draft["article_id"])["revision"] == 3
     report = request(reader,"POST","/feedback",201,json={
         "target_type":"article","target_id":draft["article_id"],"category":"outdated","description":"说明已过期",
     })
@@ -108,6 +119,8 @@ def test_article_review_revision_and_hidden_search():
     request(reader,"GET",article_path,404)
     results = request(reader,"GET","/articles",params={"direction":original["direction"],"q":"图像标注"})
     assert draft["article_id"] not in {article["id"] for article in results["items"]}
+    assert not any(item["id"] == draft["article_id"]
+                   for item in request(reader,"POST","/articles/search",json=search)["items"])
     feedback = request(reader,"GET","/me/feedback")["items"][0]
     assert feedback["status"] == "resolved" and feedback["article_title"] is None
     notice = request(author,"GET","/me/moderation-notices")["items"][0]

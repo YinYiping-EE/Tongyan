@@ -45,6 +45,11 @@
     projects:[['Python 新手能参加什么？','我会 Python，每周可以投入 6 小时，想参加接收新手的 AI 项目。'],['想试试 Web 开发','我了解 HTML 和 CSS，每周能投入 6 小时，想参加 Web 开发项目。'],['每周只有 4 小时','我有 C 语言和电路基础，每周能投入 4 小时，想试试嵌入式项目。']],
     knowledge:[['加入 AI 项目要准备什么？','我只有 Python 基础，参加植物识别项目要准备什么？'],['新手能从哪些任务开始？','新手参加植物识别项目，可以从哪些任务开始？'],['如何判断项目适不适合我？','如何判断植物识别项目适不适合我？']],
   };
+  if (liveHome) prompts.knowledge = [
+    ['数据项目怎么开始？', '第一次做数据类科研，应该怎么开始？'],
+    ['Web 新手做什么？', '第一次加入 Web 项目，可以先做什么？'],
+    ['嵌入式项目怎么准备？', '第一次参加嵌入式项目，要提前准备什么？'],
+  ];
   const input = $('#ai-input');
   // Suggestions are placeholders only: never write animation text to the draft.
   let suggestionTimer;
@@ -100,9 +105,11 @@
       button.setAttribute('aria-pressed', String(selected));
     });
     $('#ask-label').textContent = mode === 'projects' ? '开始探索' : '提问同研';
-    $('#composer-label-text').textContent = mode === 'projects' ? '描述你的基础与时间' : '输入项目名称与问题';
+    $('#composer-label-text').textContent = mode === 'projects' ? '描述你的基础与时间'
+      : liveHome ? '说说你想了解的方向和问题' : '输入项目名称与问题';
     if (liveHome) $('#ai-note').lastChild.textContent = mode === 'projects'
-      ? '按方向、可投入时间和新手条件筛选项目库' : '问经验提供示例回答';
+      ? '按方向、可投入时间和新手条件筛选项目库' : '从经验库查找相关原文和出处';
+    if (liveHome && mode === 'projects') $('#ai-response').hidden = true;
     renderPrompts();
     i18n.localize($('.hero-content'));
     startSuggestions(true);
@@ -235,7 +242,7 @@
     }
     if (action === 'followup') { dialog.close(); setMode('knowledge'); input.value = i18n.text('新手参加植物识别项目，可以从哪些任务开始？'); input.focus(); $('#ai-form').scrollIntoView({behavior:reducedMotion.matches?'instant':'smooth',block:'center'}); }
     if (action === 'explain') { setMode('projects'); input.focus(); $('#ai-form').scrollIntoView({behavior:reducedMotion.matches?'instant':'smooth',block:'center'}); }
-    if (action === 'dismiss-response') $('#ai-response').hidden = true;
+    if (action === 'dismiss-response') { $('#ai-response').hidden = true; if (liveHome) input.focus(); }
   });
   function answerHeader() { return `<div class="response-title"><span class="assistant-icon">${icon('sparkles')}</span><strong>同研 AI</strong><span class="sample-badge">本地示例回答</span><button type="button" class="text-button" data-action="dismiss-response" aria-label="收起回答">${icon('close')}</button></div>`; }
   function buildProjectAnswer(question) {
@@ -261,9 +268,11 @@
     if (busy) return;
     const question = input.value.trim();
     if (!question) { notify('先说说你的问题，或选择一个示例提问。'); input.focus(); return; }
-    if (liveHome && mode === 'projects') {
-      const search = new CustomEvent('tongyan:find-projects', { detail: question, cancelable: true });
-      if (document.dispatchEvent(search)) openPage('projects.html');
+    if (liveHome) {
+      const findingProjects = mode === 'projects';
+      const search = new CustomEvent(findingProjects ? 'tongyan:find-projects' : 'tongyan:search-experience',
+        { detail: question, cancelable: true });
+      if (document.dispatchEvent(search)) openPage(findingProjects ? 'projects.html' : 'library.html');
       return;
     }
     busy = true;

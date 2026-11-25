@@ -11,6 +11,7 @@ const view = !clubDirectory && params.get('view')
 const admin = view === 'review'
 const desk = admin || view === 'mine' ? createArticleDesk(params, admin) : null
 const id = readId(params.get('id'))
+const citedRevision = clubDirectory ? null : readId(params.get('revision'))
 const page = Math.max(1, Math.min(100000, Math.floor(Number(params.get('page')) || 1)))
 const filters = {
   q: (params.get('q') ?? '').trim().slice(0, 100),
@@ -119,7 +120,11 @@ function clubDetail(club) {
 
 function detail() {
   const item = response
+  const revised = citedRevision && item.revision !== citedRevision
+    ? `<p class="work-note" role="status">${t('引用后文章已更新。以下为当前公开版本。', 'This article was updated after it was cited. The current version is shown below.')}</p>`
+    : ''
   const body = clubDirectory ? clubDetail(item) : `<article class="article-reader">
+    ${revised}
     <p class="article-topic">${escape(directionLabel(item.direction))} · ${escape(item.stage)}</p>
     ${byline(item)}${articleSource(item)}${plainBody(item.body)}
   </article>`

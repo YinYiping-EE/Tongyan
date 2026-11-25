@@ -203,6 +203,59 @@ document.addEventListener('tongyan:find-projects', (event) => {
   location.assign(linkTo('projects.html', criteria))
 })
 
+const experienceOutput = document.getElementById('ai-response')
+const askButton = document.getElementById('ask-button')
+let experience
+
+function renderExperience() {
+  if (!experience) return
+  const { items, failed } = experience
+  const title = t('经验库检索结果', 'Experience library results')
+  const libraryLink = pageLink('library.html', t('浏览经验库', 'Browse the library'))
+  let content = `<p>${t('正在查找相关经验…', 'Searching the experience library…')}</p>`
+  if (failed) {
+    content = `<p>${t('暂时无法检索经验，请重新提交问题。', 'Search is unavailable. Submit your question to try again.')}</p>${libraryLink}`
+  } else if (items?.length) {
+    content = `<p>${t('以下片段来自已发布文章。', 'Excerpts from published articles.')}</p>
+      <ul class="experience-results">${items.map((item) => `<li>
+        <h3>${pageLink('library.html', escape(item.title), { id: item.id, revision: item.revision }, 'experience-title')}</h3>
+        <p>${escape(item.excerpt)}</p>
+        <p class="article-meta">${escape(item.source)} · v${item.revision} · ${beijingDate(item.updated_at)}</p>
+      </li>`).join('')}</ul>${libraryLink}`
+  } else if (items) {
+    content = `<p>${t('没有找到相关经验。试试补充项目方向或任务关键词。',
+      'No relevant articles found. Try a project topic or a specific task.')}</p>${libraryLink}`
+  }
+  experienceOutput.setAttribute('aria-label', title)
+  experienceOutput.innerHTML = `<header class="response-title"><h2>${title}</h2>
+    <button class="text-button" type="button" data-action="dismiss-response" aria-label="${t('收起结果', 'Hide results')}">${icon('close')}</button>
+    </header>${content}`
+  document.dispatchEvent(new CustomEvent('tongyan:home-render', { detail: experienceOutput }))
+}
+
+document.addEventListener('tongyan:search-experience', async (event) => {
+  event.preventDefault()
+  if (askButton.disabled) return
+  experience = {}
+  askButton.disabled = true
+  askButton.setAttribute('aria-busy', 'true')
+  experienceOutput.hidden = false
+  renderExperience()
+  experienceOutput.scrollIntoView({ block: 'nearest' })
+  const controller = new AbortController()
+  const timeout = setTimeout(() => controller.abort(), 8000)
+  try {
+    experience = await api.articles.search(event.detail, controller.signal)
+  } catch {
+    experience = { failed: true }
+  } finally {
+    clearTimeout(timeout)
+    askButton.disabled = false
+    askButton.removeAttribute('aria-busy')
+    renderExperience()
+  }
+})
+
 const accountReady = (async () => {
   if (!await api.auth.restoreSession()) return false
   const { items } = await api.favorites.list()
@@ -252,7 +305,7 @@ async function toggleFavorite(id) {
 
 const keys = Object.keys(sections)
 document.getElementById('home-next-projects').addEventListener('click', nextProjects)
-document.addEventListener('tongyan:languagechange', () => keys.forEach(render))
+document.addEventListener('tongyan:languagechange', () => { keys.forEach(render); renderExperience() })
 document.addEventListener('click', (event) => {
   const button = event.target.closest('[data-home-retry]')
   if (button) load(button.dataset.homeRetry)

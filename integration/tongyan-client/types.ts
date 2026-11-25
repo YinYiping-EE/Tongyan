@@ -324,6 +324,7 @@ export interface ArticleSummary extends SourceArticle {
   authorization: string
 }
 export interface ArticleDetail extends ArticleSummary { body: string }
+export interface ArticleExcerpt extends ArticleSummary { excerpt: string }
 export type ArticleStatus = 'draft' | 'in_review' | 'published' | 'returned' | 'superseded'
 export interface ArticleVersionStub {
   id: number
