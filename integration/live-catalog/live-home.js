@@ -282,6 +282,28 @@ function guideAnswer(question) {
     </li>`).join('')}</ul>`
 }
 
+function experienceExcerpts(items) {
+  return `<ul class="experience-results">${items.map((item) => `<li>
+    <h3>${pageLink('library.html', escape(item.title), { id: item.id, revision: item.revision }, 'experience-title')}</h3>
+    <p>${escape(item.excerpt)}</p>
+    <p class="article-meta">${escape(item.source)} · v${item.revision} · ${beijingDate(item.updated_at)}</p>
+  </li>`).join('')}</ul>`
+}
+
+function modelExtracts(state) {
+  if (!state.result.model_available || !api.auth.account()) return ''
+  if (state.modelItems?.length) {
+    return `<h3 data-model-heading tabindex="-1">${t('AI 摘录', 'AI-selected excerpts')}</h3>
+      ${experienceExcerpts(state.modelItems)}`
+  }
+  const message = state.modelItems
+    ? `<p>${t('暂时无法整理，请查看下方原文片段。', 'AI excerpts are unavailable. See the original excerpts below.')}</p>`
+    : ''
+  const label = state.modelController ? t('正在整理…', 'Selecting excerpts…') : t('用 AI 提取要点', 'Extract key points with AI')
+  return `${message}<button type="button" class="text-button" data-extract-experience
+    aria-disabled="${Boolean(state.modelController)}">${label}</button>`
+}
+
 function renderExperience() {
   if (!experience) return
   const { result, failed, question } = experience
@@ -309,12 +331,9 @@ function renderExperience() {
   } else if (guide) {
     content = ''
   } else if (result?.items.length) {
-    content = `<p>${t('以下片段来自已发布文章。', 'Excerpts from published articles.')}</p>
-      <ul class="experience-results">${result.items.map((item) => `<li>
-        <h3>${pageLink('library.html', escape(item.title), { id: item.id, revision: item.revision }, 'experience-title')}</h3>
-        <p>${escape(item.excerpt)}</p>
-        <p class="article-meta">${escape(item.source)} · v${item.revision} · ${beijingDate(item.updated_at)}</p>
-      </li>`).join('')}</ul>${libraryLink}`
+    content = `${modelExtracts(experience)}
+      <p>${t('以下片段来自已发布文章。', 'Excerpts from published articles.')}</p>
+      ${experienceExcerpts(result.items)}${libraryLink}`
   } else if (result) {
     content = `<p>${t('没有找到相关经验。试试补充项目方向或任务关键词。',
       'No relevant articles found. Try a project topic or a specific task.')}</p>${libraryLink}
@@ -327,8 +346,36 @@ function renderExperience() {
   document.dispatchEvent(new CustomEvent('tongyan:home-render', { detail: experienceOutput }))
 }
 
+async function extractExperience() {
+  const state = experience
+  if (state.modelController) return
+  const controller = new AbortController()
+  state.modelController = controller
+  renderExperience()
+  experienceOutput.querySelector('[data-extract-experience]')?.focus({ preventScroll: true })
+  const timeout = setTimeout(() => controller.abort(), 10000)
+  try {
+    const { items } = await api.knowledge.answer(state.question, controller.signal)
+    state.modelItems = items
+  } catch (error) {
+    if (isUnauthorized(error) && experience === state && !experienceOutput.hidden) goToSignIn()
+    else state.modelItems = []
+  } finally {
+    clearTimeout(timeout)
+    state.modelController = null
+    if (experience === state && !experienceOutput.hidden) {
+      const keepFocus = document.activeElement?.matches('[data-extract-experience]')
+      renderExperience()
+      if (keepFocus) {
+        experienceOutput.querySelector('[data-model-heading], [data-extract-experience]')?.focus({ preventScroll: true })
+      }
+    }
+  }
+}
+
 async function searchExperience(question, projectId = null) {
   if (askButton.disabled) return
+  experience?.modelController?.abort()
   experience = { question }
   askButton.disabled = true
   askButton.setAttribute('aria-busy', 'true')
@@ -362,6 +409,10 @@ document.addEventListener('tongyan:search-experience', (event) => {
   searchExperience(event.detail)
 })
 
+experienceOutput.addEventListener('click', (event) => {
+  if (event.target.closest('[data-extract-experience]')) extractExperience()
+})
+
 contextRow.addEventListener('click', (event) => {
   if (!event.target.closest('[data-clear-project-context]')) return
   currentProject = null
@@ -375,6 +426,7 @@ contextRow.addEventListener('click', (event) => {
 
 const accountReady = (async () => {
   if (!await api.auth.restoreSession()) return false
+  if (experience?.result?.model_available && !experienceOutput.hidden) renderExperience()
   const { items } = await api.favorites.list()
   favorites = new Set(items.map((item) => item.project_id))
   const projects = sections.projects.items

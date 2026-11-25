@@ -199,6 +199,8 @@ export function createTongyanClient(options: ClientOptions = {}) {
         send<T.KnowledgeResult>('POST','/knowledge/search',{
           question, project_id: projectId, context_project_id: contextProjectId,
         },signal),
+      answer: (question: string, signal?: AbortSignal) =>
+        send<T.ItemList<T.KnowledgeExcerpt>>('POST','/knowledge/answer',{question},signal),
     },
     articles: {
       list: (filters:{direction?:string;stage?:string;q?:string;page?:number}={}) =>

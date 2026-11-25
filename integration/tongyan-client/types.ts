@@ -331,6 +331,8 @@ export interface ArticleSummary extends SourceArticle {
 }
 export interface ArticleDetail extends ArticleSummary { body: string }
 export interface ArticleExcerpt extends ArticleSummary { excerpt: string }
+export type KnowledgeExcerpt = Pick<SourceArticle, 'id' | 'revision' | 'title' | 'source' | 'updated_at'>
+  & { excerpt: string }
 export interface RecruitmentFacts {
   id: number
   title: string
@@ -344,7 +346,7 @@ export interface RecruitmentFacts {
 }
 export type KnowledgeResult = { kind: 'recruitment'; project: RecruitmentFacts }
   | { kind: 'projects'; items: Pick<RecruitmentFacts, 'id' | 'title'>[] }
-  | { kind: 'articles'; items: ArticleExcerpt[] }
+  | { kind: 'articles'; items: ArticleExcerpt[]; model_available?: true }
   | { kind: 'unavailable'; context_unavailable?: true }
 export type ArticleStatus = 'draft' | 'in_review' | 'published' | 'returned' | 'superseded'
 export interface ArticleVersionStub {
