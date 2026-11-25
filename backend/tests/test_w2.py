@@ -65,7 +65,8 @@ def test_two_accounts_and_role_intersection():
     ids = []
     for sample in source["projects"][:2]:
         data = {k:v for k,v in sample.items() if k not in ("id","status","owner_id","roles")}
-        data.update(direction=direction, roles=[{k:v for k,v in r.items() if k!="id"} for r in sample["roles"]])
+        data.update(title=f"{sample['title']} {direction}", direction=direction,
+                    roles=[{k:v for k,v in r.items() if k!="id"} for r in sample["roles"]])
         saved = owner.post(PREFIX+"/projects",json=data)
         assert saved.status_code == 201,saved.text
         pid = saved.json()["id"]
@@ -73,6 +74,8 @@ def test_two_accounts_and_role_intersection():
         assert reader.get(path).status_code == 404
         lookup = reader.post(PREFIX+"/knowledge/search", json={"question": "这个项目还有名额吗？", "project_id": pid})
         assert lookup.json() == {"kind": "unavailable"}
+        follow_up = reader.post(PREFIX+"/knowledge/search", json={"question": "还剩几个名额？", "context_project_id": pid})
+        assert follow_up.json() == {"kind": "unavailable", "context_unavailable": True}
         assert reader.put(path,json=data).status_code == 404
         data["goal"] += "（复核稿）"
         edited = owner.put(path,json=data)
@@ -87,6 +90,11 @@ def test_two_accounts_and_role_intersection():
     assert result.status_code == 200,result.text
     assert [(p["id"],[r["name"] for r in p["roles"]]) for p in result.json()["items"]] == [(ids[0],["样本标注"])]
     assert reader.get(f"{PREFIX}/projects/{ids[0]}").json()["roles"][1]["min_hours"] == 6
+    other_title = reader.get(f"{PREFIX}/projects/{ids[1]}").json()["title"]
+    lookup = reader.post(PREFIX+"/knowledge/search", json={
+        "question": f"“{other_title}”还有名额吗？", "context_project_id": ids[0],
+    })
+    assert lookup.json()["project"]["id"] == ids[1]
     token = reader.cookies.get("tongyan_session")
     assert reader.post(PREFIX+"/auth/logout").status_code == 204
     reader.cookies.set("tongyan_session",token)

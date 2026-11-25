@@ -339,7 +339,7 @@ export interface RecruitmentFacts {
 export type KnowledgeResult = { kind: 'recruitment'; project: RecruitmentFacts }
   | { kind: 'projects'; items: Pick<RecruitmentFacts, 'id' | 'title'>[] }
   | { kind: 'articles'; items: ArticleExcerpt[] }
-  | { kind: 'unavailable' }
+  | { kind: 'unavailable'; context_unavailable?: true }
 export type ArticleStatus = 'draft' | 'in_review' | 'published' | 'returned' | 'superseded'
 export interface ArticleVersionStub {
   id: number

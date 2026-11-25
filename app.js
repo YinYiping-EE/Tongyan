@@ -107,9 +107,12 @@
     $('#ask-label').textContent = mode === 'projects' ? '开始探索' : '提问同研';
     $('#composer-label-text').textContent = mode === 'projects' ? '描述你的基础与时间'
       : liveHome ? '输入项目名称或经验问题' : '输入项目名称与问题';
-    if (liveHome) $('#ai-note').lastChild.textContent = mode === 'projects'
-      ? '按方向、可投入时间和新手条件筛选项目库' : '查询项目招募和经验出处';
-    if (liveHome && mode === 'projects') $('#ai-response').hidden = true;
+    if (liveHome) {
+      $('#ai-form').dataset.assistantMode = mode;
+      $('#ai-note').lastChild.textContent = mode === 'projects'
+        ? '按方向、可投入时间和新手条件筛选项目库' : '查询项目招募和经验出处';
+      if (mode === 'projects') $('#ai-response').hidden = true;
+    }
     renderPrompts();
     i18n.localize($('.hero-content'));
     startSuggestions(true);

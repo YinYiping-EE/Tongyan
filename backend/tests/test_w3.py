@@ -160,12 +160,16 @@ def test_project_status_matches_directory_detail_and_bookmark():
         assert request(student, "GET", "/me/favorites")["items"][0]["status"] == status
 
     assert_status("published")
+    answer = request(student, "POST", "/knowledge/search", json={"question": "还剩几个名额？", "context_project_id": project_id})
+    assert answer["project"]["roles"][0]["remaining_capacity"] == 1
     request(owner, "POST", path+"/recruitment-status", json={"status": "paused"})
     assert_status("paused", "paused")
     request(owner, "POST", path+"/recruitment-status", json={"status": "published"})
     invitation = invite(owner, submit(student, project_id, role_id))
     request(student, "POST", f"/invitations/{invitation['id']}/accept")
     assert_status("full")
+    updated = request(student, "POST", "/knowledge/search", json={"question": "还剩几个名额？", "context_project_id": project_id})
+    assert updated["project"]["roles"][0]["remaining_capacity"] == 0
     assert request(student, "GET", "/projects", params={"direction": direction})["items"] == []
     with engine.begin() as conn:
         conn.execute(text("UPDATE projects SET deadline=clock_timestamp() WHERE id=:p"), {"p": project_id})
