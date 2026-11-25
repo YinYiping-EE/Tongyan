@@ -131,6 +131,80 @@ def test_article_review_revision_and_hidden_search():
                and event["action"]=="hidden" for event in events)
 
 
+def test_knowledge_model_uses_verified_public_excerpts(monkeypatch):
+    import json
+    from io import BytesIO
+
+    from fastapi.testclient import TestClient
+
+    from app import knowledge_model
+    from test_w2 import ORIGIN, app
+
+    # The outbound provider is stubbed in the same process as these API requests.
+    monkeypatch.delenv("TONGYAN_TEST_LIVE_HTTP", raising=False)
+    monkeypatch.delenv("DASHSCOPE_API_KEY", raising=False)
+    admin, author = administrator(), account()
+    quote = "显微图像需要先复核边缘标注与样本编号。"
+    email = "example@tests.invalid"
+    question = "显微图像边缘标注怎么复核？" + email
+    article = dict(article_input("显微图像边缘标注复核流程"),
+                   body=(quote + " 联系方式 " + email + "。") * 5)
+    draft = request(author, "POST", "/articles", 201, json=article)
+    version = f"/article-versions/{draft['id']}"
+    request(author, "POST", version + "/submit")
+    request(admin, "POST", version + "/review", json={"decision": "publish", "note": "已核对"})
+    query = {"question": question}
+    search, answer = "/knowledge/search", "/knowledge/answer"
+    with TestClient(app, base_url=ORIGIN, headers={"origin": ORIGIN}) as guest:
+        assert "model_available" not in request(guest, "POST", search, json=query)
+        request(guest, "POST", answer, 401, json=query)
+    assert request(author, "POST", answer, json=query) == {"items": []}
+    request(author, "POST", answer, 403, headers={"x-csrf-token": ""}, json=query)
+
+    calls = []
+    selections = [{"ref": "S1", "quote": quote}]
+    hide_during_request = False
+
+    class Provider:
+        def __init__(self, host, timeout):
+            assert host == "dashscope.aliyuncs.com" and timeout == 6
+
+        def request(self, method, path, body, headers):
+            assert (method, path) == ("POST", "/compatible-mode/v1/chat/completions")
+            assert headers["Authorization"] == "Bearer local-test-key"
+            calls.append(json.loads(body))
+
+        def getresponse(self):
+            if hide_during_request:
+                request(admin, "POST", f"/admin/articles/{draft['article_id']}/hide", 204)
+            content = json.dumps({"selections": selections})
+            response = BytesIO(json.dumps({"choices": [
+                {"finish_reason": "stop", "message": {"content": content}},
+            ]}).encode())
+            response.status = 200
+            return response
+
+        def close(self):
+            pass
+
+    monkeypatch.setenv("DASHSCOPE_API_KEY", "local-test-key")
+    monkeypatch.setattr(knowledge_model, "HTTPSConnection", Provider)
+    assert request(author, "POST", search, json=query)["model_available"]
+    item, = request(author, "POST", answer, json=query)["items"]
+    assert item["id"] == draft["article_id"] and item["revision"] == 1 and item["excerpt"] == quote
+    assert item["source"] == article["source"] and item["title"] == article["title"]
+    assert calls[0]["model"] == "qwen-plus"
+    sources = json.loads(calls[0]["messages"][1]["content"])
+    assert quote in sources["S1"] and question not in sources["S1"] and email not in sources["S1"]
+    selections[0]["quote"] = "来源中没有出现过的虚构文本。"
+    assert request(author, "POST", answer, json=query) == {"items": []}
+    selections[0]["quote"] = quote
+    hide_during_request = True
+    assert request(author, "POST", answer, json=query) == {"items": []}
+    assert request(author, "POST", answer, json=query) == {"items": []}
+    assert len(calls) == 3
+
+
 def test_admin_project_takedown_and_signup_code():
     admin, owner, student = administrator(), account(), account()
     invite_code = request(admin,"POST","/admin/signup-codes",201)["invite_code"]

@@ -4,8 +4,10 @@ from fastapi import APIRouter, Depends
 from pydantic import Field
 from sqlalchemy.orm import Session
 
+from .accounts import identity
 from .articles import ExperienceQuestion, search_published_excerpts
 from .db import db_session
+from .knowledge_model import model_key, select_excerpts
 from .projects import public_recruitment_facts
 
 
@@ -56,4 +58,26 @@ def search(data: KnowledgeQuestion, db: Session = Depends(db_session)):
         return {"kind": "projects", "items": [{"id": p["id"], "title": p["title"]} for p in projects]}
     if data.project_id is not None or follow_up or RECRUITMENT_QUESTION.search(data.question):
         return {"kind": "unavailable"}
-    return {"kind": "articles", "items": search_published_excerpts(db, data.question)}
+    items = search_published_excerpts(db, data.question)
+    result = {"kind": "articles", "items": items}
+    if items and model_key():
+        result["model_available"] = True
+    return result
+
+
+@router.post("/knowledge/answer")
+def answer(data: ExperienceQuestion, user=Depends(identity), db: Session = Depends(db_session)):
+    key = model_key()
+    if not key:
+        return {"items": []}
+    result = search(KnowledgeQuestion(question=data.question), db)
+    if result["kind"] != "articles":
+        return {"items": []}
+    db.rollback()
+    selections = select_excerpts(key, user["id"], result["items"])
+    if selections:
+        # Do not return a source hidden or superseded while the provider was responding.
+        current = search_published_excerpts(db, data.question)
+        revisions = {(item["id"], item["revision"]) for item in current}
+        selections = [item for item in selections if (item["id"], item["revision"]) in revisions]
+    return {"items": selections}
