@@ -71,6 +71,8 @@ def test_two_accounts_and_role_intersection():
         pid = saved.json()["id"]
         path = f"{PREFIX}/projects/{pid}"
         assert reader.get(path).status_code == 404
+        lookup = reader.post(PREFIX+"/knowledge/search", json={"question": "这个项目还有名额吗？", "project_id": pid})
+        assert lookup.json() == {"kind": "unavailable"}
         assert reader.put(path,json=data).status_code == 404
         data["goal"] += "（复核稿）"
         edited = owner.put(path,json=data)

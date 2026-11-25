@@ -190,6 +190,10 @@ export function createTongyanClient(options: ClientOptions = {}) {
       mine: () => send<T.ItemList<T.Club>>('GET','/me/clubs'),
       edit: (id:RecordId,club:T.ClubInput) => send<T.Club>('PUT',`/clubs/${id}`,club),
     },
+    knowledge: {
+      search: (question: string, projectId: number | null, signal?: AbortSignal) =>
+        send<T.KnowledgeResult>('POST','/knowledge/search',{ question, project_id: projectId },signal),
+    },
     articles: {
       list: (filters:{direction?:string;stage?:string;q?:string;page?:number}={}) =>
         send<T.Page<T.ArticleSummary>>('GET',withQuery('/articles',filters)),

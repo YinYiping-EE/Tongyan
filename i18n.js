@@ -46,7 +46,7 @@
     '对话类型':'Conversation mode', '找项目':'Find projects', '问经验':'Ask a question', '开始探索':'Start exploring', '提问同研':'Ask Tongyan',
     '试试这样问':'Try a question', '示例数据 · 本地交互演示，输入不会发送至 AI 服务':'Sample data · Local demo. Your input is not sent to an AI service.',
     '按方向、可投入时间和新手条件筛选项目库':'Filter the project catalog by focus, weekly hours and beginner options.',
-    '说说你想了解的方向和问题':'Enter a topic and your question', '从经验库查找相关原文和出处':'Find passages and sources in the experience library.',
+    '输入项目名称或经验问题':'Enter a project name or a question', '查询项目招募和经验出处':'Look up recruitment details and published advice.',
     '数据项目怎么开始？':'Where do I start with a data project?', '第一次做数据类科研，应该怎么开始？':'How do I start my first data research project?',
     'Web 新手做什么？':'What can beginners do on a web project?', '第一次加入 Web 项目，可以先做什么？':'What should I do first on a web project?',
     '嵌入式项目怎么准备？':'How do I prepare for an embedded project?', '第一次参加嵌入式项目，要提前准备什么？':'How do I prepare for my first embedded project?',

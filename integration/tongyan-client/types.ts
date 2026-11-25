@@ -325,6 +325,21 @@ export interface ArticleSummary extends SourceArticle {
 }
 export interface ArticleDetail extends ArticleSummary { body: string }
 export interface ArticleExcerpt extends ArticleSummary { excerpt: string }
+export interface RecruitmentFacts {
+  id: number
+  title: string
+  goal: string
+  deadline: string
+  recruitment_revision: number
+  recruitment_status: Exclude<ProjectFilterStatus, 'all'>
+  terms_updated_at: string | null
+  checked_at: string
+  roles: Pick<Role, 'id' | 'name' | 'min_hours' | 'is_open' | 'remaining_capacity' | 'accepts_beginners' | 'prerequisites'>[]
+}
+export type KnowledgeResult = { kind: 'recruitment'; project: RecruitmentFacts }
+  | { kind: 'projects'; items: Pick<RecruitmentFacts, 'id' | 'title'>[] }
+  | { kind: 'articles'; items: ArticleExcerpt[] }
+  | { kind: 'unavailable' }
 export type ArticleStatus = 'draft' | 'in_review' | 'published' | 'returned' | 'superseded'
 export interface ArticleVersionStub {
   id: number

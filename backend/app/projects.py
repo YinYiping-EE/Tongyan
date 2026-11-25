@@ -12,6 +12,7 @@ from .recruitment import (HAS_OPEN_ROLES, PUBLIC_RECRUITMENT_STATUS, ROLES_WITH_
 router = APIRouter(prefix="/projects")
 Short = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
 Description = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2000)]
+PUBLIC_PROJECT = "p.status<>'draft' AND p.hidden_at IS NULL"
 
 class Form(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
@@ -304,7 +305,34 @@ def discover(direction: str = "", beginners: bool = False, max_hours: float = Qu
 @router.get("/{project_id}")
 def details(project_id:int, db:Session=Depends(db_session)):
     p = row(db, f"""SELECT p.*, {PUBLIC_RECRUITMENT_STATUS} AS recruitment_status FROM projects p
-        WHERE p.id=:id AND p.status<>'draft' AND p.hidden_at IS NULL""", id=project_id)
+        WHERE p.id=:id AND {PUBLIC_PROJECT}""", id=project_id)
     if not p:
         raise HTTPException(404, "项目不存在")
     return attach_roles(db,[p])[0]
+
+
+def public_recruitment_facts(db: Session, question: str, name: str, project_id: int | None):
+    matches = "p.id=:project_id" if project_id is not None else """(
+        position(lower(p.title) in lower(:question)) > 0
+        OR (:name<>'' AND position(lower(:name) in lower(p.title)) > 0))"""
+    # Read the public state and remaining places in one database snapshot.
+    candidates = db.execute(text(f"""WITH matches AS (
+        SELECT p.*, lower(p.title)=lower(:name) AS exact
+        FROM projects p WHERE {PUBLIC_PROJECT} AND {matches}
+        ORDER BY exact DESC,p.id DESC LIMIT 4
+    )
+    SELECT p.id,p.title,p.goal,p.deadline,p.recruitment_revision,p.exact,
+        {PUBLIC_RECRUITMENT_STATUS} AS recruitment_status,
+        v.created_at AS terms_updated_at,statement_timestamp() AS checked_at,
+        coalesce((SELECT jsonb_agg(jsonb_build_object(
+            'id',r.id,'name',r.name,'min_hours',r.min_hours,'is_open',r.is_open,
+            'remaining_capacity',r.remaining_capacity,'accepts_beginners',r.accepts_beginners,
+            'prerequisites',r.prerequisites) ORDER BY r.id)
+            FROM {ROLES_WITH_REMAINING} r WHERE r.project_id=p.id), '[]'::jsonb) AS roles
+    FROM matches p LEFT JOIN recruitment_versions v
+        ON v.project_id=p.id AND v.revision=p.recruitment_revision
+    ORDER BY p.exact DESC,p.id DESC"""),
+        {"question": question, "name": name, "project_id": project_id}).mappings().all()
+    if candidates and candidates[0]["exact"]:
+        candidates = [candidate for candidate in candidates if candidate["exact"]]
+    return [dict(candidate) for candidate in candidates]

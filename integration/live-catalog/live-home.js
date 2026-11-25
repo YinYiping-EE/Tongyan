@@ -1,4 +1,5 @@
-import { api, beijingDate, directions, escape, isUnauthorized, linkTo, pageLink, projectCategories, t } from './live-ui.js'
+import { api, beijingDate, directions, escape, isUnauthorized, linkTo, pageLink,
+  projectCategories, projectStatus, readId, t } from './live-ui.js'
 
 const directionLabel = (value) => Object.hasOwn(directions, value) ? t(...directions[value]) : value
 const coverImages = {
@@ -205,24 +206,60 @@ document.addEventListener('tongyan:find-projects', (event) => {
 
 const experienceOutput = document.getElementById('ai-response')
 const askButton = document.getElementById('ask-button')
+const projectContext = readId(new URLSearchParams(location.search).get('about'))
 let experience
+
+function recruitmentFacts(project, question) {
+  const normalized = question.toLowerCase()
+  const namedRoles = project.roles.filter((role) => normalized.includes(role.name.toLowerCase()))
+  const roles = (namedRoles.length ? namedRoles : project.roles).slice(0, 4)
+  const showPlaces = ['published', 'full'].includes(project.recruitment_status)
+  const source = t('查看项目详情和全部岗位', 'View project and all roles')
+  return `<div class="experience-results"><h3>${escape(project.title)}</h3>
+    <p>${projectStatus(project.recruitment_status)} · ${t('招募截止（北京时间）', 'Deadline (China time)')} ${beijingDate(project.deadline)}</p>
+    <p>${escape(project.goal)}</p>
+    <ul class="experience-results">${roles.map((role) => {
+      const availability = showPlaces && role.is_open
+        ? t(`剩余 ${role.remaining_capacity} 个名额`, `${role.remaining_capacity} places left`)
+        : t('当前不可申请', 'Applications closed')
+      return `<li><h3>${escape(role.name)}</h3>
+        <p>${availability} · ${t(`每周至少 ${role.min_hours} 小时`, `At least ${role.min_hours} hours a week`)} ·
+          ${role.accepts_beginners ? t('接收新手', 'Beginners welcome') : t('要求相关基础', 'Relevant experience required')}</p>
+        <p>${t('所需基础', 'Prerequisites')} · ${escape(role.prerequisites)}</p></li>`
+    }).join('')}</ul>
+    <p class="article-meta">${t('招募版本', 'Recruitment version')} v${project.recruitment_revision}
+      ${project.terms_updated_at ? ` · ${t('更新于', 'Updated')} ${beijingDate(project.terms_updated_at)}` : ''}
+      · ${t('查询于', 'Checked')} ${beijingDate(project.checked_at)}</p>
+  </div>${pageLink('projects.html', source, { project: project.id })}`
+}
 
 function renderExperience() {
   if (!experience) return
-  const { items, failed } = experience
-  const title = t('经验库检索结果', 'Experience library results')
+  const { result, failed, question } = experience
+  const title = result?.kind === 'recruitment' ? t('项目招募信息', 'Recruitment details')
+    : result?.kind === 'articles' ? t('经验库检索结果', 'Experience library results') : t('查询结果', 'Search results')
   const libraryLink = pageLink('library.html', t('浏览经验库', 'Browse the library'))
-  let content = `<p>${t('正在查找相关经验…', 'Searching the experience library…')}</p>`
+  let content = `<p>${t('正在查询…', 'Searching…')}</p>`
   if (failed) {
-    content = `<p>${t('暂时无法检索经验，请重新提交问题。', 'Search is unavailable. Submit your question to try again.')}</p>${libraryLink}`
-  } else if (items?.length) {
+    content = `<p>${t('暂时无法查询，请重新提交问题。', 'Search is unavailable. Submit your question to try again.')}</p>${libraryLink}`
+  } else if (result?.kind === 'recruitment') {
+    content = recruitmentFacts(result.project, question)
+  } else if (result?.kind === 'projects') {
+    content = `<p>${t('找到多个项目，请选择要查询的项目。', 'Several projects matched. Choose the one you mean.')}</p>
+      <ul class="experience-results">${result.items.map((item) => `<li>${pageLink('index.html', escape(item.title),
+        { mode: 'knowledge', about: item.id }, 'experience-title')}</li>`).join('')}</ul>`
+  } else if (result?.kind === 'unavailable') {
+    content = `<p>${t('没有找到可公开查看的招募信息。请补充项目全名，或先在项目库中查找。',
+      'No public recruitment record matched. Enter the full project name or browse the catalog.')}</p>
+      ${pageLink('projects.html', t('浏览项目库', 'Browse projects'), { status: 'all' })}`
+  } else if (result?.items.length) {
     content = `<p>${t('以下片段来自已发布文章。', 'Excerpts from published articles.')}</p>
-      <ul class="experience-results">${items.map((item) => `<li>
+      <ul class="experience-results">${result.items.map((item) => `<li>
         <h3>${pageLink('library.html', escape(item.title), { id: item.id, revision: item.revision }, 'experience-title')}</h3>
         <p>${escape(item.excerpt)}</p>
         <p class="article-meta">${escape(item.source)} · v${item.revision} · ${beijingDate(item.updated_at)}</p>
       </li>`).join('')}</ul>${libraryLink}`
-  } else if (items) {
+  } else if (result) {
     content = `<p>${t('没有找到相关经验。试试补充项目方向或任务关键词。',
       'No relevant articles found. Try a project topic or a specific task.')}</p>${libraryLink}`
   }
@@ -233,10 +270,9 @@ function renderExperience() {
   document.dispatchEvent(new CustomEvent('tongyan:home-render', { detail: experienceOutput }))
 }
 
-document.addEventListener('tongyan:search-experience', async (event) => {
-  event.preventDefault()
+async function searchExperience(question, projectId = null) {
   if (askButton.disabled) return
-  experience = {}
+  experience = { question }
   askButton.disabled = true
   askButton.setAttribute('aria-busy', 'true')
   experienceOutput.hidden = false
@@ -245,15 +281,21 @@ document.addEventListener('tongyan:search-experience', async (event) => {
   const controller = new AbortController()
   const timeout = setTimeout(() => controller.abort(), 8000)
   try {
-    experience = await api.articles.search(event.detail, controller.signal)
+    experience.result = await api.knowledge.search(question, projectId, controller.signal)
   } catch {
-    experience = { failed: true }
+    experience.failed = true
   } finally {
     clearTimeout(timeout)
     askButton.disabled = false
     askButton.removeAttribute('aria-busy')
     renderExperience()
   }
+}
+
+document.addEventListener('tongyan:search-experience', (event) => {
+  event.preventDefault()
+  const useContext = /(?:这个|该|本)项目|\b(?:this|the current) project\b/i.test(event.detail)
+  searchExperience(event.detail, useContext ? projectContext : null)
 })
 
 const accountReady = (async () => {
@@ -314,3 +356,8 @@ document.addEventListener('click', (event) => {
 })
 window.addEventListener('pageshow', (event) => { if (event.persisted) location.reload() })
 keys.forEach(load)
+if (projectContext) {
+  const question = t('这个项目的岗位、名额和截止时间是什么？', 'What are the roles, remaining places and deadline for this project?')
+  document.getElementById('ai-input').value = question
+  searchExperience(question, projectContext)
+}

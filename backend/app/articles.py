@@ -96,9 +96,13 @@ def directory(direction: str = "", stage: str = "", q: str = Query("",max_length
 
 @router.post("/articles/search")
 def search(data: ExperienceQuestion, db: Session = Depends(db_session)):
-    patterns, focus = search_patterns(data.question)
+    return {"items": search_published_excerpts(db, data.question)}
+
+
+def search_published_excerpts(db: Session, question: str):
+    patterns, focus = search_patterns(question)
     if not patterns:
-        return {"items": []}
+        return []
     articles = db.execute(text(f"""SELECT {PUBLIC_FIELDS},v.body {PUBLIC_SOURCE}
         CROSS JOIN LATERAL (
             SELECT count(*) FILTER(WHERE v.title ~* pattern) AS title_hits,
@@ -115,7 +119,7 @@ def search(data: ExperienceQuestion, db: Session = Depends(db_session)):
         result = dict(article)
         result["excerpt"] = relevant_excerpt(result.pop("body"), patterns)
         results.append(result)
-    return {"items": results}
+    return results
 
 
 @router.get("/articles/{article_id}")

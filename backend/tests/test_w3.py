@@ -136,6 +136,14 @@ def test_project_status_matches_directory_detail_and_bookmark():
         detail = request(student, "GET", path)
         assert detail["status"] == stored_status
         assert detail["recruitment_status"] == status
+        answer = request(student, "POST", "/knowledge/search", json={
+            "question": "这个项目还有名额吗？", "project_id": project_id,
+        })
+        assert answer["kind"] == "recruitment" and answer["project"]["recruitment_status"] == status
+        assert answer["project"]["deadline"] == detail["deadline"]
+        assert [r["remaining_capacity"] for r in answer["project"]["roles"]] == [
+            r["remaining_capacity"] for r in detail["roles"]
+        ]
         for status_filter in ("all", status):
             listed = request(student, "GET", "/projects", params={"direction": direction, "status": status_filter})["items"]
             assert [(item["id"], item["recruitment_status"]) for item in listed] == [(project_id, status)]

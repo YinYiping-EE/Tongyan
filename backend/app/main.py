@@ -8,14 +8,14 @@ from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
-from . import accounts, applications, articles, clubs, matching, moderation, projects, tasks, team_workspace, workspace
+from . import accounts, applications, articles, clubs, knowledge, matching, moderation, projects, tasks, team_workspace, workspace
 from .db import engine
 
 app = FastAPI(title="同研 · 校园项目招募")
 EXPECTED_REVISION = ScriptDirectory(str(Path(__file__).resolve().parents[1] / "migrations")).get_current_head()
 for router in (accounts.router, projects.router, workspace.router, applications.router,
                tasks.router, team_workspace.router, clubs.router, articles.router, moderation.router,
-               matching.router):
+               matching.router, knowledge.router):
     app.include_router(router, prefix=accounts.PREFIX)
 
 def error(request, status, message, code=None):

@@ -170,6 +170,7 @@ function renderDetail() {
     ${stillRecruiting ? pageLink('apply.html', t('申请加入', 'Apply to join'),
       focused?.is_open && focused.remaining_capacity > 0 ? { project: project.id, role: focused.id } : { project: project.id },
       'primary-button') : ''}
+    ${pageLink('index.html', t('查询招募信息', 'Ask about recruitment'), { mode: 'knowledge', about: project.id })}
     ${back}${favoriteAction(project)}${reportLink('project', project.id)}</div>`
 }
 
