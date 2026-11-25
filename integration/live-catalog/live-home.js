@@ -1,5 +1,6 @@
 import { api, beijingDate, directions, escape, isUnauthorized, linkTo, pageLink,
   projectCategories, projectStatus, readId, t } from './live-ui.js'
+import { guideTopics } from './guide-content.js'
 
 const directionLabel = (value) => Object.hasOwn(directions, value) ? t(...directions[value]) : value
 const coverImages = {
@@ -233,15 +234,30 @@ function recruitmentFacts(project, question) {
   </div>${pageLink('projects.html', source, { project: project.id })}`
 }
 
+function guideAnswer(question) {
+  const matches = guideTopics.flatMap((topic) => {
+    const steps = topic.steps.filter(([pattern]) => pattern.test(question))
+    return steps.length ? [{ ...topic, steps }] : []
+  }).slice(0, 2)
+  if (!matches.length) return ''
+  return `<ul class="experience-results">${matches.map(({ id, title, steps }) => `<li>
+      <h3><a class="experience-title" href="${escape(linkTo('guide.html'))}#${id}">${t(...title)}</a></h3>
+      ${steps.map(([, zh, en]) => `<p>${t(zh, en)}</p>`).join('')}
+      <p class="article-meta">${t('来源 · 同研试用指南', 'Source · Tongyan pilot guide')}</p>
+    </li>`).join('')}</ul>`
+}
+
 function renderExperience() {
   if (!experience) return
   const { result, failed, question } = experience
+  const guide = failed || result?.kind === 'articles' ? guideAnswer(question) : ''
   const title = result?.kind === 'recruitment' ? t('项目招募信息', 'Recruitment details')
-    : result?.kind === 'articles' ? t('经验库检索结果', 'Experience library results') : t('查询结果', 'Search results')
+    : guide ? t('试用指南答疑', 'Pilot guide answers')
+      : result?.kind === 'articles' ? t('经验库检索结果', 'Experience library results') : t('查询结果', 'Search results')
   const libraryLink = pageLink('library.html', t('浏览经验库', 'Browse the library'))
   let content = `<p>${t('正在查询…', 'Searching…')}</p>`
   if (failed) {
-    content = `<p>${t('暂时无法查询，请重新提交问题。', 'Search is unavailable. Submit your question to try again.')}</p>${libraryLink}`
+    content = `<p>${t('暂时无法查询经验库，请重新提交问题。', 'The library search is unavailable. Submit your question to try again.')}</p>${libraryLink}`
   } else if (result?.kind === 'recruitment') {
     content = recruitmentFacts(result.project, question)
   } else if (result?.kind === 'projects') {
@@ -252,6 +268,8 @@ function renderExperience() {
     content = `<p>${t('没有找到可公开查看的招募信息。请补充项目全名，或先在项目库中查找。',
       'No public recruitment record matched. Enter the full project name or browse the catalog.')}</p>
       ${pageLink('projects.html', t('浏览项目库', 'Browse projects'), { status: 'all' })}`
+  } else if (guide) {
+    content = ''
   } else if (result?.items.length) {
     content = `<p>${t('以下片段来自已发布文章。', 'Excerpts from published articles.')}</p>
       <ul class="experience-results">${result.items.map((item) => `<li>
@@ -261,12 +279,13 @@ function renderExperience() {
       </li>`).join('')}</ul>${libraryLink}`
   } else if (result) {
     content = `<p>${t('没有找到相关经验。试试补充项目方向或任务关键词。',
-      'No relevant articles found. Try a project topic or a specific task.')}</p>${libraryLink}`
+      'No relevant articles found. Try a project topic or a specific task.')}</p>${libraryLink}
+      ${pageLink('guide.html', t('查看试用指南', 'Read the pilot guide'), {}, 'text-button')}`
   }
   experienceOutput.setAttribute('aria-label', title)
   experienceOutput.innerHTML = `<header class="response-title"><h2>${title}</h2>
     <button class="text-button" type="button" data-action="dismiss-response" aria-label="${t('收起结果', 'Hide results')}">${icon('close')}</button>
-    </header>${content}`
+    </header>${guide}${content}`
   document.dispatchEvent(new CustomEvent('tongyan:home-render', { detail: experienceOutput }))
 }
 
