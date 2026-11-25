@@ -38,6 +38,49 @@ def account(*, return_credentials=False):
     client.headers["x-csrf-token"] = login.json()["csrf"]
     return (client, creds) if return_credentials else client
 
+
+def test_ai_outline_does_not_write_or_invent_recruitment_terms(monkeypatch):
+    from app import project_outline
+
+    monkeypatch.delenv("TONGYAN_TEST_LIVE_HTTP", raising=False)
+    monkeypatch.delenv("DASHSCOPE_API_KEY", raising=False)
+    client = account()
+    original = {"notes": "项目目标：整理校园植物图像。每周投入16小时。联系人 owner@example.invalid",
+                "declared_roles": ["图像整理"]}
+    path = PREFIX + "/project-outline"
+    with TestClient(app, base_url=ORIGIN, headers={"origin": ORIGIN}) as visitor:
+        assert visitor.post(path, json=original).status_code == 401
+    assert client.get(path + "/capabilities").json() == {"available": False}
+    assert client.post(path, json=original).status_code == 503
+
+    monkeypatch.setenv("DASHSCOPE_API_KEY", "local-test-key")
+    generated = {
+        "fields": {"title": "校园植物图像整理", "goal": "每周投入6小时即可完成", "summary": "整理并复核图像样本"},
+        "roles": [{"name": "图像整理", "responsibilities": "标记图像来源", "required_skills": ["Python"]},
+                  {"name": "宣发运营", "responsibilities": "推广项目"}],
+        "stages": [{"title": "样本复核", "deliverable": "输出带编号的抽查记录"}],
+    }
+
+    def stub(key, user_id, prompt, context, max_tokens):
+        assert key == "local-test-key" and "owner@example.invalid" not in context["notes"]
+        assert context["declared_roles"] == ["图像整理"]
+        assert "JSON" in prompt
+        return generated
+
+    monkeypatch.setattr(project_outline, "structured_chat", stub)
+    assert client.get(path + "/capabilities").json() == {"available": True}
+    assert client.post(path, json=original, headers={"x-csrf-token": ""}).status_code == 403
+    response = client.post(path, json=original)
+    assert response.status_code == 200, response.text
+    assert response.json() == {
+        "fields": {"title": "校园植物图像整理", "summary": "整理并复核图像样本"},
+        "roles": [generated["roles"][0]], "stages": generated["stages"],
+    }
+    generated["roles"][0]["capacity"] = 20
+    assert client.post(path, json=original).status_code == 502
+    assert client.get(PREFIX + "/projects/mine").json() == []
+
+
 def test_reusable_invite_accepts_multiple_distinct_accounts(monkeypatch):
     code = os.environ.get("TONGYAN_TEST_REUSABLE_INVITE")
     options = {"base_url": ORIGIN, "headers": {"origin": ORIGIN}}
