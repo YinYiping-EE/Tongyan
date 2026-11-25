@@ -240,5 +240,12 @@ root.addEventListener('submit', (event) => {
   if (form.dataset.collab) updateTeam(form.dataset.collab, new FormData(form))
   else review(Number(form.dataset.reject), false)
 })
+root.addEventListener('change', (event) => {
+  const control = event.target
+  if (control.matches('form[data-collab="batch"] input[name="included"]')) {
+    control.closest('section').querySelector('[data-batch-fields]').disabled = !control.checked
+    control.form.querySelector('button[type="submit"]').disabled = !control.form.querySelector('input[name="included"]:checked')
+  }
+})
 draw()
 load()

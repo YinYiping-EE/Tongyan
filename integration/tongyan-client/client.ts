@@ -162,6 +162,8 @@ export function createTongyanClient(options: ClientOptions = {}) {
       list: (projectId:RecordId) => send<T.ItemList<T.TeamTask>>('GET',`/projects/${projectId}/tasks`),
       history: (id:RecordId) => send<T.ItemList<T.TaskEvent>>('GET',`/tasks/${id}/history`),
       create: (projectId:RecordId,task:T.TaskInput) => send<T.TeamTask>('POST',`/projects/${projectId}/tasks`,task),
+      createBatch: (projectId:RecordId,requestId:string,tasks:T.BatchTaskInput[]) =>
+        send<{task_ids:number[]}>('POST',`/projects/${projectId}/tasks/batch`,{ request_id:requestId, tasks }),
       edit: (id:RecordId,task:T.TaskInput & {version:number}) => send<T.TeamTask>('PUT',`/tasks/${id}`,task),
       start: (id:RecordId,version:number) => send<T.TeamTask>('POST',`/tasks/${id}/start`,{version}),
       submit: (id:RecordId,version:number,output_url:string) =>

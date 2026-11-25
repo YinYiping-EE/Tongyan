@@ -18,12 +18,18 @@ const resourceStatus = {
   broken: ['链接已确认失效，请联系资料提交者更新', 'Link confirmed broken. Ask the contributor to update it.'],
 }
 
-function form(label, action, fields, saving, version) {
+const starterTasks = [
+  ['确认工作范围', 'Confirm the scope'],
+  ['完成首轮交付', 'Complete the first deliverable'],
+  ['复核并归档成果', 'Review and archive the result'],
+]
+
+function form(label, action, fields, saving, version, canSubmit = true) {
   return `<form data-collab="${action}" method="post" class="work-form">
     <fieldset ${saving ? 'disabled' : ''}>
       ${version ? `<input type="hidden" name="version" value="${version}">` : ''}
       <div class="form-grid">${fields}</div>
-      <div class="form-actions"><button class="primary-button" type="submit">${label}</button></div>
+      <div class="form-actions"><button class="primary-button" type="submit" ${canSubmit ? '' : 'disabled'}>${label}</button></div>
     </fieldset>
   </form>`
 }
@@ -47,6 +53,7 @@ export function createCollaboration(projectId, view, params) {
   let tasks = []
   let resources = []
   let history = []
+  let batchRequestId
   const draft = new Map()
   const link = (text, options = {}, style) => pageLink('team.html', text, { project: projectId, view, ...options }, style)
   const listTasks = () => api.tasks.list(projectId)
@@ -64,7 +71,9 @@ export function createCollaboration(projectId, view, params) {
       const values = new URLSearchParams()
       for (const control of element.elements) {
         if (!control.name) continue
-        if (control.multiple) {
+        if (control.type === 'checkbox') {
+          if (control.checked) values.append(control.name, control.value)
+        } else if (control.multiple) {
           for (const option of control.selectedOptions) values.append(control.name, option.value)
         } else values.set(control.name, control.value)
       }
@@ -99,7 +108,8 @@ export function createCollaboration(projectId, view, params) {
   }
 
   function board(owner) {
-    return `<div class="work-shortcuts">${owner ? link(t('新建任务', 'New task'), { task: 'new' }, 'primary-button') : ''}</div>
+    return `<div class="work-shortcuts">${owner ? link(t('新建任务', 'New task'), { task: 'new' }, 'primary-button')
+      + link(t('批量新建', 'Create tasks in bulk'), { task: 'batch' }) : ''}</div>
       <div class="task-board" style="grid-template-columns:repeat(auto-fit,minmax(min(100%, 13rem),1fr))">
         ${Object.entries(taskStates).map(([state, label]) => {
           const column = tasks.filter((item) => item.status === state)
@@ -111,6 +121,40 @@ export function createCollaboration(projectId, view, params) {
           </section>`
         }).join('')}
       </div>`
+  }
+
+  function taskBatch(team, saving) {
+    const stored = draft.get('batch')
+    const draftLabel = (id) => t(`草稿 ${id}`, `Draft ${id}`)
+    const fields = starterTasks.map((label, index) => {
+      const id = index + 1
+      const checked = !stored || stored.getAll('included').includes(String(id))
+      const field = (name, fallback) => value('batch', `${name}-${id}`, fallback)
+      return `<section class="work-panel wide">
+        <h3>${draftLabel(id)}</h3>
+        <label class="check-option"><input type="checkbox" name="included" value="${id}" ${checked ? 'checked' : ''}>
+          ${t('保存这项任务', 'Save this task')}</label>
+        <fieldset class="form-grid" data-batch-fields ${checked ? '' : 'disabled'}>
+          ${input(`title-${id}`, t('任务名称', 'Task name'), field('title', t(...label)), 'minlength="2" maxlength="60"')}
+          ${area(`deliverable-${id}`, t('交付成果', 'Deliverable'), field('deliverable'))}
+          ${area(`criteria-${id}`, t('验收标准', 'Acceptance criteria'), field('criteria'))}
+          ${input(`deadline-${id}`, t('截止（北京时间）', 'Deadline (China time)'), field('deadline'), 'type="datetime-local"')}
+          <label class="field">${t('责任人', 'Assignee')}
+            <select required name="assignee-${id}"><option value="">${t('选择成员', 'Choose a member')}</option>
+              ${team.members.map((member) => `<option value="${member.id}" ${field('assignee') === String(member.id) ? 'selected' : ''}>${escape(member.display_name)}</option>`).join('')}
+            </select></label>
+          ${index ? `<label class="field wide">${t('本批前置任务（可多选）', 'Prerequisites from this batch (multiple allowed)')}
+            <select name="depends-${id}" multiple size="${index + 1}">
+              ${starterTasks.slice(0, index).map((_, i) => `<option value="${i + 1}" ${stored?.getAll(`depends-${id}`).includes(String(i + 1)) ? 'selected' : ''}>${draftLabel(i + 1)}</option>`).join('')}
+            </select></label>` : ''}
+        </fieldset>
+      </section>`
+    }).join('')
+    return `<h2>${t('批量新建任务', 'Create tasks in bulk')}</h2>
+      <p class="work-note">${t('编辑并勾选要加入看板的任务。需要的前置任务也要勾选。', 'Edit and select the tasks to add. Select any prerequisites they depend on.')}</p>
+      ${form(t('确认保存所选任务', 'Save selected tasks'), 'batch', fields, saving,
+        undefined, !stored || stored.getAll('included').length > 0)}
+      ${link(t('返回看板', 'Back to task board'))}`
   }
 
   function taskDetail(item, team, member, owner, saving) {
@@ -195,6 +239,7 @@ export function createCollaboration(projectId, view, params) {
   function render(team, member, owner, saving) {
     if (view === 'resources') return resourcePanel(member, owner, saving)
     if (params.get('task') === 'new' && owner) return taskEditor(null, team, saving) + link(t('返回看板', 'Back to task board'))
+    if (params.get('task') === 'batch' && owner) return taskBatch(team, saving)
     const item = tasks.find((entry) => entry.id === taskId)
     return item ? taskDetail(item, team, member, owner, saving) : board(owner)
   }
@@ -202,7 +247,19 @@ export function createCollaboration(projectId, view, params) {
   async function submit(action, data) {
     const value = (name) => data.get(name)?.trim() ?? ''
     const version = Number(data.get('version'))
-    if (action === 'task') {
+    if (action === 'batch') {
+      const selected = data.getAll('included').map(Number)
+      if (!selected.length) throw new Error(t('请至少选择一项任务。', 'Select at least one task.'))
+      const payload = selected.map((id) => ({
+        draft_id: id,
+        title: value(`title-${id}`), deliverable: value(`deliverable-${id}`), criteria: value(`criteria-${id}`),
+        deadline: value(`deadline-${id}`) + ':00+08:00', assignee_membership_id: Number(data.get(`assignee-${id}`)),
+        draft_prerequisites: data.getAll(`depends-${id}`).map(Number),
+      }))
+      batchRequestId ??= crypto.randomUUID()
+      await api.tasks.createBatch(projectId, batchRequestId, payload)
+      return {}
+    } else if (action === 'task') {
       const previous = tasks.find((item) => item.id === taskId)
       const minute = value('deadline')
       const oldMinute = previous

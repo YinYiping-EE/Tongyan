@@ -1,4 +1,7 @@
+from graphlib import CycleError, TopologicalSorter
+from hashlib import sha256
 from typing import Literal
+from uuid import UUID
 
 from fastapi import APIRouter, Depends
 from pydantic import AnyHttpUrl, AwareDatetime, Field, field_validator
@@ -32,6 +35,16 @@ class TaskInput(Form):
         if any(item <= 0 for item in values) or len(set(values)) != len(values):
             raise ValueError("前置任务编号必须为不同的正整数")
         return values
+
+
+class BatchTaskInput(TaskInput):
+    draft_id: int = Field(ge=1, le=10)
+    draft_prerequisites: list[int] = Field(default_factory=list, max_length=9)
+
+
+class TaskBatch(Form):
+    request_id: UUID
+    tasks: list[BatchTaskInput] = Field(min_length=1, max_length=10)
 
 
 class TaskEdit(TaskInput, Versioned):
@@ -166,18 +179,64 @@ def task_history(task_id: int, user=Depends(identity), db: Session = Depends(db_
     return {"items": [dict(event) for event in events]}
 
 
+def insert_task(db, project_id, data, actor_id, prerequisite_ids):
+    new = row(db, """INSERT INTO team_tasks(project_id,title,deliverable,criteria,deadline,assignee_membership_id)
+        VALUES(:p,:title,:deliverable,:criteria,:deadline,:assignee_membership_id) RETURNING id""",
+        p=project_id, **data.model_dump(include={"title", "deliverable", "criteria", "deadline", "assignee_membership_id"}))
+    store_dependencies(db, project_id, new.id, prerequisite_ids)
+    record_task(db, new.id, actor_id, "created")
+    return new.id
+
+
 @router.post("/projects/{project_id}/tasks", status_code=201)
 def create_task(project_id: int, data: TaskInput, user=Depends(identity), db: Session = Depends(db_session)):
     project, _ = team_access(db, project_id, user["id"], owner=True, write=True)
     validate_assignment(db, project, data)
-    new = row(db, """INSERT INTO team_tasks(project_id,title,deliverable,criteria,deadline,assignee_membership_id)
-        VALUES(:p,:title,:deliverable,:criteria,:deadline,:assignee_membership_id) RETURNING id""",
-        p=project_id, **data.model_dump(exclude={"prerequisite_ids"}))
-    store_dependencies(db, project_id, new.id, data.prerequisite_ids)
-    record_task(db, new.id, user["id"], "created")
-    result = task_view(db, new.id)
+    task_id = insert_task(db, project_id, data, user["id"], data.prerequisite_ids)
+    result = task_view(db, task_id)
     db.commit()
     return result
+
+
+@router.post("/projects/{project_id}/tasks/batch", status_code=201)
+def create_batch(project_id: int, data: TaskBatch, user=Depends(identity), db: Session = Depends(db_session)):
+    project, _ = team_access(db, project_id, user["id"], owner=True, write=True)
+    params = {"p": project_id, "request_id": data.request_id}
+    digest = sha256(data.model_dump_json().encode("utf-8")).hexdigest()
+    receipt = row(db, """SELECT request_digest, task_ids FROM task_batches
+        WHERE project_id=:p AND request_id=:request_id""", **params)
+    if receipt:
+        if receipt.request_digest != digest:
+            raise RecruitmentError(409, "TASK_BATCH_ALREADY_SAVED", "这批任务已保存，请返回看板核对")
+        return {"task_ids": receipt.task_ids}
+
+    selected = {task.draft_id: task for task in data.tasks}
+    if len(selected) != len(data.tasks):
+        raise RecruitmentError(422, "DUPLICATE_TASK_DRAFT", "任务草稿编号不可重复")
+    dependencies = {task.draft_id: task.draft_prerequisites for task in data.tasks}
+    if any(set(ids) - selected.keys() or len(set(ids)) != len(ids) for ids in dependencies.values()):
+        raise RecruitmentError(422, "INVALID_DRAFT_PREREQUISITE", "选中任务的前置草稿也须选中，且不可重复")
+    try:
+        order = tuple(TopologicalSorter(dependencies).static_order())
+    except CycleError as error:
+        raise RecruitmentError(409, "TASK_CYCLE", "前置任务不能形成循环") from error
+
+    for task in data.tasks:
+        if len(task.prerequisite_ids) + len(task.draft_prerequisites) > 100:
+            raise RecruitmentError(422, "INVALID_PREREQUISITE", "每项任务最多可有 100 项前置任务")
+        validate_assignment(db, project, task)
+
+    created = {}
+    for draft_id in order:
+        task = selected[draft_id]
+        prerequisites = task.prerequisite_ids + [created[other] for other in task.draft_prerequisites]
+        created[draft_id] = insert_task(db, project_id, task, user["id"], prerequisites)
+
+    result = [created[task.draft_id] for task in data.tasks]
+    db.execute(text("""INSERT INTO task_batches(project_id,request_id,request_digest,task_ids)
+        VALUES(:p,:request_id,:digest,:ids)"""), dict(params, digest=digest, ids=result))
+    db.commit()
+    return {"task_ids": result}
 
 
 @router.put("/tasks/{task_id}")

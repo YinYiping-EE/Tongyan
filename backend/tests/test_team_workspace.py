@@ -1,4 +1,5 @@
 from datetime import datetime, timedelta, timezone
+from uuid import uuid4
 
 from test_w2 import account
 from test_w3 import invite, profile, project, request, submit
@@ -18,6 +19,34 @@ def task_input(assignee, **overrides):
         "deadline": (datetime.now(timezone.utc) + timedelta(days=3)).isoformat(),
         "assignee_membership_id": assignee,
     }, **overrides)
+
+
+def test_task_batch_is_atomic_and_retry_safe():
+    owner, student = account(), account()
+    project_id, role_id = project(owner)
+    member = join(owner, student, project_id, role_id)
+    board = f"/projects/{project_id}/tasks"
+    first = task_input(member, draft_id=1)
+    second = task_input(member, draft_id=2, title="复核标注结果", draft_prerequisites=[1])
+    payload = {"request_id": str(uuid4()), "tasks": [first, second]}
+
+    request(student, "POST", board+"/batch", 403, json=payload)
+    cycle = dict(payload, tasks=[dict(first, draft_prerequisites=[2]), second])
+    assert request(owner, "POST", board+"/batch", 409, json=cycle)["code"] == "TASK_CYCLE"
+    invalid = dict(payload, tasks=[first, dict(second, deadline="2099-01-01T00:00:00Z")])
+    assert request(owner, "POST", board+"/batch", 422, json=invalid)["code"] == "TASK_AFTER_PROJECT_END"
+    assert request(owner, "GET", board)["items"] == []
+
+    result = request(owner, "POST", board+"/batch", 201, json=payload)
+    assert request(owner, "POST", board+"/batch", 201, json=payload) == result
+    changed = dict(payload, tasks=[first, dict(second, title="更新复核标题")])
+    assert request(owner, "POST", board+"/batch", 409, json=changed)["code"] == "TASK_BATCH_ALREADY_SAVED"
+    tasks = request(student, "GET", board)["items"]
+    assert [task["id"] for task in tasks] == result["task_ids"]
+    assert tasks[1]["prerequisite_ids"] == [tasks[0]["id"]]
+    for task in tasks:
+        history = request(owner, "GET", f"/tasks/{task['id']}/history")["items"]
+        assert [event["action"] for event in history] == ["created"]
 
 
 def test_contact_is_private_unless_shared_with_current_teammates():

@@ -188,6 +188,10 @@ export interface TaskInput {
   assignee_membership_id: number
   prerequisite_ids?: number[]
 }
+export interface BatchTaskInput extends TaskInput {
+  draft_id: number
+  draft_prerequisites: number[]
+}
 export interface TaskSnapshot extends Omit<Required<TaskInput>,'assignee_membership_id'> {
   id: number
   project_id: number
