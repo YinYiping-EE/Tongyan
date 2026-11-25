@@ -1,5 +1,5 @@
 import { api, beijingDate, directions, drawPage, escape, isUnauthorized, pageLink,
-  requestError, setupPage, signInLink, t } from './live-ui.js'
+  requestError, setupPage, showMessage, signInLink, t } from './live-ui.js'
 import { bindSkillFields, skillField, skillTags } from './skill-tags.js'
 
 const root = document.querySelector('#work-root')
@@ -11,6 +11,11 @@ let busy = false
 let notice
 let profile
 let result
+let submittedCriteria
+let semanticResult
+let semanticController
+let showSemantic = false
+let semanticUnavailable = false
 let criteria = fromHome ? {
   skills: skillTags((promptInput.get('skills') ?? '').slice(0, 1000)).slice(0, 50).join(', '),
   directions: (promptInput.get('directions') ?? '').split(',').filter((item) => Object.hasOwn(directions, item)),
@@ -57,8 +62,11 @@ function criteriaForm() {
 function matchCard(item, hours) {
   const hasSkills = item.matched_skills.length + item.missing_skills.length > 0
   const places = item.remaining_capacity
+  const score = item.semantic_score === undefined
+    ? `${t('规则分数', 'Rule score')} ${percent(item.score)}`
+    : `${t('综合分数', 'Combined score')} ${percent(item.semantic_score)}`
   return `<article class="work-panel">
-    <header><h3>${escape(item.title)}</h3><span class="work-status">${t('规则分数', 'Rule score')} ${percent(item.score)}</span></header>
+    <header><h3>${escape(item.title)}</h3><span class="work-status">${score}</span></header>
     <p class="work-note"><strong>${escape(item.role_name)}</strong> · ${item.accepts_beginners ? t('接收新手', 'Beginners welcome') : t('需要相关基础', 'Prior knowledge required')}</p>
     <p>${t('你的时间', 'Your availability')} ${hours} ${t('小时 / 周', 'hours / week')} · ${t('岗位最低', 'Role minimum')} ${item.min_hours}
       ${t('小时 / 周', 'hours / week')} · ${t(`剩余 ${places} 个名额`, `${places} ${places === 1 ? 'place' : 'places'} left`)}</p>
@@ -67,6 +75,8 @@ function matchCard(item, hours) {
       <p><strong>${t('可补充的技能', 'Skills to develop')}</strong> · ${join(item.missing_skills) || t('无', 'None')}</p>`
       : `<p>${t('该岗位未填写技能标签。', 'This role has no skill tags.')}</p>`}
     <p><strong>${t('方向匹配度', 'Focus overlap')}</strong> · ${percent(item.direction_overlap)}</p>
+    ${item.semantic_similarity === undefined ? '' : `<p><strong>${t('岗位文本相似度', 'Role text similarity')}</strong>
+      · ${percent(item.semantic_similarity)} · ${t('规则分数', 'Rule score')} ${percent(item.score)}</p>`}
     <p><strong>${t('所需基础', 'Prerequisites')}</strong> · ${escape(item.prerequisites)}</p>
     <p><strong>${t('岗位职责', 'Responsibilities')}</strong> · ${escape(item.responsibilities)}</p>
     ${item.preparation_articles.length ? `<h4>${t('入门资料', 'Preparation articles')}</h4>
@@ -79,18 +89,56 @@ function matchCard(item, hours) {
   </article>`
 }
 
+function semanticControls() {
+  if (!result.model_available && !semanticResult) return ''
+  if (semanticResult) {
+    const label = showSemantic ? t('查看规则排序', 'View rule-based ranking') : t('查看 AI 语义排序', 'View AI ranking')
+    return `<button type="button" class="text-button" data-semantic-toggle>${label}</button>`
+  }
+  const label = semanticController ? t('正在比较岗位…', 'Comparing roles…') : t('用 AI 比较岗位', 'Compare roles with AI')
+  return `<button type="button" class="text-button" data-semantic-match aria-disabled="${Boolean(semanticController)}">${label}</button>
+    ${semanticUnavailable ? `<p class="work-note" role="status">${t('语义排序暂不可用，当前显示规则结果。',
+      'AI ranking is currently unavailable. Showing rule-based results.')}</p>` : ''}`
+}
+
 function resultBody() {
   if (!result) return ''
   if (!result.items.length) return `<section class="work-panel work-empty">
     <h2>${t('当前条件下没有可推荐的岗位', 'No matching roles under these criteria')}</h2>
     <p>${t('可调整投入时间或新手筛选，再查看匹配。', 'Adjust availability or the beginner filter and try again.')}</p>
   </section>`
+  const ranked = showSemantic ? semanticResult : result
+  const title = showSemantic ? t('AI 语义排序', 'AI ranking') : t('匹配结果', 'Matching results')
+  const method = showSemantic
+    ? t('综合分由规则分数占 65%、技能与方向和岗位说明的文本相似度占 35% 得出。',
+      'The combined score uses 65% rules and 35% text similarity between your skills, interests and each role.')
+    : t('排序依据为技能覆盖占 70%，方向重合占 30%。', 'Ranking uses 70% skill coverage and 30% focus overlap.')
   return `<section aria-labelledby="match-result-title">
-    <h2 id="match-result-title">${t('匹配结果', 'Matching results')}</h2>
-    <p class="work-note">${t('排序依据为技能覆盖占 70%，方向重合占 30%。',
-      'Ranking uses 70% skill coverage and 30% focus overlap.')}</p>
-    ${result.items.map((item) => matchCard(item, result.weekly_hours)).join('')}
+    <h2 id="match-result-title">${title}</h2>
+    <p class="work-note">${method}</p>
+    ${semanticControls()}
+    ${ranked.items.map((item) => matchCard(item, ranked.weekly_hours)).join('')}
   </section>`
+}
+
+function refreshResults(focusOn) {
+  const results = root.querySelector('#match-results')
+  results.innerHTML = resultBody()
+  const focus = focusOn ? results.querySelector(focusOn) : null
+  if (focus) {
+    if (!focus.matches('button')) focus.tabIndex = -1
+    focus.focus({ preventScroll: true })
+  }
+}
+
+function clearResults() {
+  semanticController?.abort()
+  semanticController = undefined
+  semanticUnavailable = false
+  semanticResult = undefined
+  showSemantic = false
+  submittedCriteria = undefined
+  result = undefined
 }
 
 function draw() {
@@ -149,14 +197,16 @@ async function match() {
   }
   busy = true
   notice = { text: t('正在匹配岗位…', 'Finding matching roles…') }
-  result = undefined
+  clearResults()
+  const query = {
+    skills, directions: criteria.directions, weekly_hours: Number(criteria.hours), beginners: criteria.beginners,
+    ...(fromHome ? { limit_directions: true } : {}),
+  }
   draw()
   try {
     const recommend = api.auth.account() ? api.matching.recommend : api.matching.preview
-    result = await recommend({
-      skills, directions: criteria.directions, weekly_hours: Number(criteria.hours), beginners: criteria.beginners,
-      ...(fromHome ? { limit_directions: true } : {}),
-    })
+    result = await recommend(query)
+    submittedCriteria = query
     notice = null
   } catch (error) {
     if (isUnauthorized(error) && !fromHome) state = 'anonymous'
@@ -169,12 +219,48 @@ async function match() {
   }
 }
 
+async function compareSemantically() {
+  if (!submittedCriteria || semanticController) return
+  const controller = new AbortController()
+  semanticController = controller
+  semanticUnavailable = false
+  refreshResults('[data-semantic-match]')
+  const timeout = setTimeout(() => controller.abort(), 10000)
+  try {
+    const ranked = await api.matching.semantic(submittedCriteria, controller.signal)
+    if (semanticController !== controller) return
+    if (ranked.items.some((item) => item.semantic_score !== undefined)) {
+      semanticResult = ranked
+      showSemantic = true
+    } else {
+      result = { ...ranked, model_available: result.model_available }
+      semanticUnavailable = true
+    }
+  } catch {
+    if (semanticController === controller) semanticUnavailable = true
+  } finally {
+    clearTimeout(timeout)
+    if (semanticController === controller) {
+      const keepFocus = document.activeElement?.matches('[data-semantic-match]')
+      semanticController = undefined
+      refreshResults(keepFocus ? '#match-result-title, .work-empty h2' : '')
+    }
+  }
+}
+
 bindSkillFields(root)
 setupPage(root, () => { store(); draw() })
 root.addEventListener('input', (event) => {
   if (!event.target.form?.hasAttribute('data-match-form')) return
-  result = undefined
+  clearResults()
   root.querySelector('#match-results')?.replaceChildren()
+})
+root.addEventListener('click', (event) => {
+  if (event.target.closest('[data-semantic-match]')) compareSemantically()
+  if (event.target.closest('[data-semantic-toggle]')) {
+    showSemantic = !showSemantic
+    refreshResults('#match-result-title')
+  }
 })
 root.addEventListener('submit', (event) => {
   if (!event.target.hasAttribute('data-match-form')) return

@@ -249,6 +249,7 @@ export interface SourceArticle {
 export interface MatchResult {
   method: string
   weekly_hours: number
+  model_available?: true
   items: {
     project_id: number
     title: string
@@ -268,6 +269,8 @@ export interface MatchResult {
     coverage: number
     direction_overlap: number
     score: number
+    semantic_similarity?: number
+    semantic_score?: number
     preparation_articles: SourceArticle[]
   }[]
 }
