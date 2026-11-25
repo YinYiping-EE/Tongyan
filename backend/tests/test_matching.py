@@ -9,7 +9,7 @@ from test_w2 import account, engine
 from test_w3 import invite, request, submit
 from test_team_workspace import join
 from test_content_moderation import administrator, article_input
-from app import matching, model_gateway
+from app import coverage_model, matching, model_gateway
 
 
 def save_profile(client, skills, interest, hours=4):
@@ -212,3 +212,59 @@ def test_coverage_uses_project_scoped_candidates_and_role_capacity():
     final = request(owner,"GET",path)
     assert final["covered_skills"] == ["python","sql"] and final["missing_skills"] == ["review"]
     assert final["roles"][0]["remaining_capacity"] == 0 and final["groups"] == []
+
+
+def test_coverage_explanation_links_only_current_project_evidence(monkeypatch):
+    monkeypatch.delenv("TONGYAN_TEST_LIVE_HTTP", raising=False)
+    monkeypatch.setenv("DASHSCOPE_API_KEY", "local-test-key")
+    owner, a, b, outsider = [account() for _ in range(4)]
+    target = project(owner, "ai", ["SQL", "Git", "Review"], capacity=3)
+    role = target["roles"][0]["id"]
+    other = project(owner, "ai", ["Review"])
+    save_profile(a, ["SQL", "student@example.invalid"], "ai")
+    save_profile(b, ["Git"], "ai")
+    save_profile(outsider, ["Review"], "ai")
+    app_a = submit(a, target["id"], role)
+    app_b = submit(b, target["id"], role)
+    submit(outsider, other["id"], other["roles"][0]["id"])
+    path = f"/projects/{target['id']}/coverage"
+    baseline = request(owner, "GET", path)
+    assert baseline["model_available"] and not baseline["groups"][0]["feasible"]
+    calls = 0
+
+    def provider(key, user_id, prompt, context, max_tokens):
+        nonlocal calls
+        calls += 1
+        assert "student@example.invalid" not in json.dumps(context)
+        group = context["groups"]["G1"]
+        names = {value: ref for ref, value in group["skills"].items()}
+        assert set(names) == {"git", "review", "sql"}
+        assert len(group["candidates"]) == 2
+        highlights = [
+            {"candidate": alias, "skill": evidence["skills"][0], "check": "sample"}
+            for alias, evidence in group["candidates"].items()
+        ]
+        if calls == 2:
+            highlights[0]["skill"] = names["review"]
+        if calls == 3:
+            request(b, "POST", f"/applications/{app_b['id']}/withdraw")
+        return {"groups": [{"ref": "G1", "highlights": highlights, "next_gap": names["review"]}]}
+
+    monkeypatch.setattr(coverage_model, "structured_chat", provider)
+    action = path + "/explanation"
+    request(a, "POST", action, 404)
+    request(owner, "POST", action, 403, headers={"x-csrf-token": ""})
+    result = request(owner, "POST", action)
+    assert result["coverage"] == baseline and not result["changed"]
+    explanation, = result["explanations"]
+    assert {(item["application_id"], item["skill"]) for item in explanation["highlights"]} == {
+        (app_a["id"], "sql"), (app_b["id"], "git"),
+    }
+    assert explanation["role_ids"] == [role] and explanation["next_gap"] == "review"
+    invalid = request(owner, "POST", action)
+    assert invalid["explanations"] == [] and invalid["coverage"] == baseline
+    changed = request(owner, "POST", action)
+    assert changed["changed"] and changed["explanations"] == []
+    assert all(app_b["id"] not in {item["application_id"] for item in group["candidates"]}
+               for group in changed["coverage"]["groups"])
+    assert changed["coverage"]["roles"][0]["remaining_capacity"] == 3

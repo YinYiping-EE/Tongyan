@@ -7,6 +7,7 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from .accounts import identity
+from .coverage_model import explain_groups, skill_set
 from .db import db_session, row
 from .matching_model import MAX_CANDIDATES, SEMANTIC_VERSION, match_query, semantic_scores
 from .model_gateway import model_key
@@ -33,10 +34,6 @@ class MatchPreviewInput(MatchInput):
     skills: list[Short] = Field(default_factory=list, max_length=50)
     directions: list[Short] = Field(default_factory=list, max_length=20)
     weekly_hours: float = Field(ge=.5, le=40)
-
-
-def normalized(tags):
-    return {tag.strip().lower() for tag in tags if tag.strip()}
 
 
 def match_criteria(db: Session, data: MatchInput, user_id: int):
@@ -141,7 +138,7 @@ def rank_roles(db, skills, directions, hours, beginners, limit_directions, *, us
             min_hours,accepts_beginners,remaining_capacity,prerequisites,responsibilities,matched_skills,
             missing_skills,coverage,direction_overlap,score FROM ranked WHERE place=1
         ORDER BY score DESC,terms_updated_at DESC NULLS LAST,project_id ASC LIMIT :limit
-    """), dict(directions=sorted(normalized(directions)),skills=sorted(normalized(skills)),hours=hours,
+    """), dict(directions=sorted(skill_set(directions)),skills=sorted(skill_set(skills)),hours=hours,
                beginners=beginners,limit_directions=limit_directions,user=user_id,limit=limit)).mappings()
     return [dict(match) for match in matches]
 
@@ -260,7 +257,23 @@ def build_groups(candidates, needed, free_slots):
 
 @router.get("/projects/{project_id}/coverage")
 def team_coverage(project_id: int, user=Depends(identity), db: Session = Depends(db_session)):
-    project, _ = team_access(db,project_id,user["id"],owner=True)
+    return coverage_snapshot(db, project_id, user["id"])
+
+
+@router.post("/projects/{project_id}/coverage/explanation")
+def explain_coverage(project_id: int, user=Depends(identity), db: Session = Depends(db_session)):
+    current = coverage_snapshot(db, project_id, user["id"])
+    key = model_key()
+    if not key or not current["groups"]:
+        return {"coverage": current, "explanations": [], "changed": False}
+    explanations = explain_groups(key, user["id"], current)
+    refreshed = coverage_snapshot(db, project_id, user["id"])
+    changed = refreshed != current
+    return {"coverage": refreshed, "explanations": [] if changed else explanations, "changed": changed}
+
+
+def coverage_snapshot(db, project_id, user_id):
+    project, _ = team_access(db,project_id,user_id,owner=True)
     roles = db.execute(text(f"""SELECT id,name,is_open,min_hours,required_skills,remaining_capacity
         FROM {ROLES_WITH_REMAINING} r WHERE project_id=:p ORDER BY id"""),{"p":project_id}).mappings().all()
     members = db.execute(text("""SELECT m.id,m.role_id,m.user_id,coalesce(p.display_name,u.username) AS display_name,
@@ -269,8 +282,8 @@ def team_coverage(project_id: int, user=Depends(identity), db: Session = Depends
         LEFT JOIN applications a ON a.id=m.application_id
         WHERE m.project_id=:p AND m.left_at IS NULL ORDER BY m.id"""),{"p":project_id}).mappings().all()
 
-    key_skills = set().union(*(normalized(role.required_skills) for role in roles))
-    team_skills = set().union(*(normalized(member.skills) for member in members))
+    key_skills = set().union(*(skill_set(role.required_skills) for role in roles))
+    team_skills = set().union(*(skill_set(member.skills) for member in members))
     needed = key_skills - team_skills
     free_slots = {role.id:role.remaining_capacity for role in roles if role.is_open and role.remaining_capacity>0}
     candidates = []
@@ -288,7 +301,7 @@ def team_coverage(project_id: int, user=Depends(identity), db: Session = Depends
             AND NOT EXISTS (SELECT 1 FROM memberships m WHERE m.project_id=a.project_id
                             AND m.user_id=a.applicant_id AND m.left_at IS NULL)
             ORDER BY a.id"""),dict(p=project_id,roles=list(free_slots))).mappings()
-        candidates = [dict(candidate,skill_set=normalized(candidate.skills)) for candidate in records]
+        candidates = [dict(candidate,skill_set=skill_set(candidate.skills)) for candidate in records]
 
     # The project lock protects the snapshot, and the search only uses the copied data.
     db.rollback()
@@ -297,4 +310,5 @@ def team_coverage(project_id: int, user=Depends(identity), db: Session = Depends
             "required_skills":sorted(key_skills),"covered_skills":sorted(key_skills & team_skills),
             "missing_skills":sorted(needed),"members":[dict(member) for member in members],
             "roles":[dict(role) for role in roles],"groups":groups,"search_limited":search_limited,
+            "model_available":bool(groups and model_key()),
             "candidates_without_skills":sum(not candidate["skill_set"] for candidate in candidates)}
