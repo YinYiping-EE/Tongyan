@@ -91,8 +91,8 @@ export function createTongyanClient(options: ClientOptions = {}) {
     return readJson<Result>(await receive(method,path,body,signal,clearOn401))
   }
 
-  async function streamAnswer(question:string, onUpdate:(event:T.KnowledgeUpdate)=>void, signal?:AbortSignal) {
-    const response = await receive('POST','/knowledge/answer',{question},signal,true,'text/event-stream')
+  async function streamAnswer(question:string, onUpdate:(event:T.KnowledgeUpdate)=>void, signal?:AbortSignal, articleId?:number) {
+    const response = await receive('POST','/knowledge/answer',{question,context_article_id:articleId},signal,true,'text/event-stream')
     if (!response.ok || !response.headers.get('content-type')?.startsWith('text/event-stream')) {
       return readJson<T.ItemList<T.KnowledgeExcerpt>>(response)
     }
@@ -279,12 +279,12 @@ export function createTongyanClient(options: ClientOptions = {}) {
       edit: (id:RecordId,club:T.ClubInput) => send<T.Club>('PUT',`/clubs/${id}`,club),
     },
     knowledge: {
-      search: (question: string, projectId: number | null, signal?: AbortSignal, contextProjectId?: number) =>
+      search: (question: string, projectId: number | null, signal?: AbortSignal, contextProjectId?: number, articleId?: number) =>
         send<T.KnowledgeResult>('POST','/knowledge/search',{
-          question, project_id: projectId, context_project_id: contextProjectId,
+          question, project_id: projectId, context_project_id: contextProjectId, context_article_id: articleId,
         },signal),
-      answer: (question: string, signal?: AbortSignal) =>
-        send<T.ItemList<T.KnowledgeExcerpt>>('POST','/knowledge/answer',{question},signal),
+      answer: (question: string, signal?: AbortSignal, articleId?: number) =>
+        send<T.ItemList<T.KnowledgeExcerpt>>('POST','/knowledge/answer',{question,context_article_id:articleId},signal),
       streamAnswer,
     },
     articles: {
