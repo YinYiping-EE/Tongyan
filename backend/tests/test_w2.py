@@ -129,12 +129,19 @@ def test_two_accounts_and_role_intersection():
         assert follow_up.json() == {"kind": "unavailable", "context_unavailable": True}
         assert reader.put(path,json=data).status_code == 404
         data["goal"] += "（复核稿）"
-        edited = owner.put(path,json=data)
+        old_token = saved.json()["draft_token"]
+        edited = owner.put(path,json=dict(data, draft_token=old_token))
         assert edited.status_code == 200, edited.text
         assert edited.json()["goal"] == data["goal"]
+        new_token = edited.json()["draft_token"]
+        assert old_token != new_token
+        assert owner.put(path,json=dict(data, draft_token=old_token)).json()["code"] == "DRAFT_CHANGED"
+        assert owner.post(path+"/publish",json={"draft_token":old_token}).json()["code"] == "DRAFT_CHANGED"
+        assert reader.get(path).status_code == 404
         assert reader.post(path+"/publish").status_code == 404
         assert owner.post(path+"/publish",headers={"x-csrf-token":"bad"}).status_code == 403
-        assert owner.post(path+"/publish").status_code == 200
+        for _ in range(2):
+            assert owner.post(path+"/publish",json={"draft_token":new_token}).status_code == 200
         assert owner.put(path,json=data).status_code == 409
         ids.append(pid)
     result = reader.get(PREFIX+"/projects",params=dict(direction=direction,beginners="true",max_hours=4))

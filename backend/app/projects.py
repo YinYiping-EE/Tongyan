@@ -1,6 +1,9 @@
 from datetime import datetime, timezone
+from hashlib import sha256
+import json
 from typing import Annotated, Literal
 from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi.encoders import jsonable_encoder
 from pydantic import BaseModel, AwareDatetime, ConfigDict, Field, StringConstraints, ValidationError, model_validator
 from sqlalchemy import text
 from sqlalchemy.orm import Session
@@ -49,6 +52,17 @@ class Project(ProjectFields):
     roles: list[Role] = Field(min_length=1, max_length=50)
 
 
+DraftToken = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")]
+
+
+class DraftUpdate(Project):
+    draft_token: DraftToken | None = None
+
+
+class DraftPublication(Form):
+    draft_token: DraftToken
+
+
 class ManagedRole(Role):
     id: int | None = Field(default=None, gt=0)
     is_open: bool
@@ -90,6 +104,24 @@ def attach_roles(db, projects, predicates="TRUE", params=None):
             by_id[role.project_id]["roles"].append(dict(role))
     return list(by_id.values())
 
+
+def draft_token(project):
+    fields = {name: project[name] for name in ProjectFields.model_fields}
+    roles = [{name: role[name] for name in ManagedRole.model_fields} for role in project["roles"]]
+    encoded = jsonable_encoder({"id": project["id"], "fields": fields, "roles": roles})
+    return sha256(json.dumps(encoded, ensure_ascii=False, sort_keys=True).encode()).hexdigest()
+
+
+def owner_project(project):
+    if project["status"] == "draft":
+        project["draft_token"] = draft_token(project)
+    return project
+
+
+def require_current_draft(db, locked_project, expected):
+    if expected is not None and expected != draft_token(attach_roles(db, [locked_project])[0]):
+        raise RecruitmentError(409, "DRAFT_CHANGED", "草稿已更新，请核对最新内容后再操作")
+
 def insert_roles(db, pid, roles):
     if roles:
         db.execute(text("""INSERT INTO recruitment_roles(project_id,name,capacity,min_hours,accepts_beginners,
@@ -108,7 +140,7 @@ def create_draft(db, data, owner):
     insert_roles(db, p.id, data.roles)
     result = attach_roles(db,[p])[0]
     db.commit()
-    return result
+    return owner_project(result)
 
 
 @router.post("", status_code=201)
@@ -117,35 +149,40 @@ def save(data: Project, user=Depends(identity), db: Session=Depends(db_session))
 
 
 @router.put("/{project_id}")
-def edit_draft(project_id:int, data:Project, user=Depends(identity), db:Session=Depends(db_session)):
-    p = row(db,"SELECT status,hidden_at FROM projects WHERE id=:p AND owner_id=:u FOR UPDATE",p=project_id,u=user["id"])
+def edit_draft(project_id:int, data:DraftUpdate, user=Depends(identity), db:Session=Depends(db_session)):
+    p = row(db,"SELECT * FROM projects WHERE id=:p AND owner_id=:u FOR UPDATE",p=project_id,u=user["id"])
     if not p:
         raise HTTPException(404,"项目不存在")
-    if p.status != "draft" or p.hidden_at:
+    if p.hidden_at:
+        raise HTTPException(409,"仅草稿可以修改")
+    require_current_draft(db, p, data.draft_token)
+    if p.status != "draft":
         raise HTTPException(409,"仅草稿可以修改")
     require_club_permission(db,data.club_id,user["id"])
     saved = row(db,"""UPDATE projects SET title=:title,category=:category,direction=:direction,club_id=:club_id,
         summary=coalesce(:summary,summary),goal=:goal,expected_output=:expected_output,
         starts_at=:starts_at,ends_at=:ends_at,deadline=:deadline
-        WHERE id=:p RETURNING *""",p=project_id,**data.model_dump(exclude={"roles"}))
+        WHERE id=:p RETURNING *""",p=project_id,**data.model_dump(exclude={"roles", "draft_token"}))
     db.execute(text("DELETE FROM recruitment_roles WHERE project_id=:p"),{"p":project_id})
     insert_roles(db, project_id, data.roles)
     result = attach_roles(db,[saved])[0]
     db.commit()
-    return result
+    return owner_project(result)
 
 @router.get("/mine")
 def mine(user=Depends(identity), db: Session=Depends(db_session)):
     records = db.execute(text("SELECT * FROM projects WHERE owner_id=:u ORDER BY id DESC"), {"u":user["id"]}).mappings()
-    return attach_roles(db, records)
+    return [owner_project(project) for project in attach_roles(db, records)]
 
 @router.post("/{project_id}/publish")
-def publish(project_id:int, user=Depends(identity), db:Session=Depends(db_session)):
+def publish(project_id:int, data: DraftPublication | None = None, user=Depends(identity),
+            db:Session=Depends(db_session)):
     p = row(db, "SELECT * FROM projects WHERE id=:p AND owner_id=:u FOR UPDATE",p=project_id,u=user["id"])
     if not p:
         raise HTTPException(404, "项目不存在")
     if p.hidden_at or p.status not in {"draft", "published"}:
         raise RecruitmentError(409, "PROJECT_STATE", "项目当前不能发布")
+    require_current_draft(db, p, data.draft_token if data else None)
     if p.deadline <= datetime.now(timezone.utc):
         raise HTTPException(409, "招募已截止")
     if p.status == "draft":
