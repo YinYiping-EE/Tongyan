@@ -221,21 +221,48 @@ function canReplaceBlankRole() {
 function outlineChanges() {
   const fields = Object.entries(outlinePreview.fields).filter(([key]) => !draft[key].trim())
   const slots = canReplaceBlankRole() ? 50 : 50 - roles.length
-  const existingNames = new Set(roles.map((role) => role.name.trim().toLowerCase()))
-  const newRoles = outlinePreview.ai
-    ? outlinePreview.roles.filter((role) => !existingNames.has(role.name.trim().toLowerCase()))
-    : outlinePreview.roles
-  return { fields, additions: newRoles.slice(0, slots), limited: newRoles.length > slots }
+  const roleName = (name) => name.normalize('NFKC').trim().toLowerCase()
+  const newRoles = []
+  const updates = new Map()
+  const conflicts = []
+  const ambiguous = new Set()
+  for (const proposed of outlinePreview.roles) {
+    const name = roleName(proposed.name)
+    const matches = roles.map((role, index) => ({ role, index })).filter(({ role }) => roleName(role.name) === name)
+    if (!matches.length) {
+      newRoles.push(proposed)
+      continue
+    }
+    if (matches.length > 1) {
+      ambiguous.add(proposed.name)
+      continue
+    }
+    const { role, index } = matches[0]
+    const updatesForRole = updates.get(index) ?? {}
+    const skipped = []
+    for (const [key, value] of Object.entries(proposed)) {
+      if (key === 'name') continue
+      const current = key === 'required_skills' ? role.required_skills.join(', ') : role[key]
+      if (String(current ?? '').trim()) {
+        if (current !== value) skipped.push(key)
+      } else if (!Object.hasOwn(updatesForRole, key)) {
+        updatesForRole[key] = value
+      }
+    }
+    if (Object.keys(updatesForRole).length) updates.set(index, updatesForRole)
+    if (skipped.length) conflicts.push({ name: role.name, keys: skipped })
+  }
+  return { fields, updates, additions: newRoles.slice(0, slots), conflicts, ambiguous, limited: newRoles.length > slots }
 }
 
 function outlinePanel() {
   let preview = ''
   if (outlinePreview) {
-    const { fields, additions, limited } = outlineChanges()
+    const { fields, updates, additions, conflicts, ambiguous, limited } = outlineChanges()
     const rows = (values, labels) => values.length ? `<dl class="article-provenance">${values.map(([key, value]) =>
       `<dt>${t(...labels[key])}</dt><dd>${escape(Object.hasOwn(dateFields, key) ? beijingDate(value + ':00+08:00') : value).replaceAll('\n', '<br>')}</dd>`).join('')}</dl>` : ''
     const roleRows = (role) => Object.keys(roleOutlineFields).filter((key) => Object.hasOwn(role, key)).map((key) => [key, role[key]])
-    const changed = fields.length || additions.length
+    const changed = fields.length || updates.size || additions.length
     const schedule = { ...draft, ...Object.fromEntries(fields) }
     const conflictingDates = schedule.ends_at && (
       (schedule.starts_at && schedule.starts_at >= schedule.ends_at) || (schedule.deadline && schedule.deadline > schedule.ends_at))
@@ -247,6 +274,8 @@ function outlinePanel() {
     preview = `<h3>${outlinePreview.ai ? t('AI 生成的需求草稿', 'AI-generated project draft')
       : t('准备填入的内容', 'Fields ready to fill')}</h3>
       ${changed ? `${rows(fields, projectOutlineFields)}
+        ${updates.size ? `<h4>${t('补齐已有岗位', 'Complete existing roles')}</h4>
+          ${[...updates].map(([index, update]) => rows(roleRows({ name: roles[index].name, ...update }), roleOutlineFields)).join('')}` : ''}
         ${additions.map((role) => rows(roleRows(role), roleOutlineFields)).join('')}
         <button type="button" class="primary-button" data-use-outline>${t('填入招募表单', 'Fill recruitment form')}</button>`
       : `<p>${t('没有可填入的内容。可编辑下方表单或调整需求笔记。', 'Nothing to fill. Edit the form below or adjust the notes.')}</p>`}
@@ -256,6 +285,9 @@ function outlinePanel() {
       ${outlinePreview.ai && incompleteRoles.length ? `<p class="work-note">${t('请补齐名额或每周投入', 'Enter places or weekly hours for')}
         · ${incompleteRoles.join(t('、', ', '))}</p>` : ''}
       ${outlinePreview.skipped.length ? `<p class="work-note">${t('请核对未导入的行', 'Review lines that were not imported')} · ${outlinePreview.skipped.join(', ')}</p>` : ''}
+      ${conflicts.length ? `<p class="work-note">${t('保留表单内容', 'Fields kept from the form')} · ${conflicts.map(({ name, keys }) =>
+        `${escape(name)}（${keys.map((key) => t(...roleOutlineFields[key])).join(t('、', ', '))}）`).join(t('、', ', '))}</p>` : ''}
+      ${ambiguous.size ? `<p class="work-note">${t('表单中有多个同名岗位，请手动核对', 'Review roles with duplicate names in the form')} · ${[...ambiguous].map(escape).join(t('、', ', '))}</p>` : ''}
       ${dateConflict ? `<p class="work-note">${t('笔记日期与表单日期有出入，填入时使用表单日期。',
         'Some dates differ. The dates already in your form will be kept.')}</p>` : ''}
       ${conflictingDates ? `<p class="work-note">${t('请调整时间：项目结束须晚于开始，招募截止不能晚于项目结束。',
@@ -323,6 +355,8 @@ async function generateOutline() {
     return
   }
   const local = parseProjectOutline(notes)
+  const declared = local.roles.length ? local.roles : roles
+  const names = [...new Set(declared.map(({ name }) => name.trim()).filter(Boolean))]
   const controller = new AbortController()
   outlineController = controller
   outlineError = undefined
@@ -331,7 +365,7 @@ async function generateOutline() {
   root.querySelector('[data-ai-outline]').focus({ preventScroll: true })
   const timeout = setTimeout(() => controller.abort(), 10000)
   try {
-    const generated = await api.projects.generateOutline(notes, local.roles.slice(0, 8).map((role) => role.name), controller.signal)
+    const generated = await api.projects.generateOutline(notes, names.slice(0, 8), controller.signal)
     if (outlineController === controller) outlinePreview = mergeAiOutline(local, generated, notes)
   } catch {
     if (outlineController === controller) outlineError = 'unavailable'
@@ -550,8 +584,13 @@ root.addEventListener('click', (event) => {
     root.querySelector('[data-preview-outline]').focus()
   } else if (button.hasAttribute('data-use-outline') && !project && outlinePreview) {
     storeDraft()
-    const { fields, additions } = outlineChanges()
+    const { fields, updates, additions } = outlineChanges()
     Object.assign(draft, Object.fromEntries(fields))
+    for (const [index, update] of updates) {
+      const { required_skills, ...values } = update
+      Object.assign(roles[index], values)
+      if (required_skills) roles[index].required_skills = skillTags(required_skills)
+    }
     if (additions.length) {
       if (canReplaceBlankRole()) roles = []
       roles.push(...additions.map((role) => ({
