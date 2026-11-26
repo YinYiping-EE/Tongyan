@@ -268,16 +268,16 @@ function renderContext() {
     return
   }
   const label = currentContext.kind === 'article' ? t('当前文章', 'Current article') : t('当前项目', 'Current project')
-  contextRow.innerHTML = `<span>${label} · <strong>${escape(currentContext.title)}</strong></span>
+  contextRow.innerHTML = `<span>${label} · <strong>${escape(currentContext.title)}</strong>
+    ${currentContext.role ? `<br>${t('当前岗位', 'Current role')} · ${escape(currentContext.role.name)}` : ''}</span>
     <button class="text-button" type="button" data-clear-context ${askButton.disabled ? 'disabled' : ''}>
       ${t('结束追问', 'Clear context')}
     </button>`
 }
 
-function recruitmentFacts(project, question) {
-  const normalized = question.toLowerCase()
-  const namedRoles = project.roles.filter((role) => normalized.includes(role.name.toLowerCase()))
-  const relevantRoles = namedRoles.length ? namedRoles : project.roles
+function recruitmentFacts(project, question, roleIds = []) {
+  const scopedRoles = project.roles.filter((role) => roleIds.includes(role.id))
+  const relevantRoles = scopedRoles.length ? scopedRoles : project.roles
   const roles = relevantRoles.slice(0, 4)
   const showPlaces = ['published', 'full'].includes(project.recruitment_status)
   const available = project.recruitment_status === 'published'
@@ -289,8 +289,8 @@ function recruitmentFacts(project, question) {
     ? `<p>${available.some((role) => role.accepts_beginners)
       ? t('有可申请的新手岗位。', 'Beginners can apply for an open role.')
       : t('当前没有可申请的新手岗位。', 'No roles open to beginners right now.')}</p>` : ''
-  const namedRole = namedRoles.length === 1 ? namedRoles[0] : null
-  const source = namedRole ? t('查看该岗位详情', 'View this role')
+  const selectedRole = scopedRoles.length === 1 ? scopedRoles[0] : null
+  const source = selectedRole ? t('查看该岗位详情', 'View this role')
     : t('查看项目详情和全部岗位', 'View project and all roles')
   return `<div class="experience-results"><h3>${escape(project.title)}</h3>
     <p>${projectStatus(project.recruitment_status)} · ${t('招募截止（北京时间）', 'Deadline (China time)')} ${beijingDate(project.deadline)}</p>
@@ -307,7 +307,7 @@ function recruitmentFacts(project, question) {
     <p class="article-meta">${t('招募版本', 'Recruitment version')} v${project.recruitment_revision}
       ${project.terms_updated_at ? ` · ${t('更新于', 'Updated')} ${beijingDate(project.terms_updated_at)}` : ''}
       · ${t('查询于', 'Checked')} ${beijingDate(project.checked_at)}</p>
-  </div>${pageLink('projects.html', source, { project: project.id, ...(namedRole && { role: namedRole.id }) })}`
+  </div>${pageLink('projects.html', source, { project: project.id, ...(selectedRole && { role: selectedRole.id }) })}`
 }
 
 function guideAnswer(question) {
@@ -369,9 +369,10 @@ function renderExperience() {
   const libraryLink = pageLink('library.html', t('浏览经验库', 'Browse the library'))
   let content = `<p>${t('正在查询…', 'Searching…')}</p>`
   if (failed) {
-    content = `<p>${t('暂时无法查询经验库，请重新提交问题。', 'The library search is unavailable. Submit your question to try again.')}</p>${libraryLink}`
+    content = `<p>${t('暂时无法查询。', 'Search is temporarily unavailable.')}</p>
+      <button class="text-button" type="button" data-retry-experience>${t('重试查询', 'Retry search')}</button>${libraryLink}`
   } else if (result?.kind === 'recruitment') {
-    content = recruitmentFacts(result.project, question)
+    content = recruitmentFacts(result.project, question, result.role_ids)
   } else if (result?.kind === 'projects') {
     content = `<p>${t('找到多个项目，请选择要查询的项目。', 'Several projects matched. Choose the one you mean.')}</p>
       <ul class="experience-results">${result.items.map((item) => `<li>${pageLink('index.html', escape(item.title),
@@ -447,7 +448,7 @@ async function searchExperience(question, projectId = null) {
   if (askButton.disabled) return
   experience?.modelController?.abort()
   const articleId = currentContext?.kind === 'article' ? currentContext.id : undefined
-  experience = { question, articleId }
+  experience = { question, articleId, projectId }
   askButton.disabled = true
   askButton.setAttribute('aria-busy', 'true')
   renderContext()
@@ -458,10 +459,12 @@ async function searchExperience(question, projectId = null) {
   const timeout = setTimeout(() => controller.abort(), 8000)
   try {
     const previousProject = currentContext?.kind === 'project' ? currentContext.id : undefined
-    const result = await api.knowledge.search(question, projectId, controller.signal, previousProject, articleId)
+    const result = await api.knowledge.search(question, projectId, controller.signal, previousProject, articleId, currentContext?.role?.id)
     experience.result = result
     if (result.kind === 'recruitment') {
-      currentContext = { kind: 'project', id: result.project.id, title: result.project.title }
+      const role = result.role_ids?.length === 1
+        ? result.project.roles.find((item) => item.id === result.role_ids[0]) : undefined
+      currentContext = { kind: 'project', id: result.project.id, title: result.project.title, role }
     } else if (result.article_context) {
       currentContext = { kind: 'article', ...result.article_context }
     } else if (result.context_unavailable || result.article_context_unavailable || result.kind === 'projects') {
@@ -484,6 +487,12 @@ document.addEventListener('tongyan:search-experience', (event) => {
 })
 
 experienceOutput.addEventListener('click', (event) => {
+  if (event.target.closest('[data-retry-experience]') && experience?.failed) {
+    experienceInput.value = experience.question
+    experienceInput.focus()
+    searchExperience(experience.question, experience.projectId)
+    return
+  }
   if (event.target.closest('[data-extract-experience]')) extractExperience()
   if (event.target.closest('[data-action="dismiss-response"]')) experience?.modelController?.abort()
   const followUp = event.target.closest('[data-followup-article]')

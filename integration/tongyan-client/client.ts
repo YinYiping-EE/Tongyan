@@ -279,9 +279,11 @@ export function createTongyanClient(options: ClientOptions = {}) {
       edit: (id:RecordId,club:T.ClubInput) => send<T.Club>('PUT',`/clubs/${id}`,club),
     },
     knowledge: {
-      search: (question: string, projectId: number | null, signal?: AbortSignal, contextProjectId?: number, articleId?: number) =>
+      search: (question: string, projectId: number | null, signal?: AbortSignal,
+               contextProjectId?: number, articleId?: number, contextRoleId?: number) =>
         send<T.KnowledgeResult>('POST','/knowledge/search',{
           question, project_id: projectId, context_project_id: contextProjectId, context_article_id: articleId,
+          context_role_id: contextRoleId,
         },signal),
       answer: (question: string, signal?: AbortSignal, articleId?: number) =>
         send<T.ItemList<T.KnowledgeExcerpt>>('POST','/knowledge/answer',{question,context_article_id:articleId},signal),
