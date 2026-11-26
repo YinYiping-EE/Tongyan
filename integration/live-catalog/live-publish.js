@@ -19,6 +19,8 @@ let unavailable = false
 let saving = false
 let dirty = false
 let notice
+let needsLatestVersion = false
+let fieldConflicts = []
 let revisions
 let events
 let copyDates = {}
@@ -43,17 +45,23 @@ function localTime(value) {
   return value ? new Date(Date.parse(value) + 8 * 3600000).toISOString().slice(0, 16) : ''
 }
 
-function useProject(next) {
-  project = next
-  draft = {
+function editableFields(next) {
+  return {
     title: next?.title ?? '', category: next?.category ?? '学生科研', direction: next?.direction ?? 'ai',
     club_id: next?.club_id ? String(next.club_id) : '',
     summary: next?.summary ?? '',
     goal: next?.goal ?? '', expected_output: next?.expected_output ?? '',
     ...Object.fromEntries(Object.keys(dateFields).map((key) => [key, localTime(next?.[key])])),
   }
+}
+
+function useProject(next) {
+  project = next
+  draft = editableFields(next)
   roles = next?.roles ?? [blankRole()]
   dirty = false
+  needsLatestVersion = false
+  fieldConflicts = []
 }
 
 function select(name, label, options, value) {
@@ -381,6 +389,42 @@ async function generateOutline() {
   }
 }
 
+const projectFieldLabels = { ...projectOutlineFields, category: ['项目类别', 'Category'],
+  direction: ['项目方向', 'Project focus'], club_id: ['关联社团', 'Club affiliation'] }
+const roleFieldLabels = { ...roleOutlineFields, name: ['岗位名称', 'Role name'],
+  accepts_beginners: ['接收新手', 'Beginners welcome'], is_open: ['继续招募', 'Keep open'] }
+
+function displayConflictValue(field, value) {
+  if (typeof value === 'boolean') return value ? t('是', 'Yes') : t('否', 'No')
+  if (field === 'direction' && Object.hasOwn(directions, value)) return t(...directions[value])
+  if (field === 'category' && Object.hasOwn(categories, value)) return t(...categories[value])
+  if (field === 'club_id' && value) return managedClubs.find((club) => String(club.id) === value)?.name ?? `#${value}`
+  return (Array.isArray(value) ? value.join(' / ') : value) || t('未填写', 'Empty')
+}
+
+function recruitmentConflictPanel() {
+  if (needsLatestVersion) return `<section class="work-panel">
+    <button type="button" class="primary-button" data-latest-recruitment ${saving ? 'disabled' : ''}>
+      ${saving ? t('正在读取最新版…', 'Loading the latest version…') : t('对照最新版本', 'Compare with latest version')}
+    </button></section>`
+  if (!fieldConflicts.length) return ''
+  return `<section class="work-panel work-list" aria-label="${t('核对招募修改', 'Review recruitment changes')}">
+    <h2>${t('核对招募修改', 'Review recruitment changes')}</h2>
+    <p class="work-note">${t('这些字段在两个会话中都修改过，请选择保留的内容。', 'Choose which value to keep for each field edited in both sessions.')}</p>
+    ${fieldConflicts.map(({ roleName, field, remote, local }, index) => {
+      const labels = roleName ? roleFieldLabels : projectFieldLabels
+      return `<article class="work-row"><div class="row-content">
+        <h3>${roleName ? escape(roleName) + ' · ' : ''}${t(...labels[field])}</h3>
+        <p><strong>${t('最新版本', 'Latest version')}</strong> · ${escape(displayConflictValue(field, remote))}</p>
+        <p><strong>${t('我的修改', 'My edit')}</strong> · ${escape(displayConflictValue(field, local))}</p>
+      </div><div class="row-actions">
+        <button type="button" class="secondary-button" data-recruitment-resolution="latest" data-conflict-index="${index}">${t('用最新版', 'Keep latest')}</button>
+        <button type="button" class="secondary-button" data-recruitment-resolution="local" data-conflict-index="${index}">${t('用我的修改', 'Keep my edit')}</button>
+      </div></article>`
+    }).join('')}
+  </section>`
+}
+
 function projectForm() {
   if (project?.status === 'ended') return stateActions()
   const revision = project && project.status !== 'draft'
@@ -389,8 +433,8 @@ function projectForm() {
   const recorded = current && !choices.some((club) => club.id === current)
     ? [{ id: current, name: t(`现有归属 #${current}`, `Current affiliation #${current}`) }] : []
   const clubOptions = [...choices, ...recorded]
-  return `${project ? '' : outlinePanel()}<form method="post" class="work-form" data-project-form>
-    <fieldset ${saving ? 'disabled' : ''}>
+  return `${project ? recruitmentConflictPanel() : outlinePanel()}<form method="post" class="work-form" data-project-form>
+    <fieldset ${saving || fieldConflicts.length ? 'disabled' : ''}>
       <section class="work-panel form-grid" data-project-fields>
         ${textInput('title', t('项目名称', 'Project name'), draft.title, 'required minlength="5" maxlength="60"', true)}
         ${select('category', t('项目类别', 'Category'), categories, draft.category)}
@@ -409,8 +453,10 @@ function projectForm() {
       ${roles.map((role, index) => renderRole(role, index, revision)).join('')}
       <div class="work-shortcuts">
         <button type="button" class="secondary-button" data-add-role ${roles.length >= 50 ? 'disabled' : ''}>${t('添加岗位', 'Add role')}</button>
-        <button type="submit" class="primary-button">${revision ? t('保存招募条件', 'Save recruitment changes') : t('保存草稿', 'Save draft')}</button>
+        <button type="submit" class="primary-button" ${needsLatestVersion || roles.length > 50 ? 'disabled' : ''}>
+          ${revision ? t('保存招募条件', 'Save recruitment changes') : t('保存草稿', 'Save draft')}</button>
       </div>
+      ${roles.length > 50 ? `<p class="work-note">${t('最多保留 50 个岗位，请移除多余的新增岗位。', 'Keep up to 50 roles. Remove extra roles added in this session.')}</p>` : ''}
     </fieldset>
   </form>${stateActions()}`
 }
@@ -506,8 +552,51 @@ function payload() {
   }
 }
 
+function mergeRecruitmentFields(original, local, latest, labels, role) {
+  const merged = { ...latest }
+  const same = (left, right) => JSON.stringify(left) === JSON.stringify(right)
+  for (const field of Object.keys(labels)) {
+    if (same(original[field], local[field]) || same(latest[field], local[field])) continue
+    if (same(original[field], latest[field])) merged[field] = local[field]
+    else fieldConflicts.push({ roleId: role?.id, roleName: role?.name, field, remote: latest[field], local: local[field] })
+  }
+  return merged
+}
+
+async function reviewLatestRecruitment() {
+  storeDraft()
+  saving = true
+  notice = null
+  draw()
+  try {
+    const latest = (await api.projects.mine()).find((item) => item.id === projectId && !item.hidden_at)
+    if (!latest || !['published', 'paused'].includes(latest.status)) {
+      notice = { text: t('该项目当前无法修改招募条件。', 'Recruitment terms can no longer be edited.'), error: true }
+      return
+    }
+    const originalRoles = new Map(project.roles.map((role) => [role.id, role]))
+    const localRoles = new Map(roles.filter((role) => role.id).map((role) => [role.id, role]))
+    draft = mergeRecruitmentFields(editableFields(project), draft, editableFields(latest), projectFieldLabels)
+    roles = latest.roles.map((role) => originalRoles.has(role.id) && localRoles.has(role.id)
+      ? mergeRecruitmentFields(originalRoles.get(role.id), localRoles.get(role.id), role, roleFieldLabels, role) : role)
+      .concat(roles.filter((role) => !role.id))
+    project = latest
+    needsLatestVersion = false
+    notice = { text: fieldConflicts.length ? t('已载入最新版，保留了可合并的修改。请核对冲突字段。',
+      'The latest version and compatible edits are loaded. Review conflicting fields.')
+      : t('已载入最新版并保留你的修改。请核对后保存。', 'The latest version and your edits are loaded. Review before saving.') }
+  } catch {
+    notice = { text: t('无法读取最新招募条件，请重新对照。', 'Could not load the latest recruitment terms. Try again.'), error: true }
+  } finally {
+    saving = false
+    draw()
+    root.querySelector('[data-feedback]').focus()
+  }
+}
+
 async function change(state) {
   if (saving || !api.auth.account() || (state === 'publish' && dirty)) return
+  if (!state && (needsLatestVersion || fieldConflicts.length || roles.length > 50)) return
   if (state === 'ended' && !window.confirm(t('结束后无法恢复招募。确定结束？', 'Recruitment cannot resume after it ends. Continue?'))) return
   storeDraft()
   cancelOutlineRequest()
@@ -540,9 +629,13 @@ async function change(state) {
         : t('招募状态已更新。', 'Recruitment status updated.') }
     }
   } catch (error) {
-    const fallback = error.code === 'RECRUITMENT_REVISION_CONFLICT'
-      ? t('招募条件已由其他会话更新。刷新页面后核对再保存。', 'Recruitment changed in another session. Reload and review before saving.')
-      : state === 'copy' ? t('复制失败，请检查所选社团和新一轮日期。', 'Could not copy. Check the club affiliation and new recruitment dates.')
+    if (error.code === 'RECRUITMENT_REVISION_CONFLICT') {
+      needsLatestVersion = true
+      notice = { text: t('其他会话已保存新版招募条件。请对照最新版后保存你的修改。',
+        'Another session saved newer recruitment terms. Compare with the latest version before saving your edits.'), error: true }
+      return
+    }
+    const fallback = state === 'copy' ? t('复制失败，请检查所选社团和新一轮日期。', 'Could not copy. Check the club affiliation and new recruitment dates.')
         : t('保存失败，请检查项目和岗位设置后重试。', 'Could not save. Check the project and role details.')
     notice = { text: requestError(error, fallback), error: true }
   } finally {
@@ -574,7 +667,18 @@ root.addEventListener('submit', (event) => {
 root.addEventListener('click', (event) => {
   const button = event.target.closest('button')
   if (!button || saving) return
-  if (button.hasAttribute('data-ai-outline') && !project) {
+  if (button.hasAttribute('data-latest-recruitment')) {
+    reviewLatestRecruitment()
+  } else if (button.dataset.recruitmentResolution) {
+    const [resolved] = fieldConflicts.splice(Number(button.dataset.conflictIndex), 1)
+    const target = resolved.roleId ? roles.find((role) => role.id === resolved.roleId) : draft
+    if (button.dataset.recruitmentResolution === 'local') target[resolved.field] = resolved.local
+    if (!fieldConflicts.length) notice = { text: t('已选定冲突字段。请核对表单后保存。',
+      'Conflicting fields are resolved. Review the form before saving.') }
+    draw()
+    const next = root.querySelector('[data-recruitment-resolution]') ?? root.querySelector('[data-feedback]')
+    next.focus()
+  } else if (button.hasAttribute('data-ai-outline') && !project) {
     generateOutline()
   } else if (button.hasAttribute('data-preview-outline') && !project) {
     cancelOutlineRequest()
