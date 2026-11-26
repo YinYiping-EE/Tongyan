@@ -50,11 +50,10 @@ export function createTongyanClient(options: ClientOptions = {}) {
     return session ? { username:session.username,is_admin:session.is_admin } : null
   }
 
-  async function send<Result>(
-    method: Method, path: string, body?: unknown, signal?: AbortSignal, clearOn401 = true,
-  ): Promise<Result> {
+  async function receive(method: Method, path: string, body: unknown, signal?: AbortSignal,
+    clearOn401 = true, accept = 'application/json') {
     const version = sessionVersion
-    const headers: Record<string,string> = { Accept:'application/json' }
+    const headers: Record<string,string> = { Accept:accept }
     if (body !== undefined) headers['Content-Type'] = 'application/json'
     if (method !== 'GET' && session) headers['X-CSRF-Token'] = session.csrf
     const response = await transport(basePath+path,{
@@ -62,6 +61,10 @@ export function createTongyanClient(options: ClientOptions = {}) {
       body:body===undefined ? undefined : JSON.stringify(body),
     })
     if (response.status===401 && clearOn401 && version===sessionVersion) setSession(null)
+    return response
+  }
+
+  async function readJson<Result>(response: Response): Promise<Result> {
     const requestId = response.headers.get('x-request-id')
     if (response.status===204) return undefined as Result
 
@@ -82,6 +85,73 @@ export function createTongyanClient(options: ClientOptions = {}) {
         typeof error.request_id==='string' ? error.request_id : requestId)
     }
     return payload as Result
+  }
+
+  async function send<Result>(method: Method, path: string, body?: unknown, signal?: AbortSignal, clearOn401 = true) {
+    return readJson<Result>(await receive(method,path,body,signal,clearOn401))
+  }
+
+  async function streamAnswer(question:string, onUpdate:(event:T.KnowledgeUpdate)=>void, signal?:AbortSignal) {
+    const response = await receive('POST','/knowledge/answer',{question},signal,true,'text/event-stream')
+    if (!response.ok || !response.headers.get('content-type')?.startsWith('text/event-stream')) {
+      return readJson<T.ItemList<T.KnowledgeExcerpt>>(response)
+    }
+
+    const requestId = response.headers.get('x-request-id')
+    const incomplete = () => new TongyanApiError(502,'ANSWER_INCOMPLETE','回答未完成，请重试。',requestId)
+    if (!response.body) throw incomplete()
+    const reader = response.body.getReader()
+    const decoder = new TextDecoder('utf-8',{fatal:true})
+    const items: T.KnowledgeExcerpt[] = []
+    let source: Omit<T.KnowledgeExcerpt, 'excerpt'> | null = null
+    let pending = ''
+    try {
+      while (true) {
+        const {value,done} = await reader.read()
+        if (done) throw incomplete()
+        pending += decoder.decode(value,{stream:true})
+        let boundary
+        while ((boundary = pending.indexOf('\n\n')) !== -1) {
+          const frame = pending.slice(0,boundary)
+          pending = pending.slice(boundary+2)
+          if (frame.startsWith(':')) continue
+          const match = /^event: (\w+)\ndata: (.+)$/.exec(frame)
+          if (!match || frame.length > 8192) throw incomplete()
+          const [, event, raw] = match
+          const data = JSON.parse(raw)
+          if (!data || typeof data !== 'object') throw incomplete()
+
+          if (event === 'progress' && (data.stage === 'searching' || data.stage === 'extracting')) {
+            onUpdate({kind:'progress',stage:data.stage})
+          } else if (event === 'source' && !source
+              && Number.isSafeInteger(data.id) && data.id > 0
+              && Number.isSafeInteger(data.revision) && data.revision > 0
+              && ['title','source','updated_at'].every(key => typeof data[key] === 'string')
+              && Number.isFinite(Date.parse(data.updated_at))) {
+            source = data
+          } else if (event === 'delta' && source && typeof data.excerpt === 'string' && data.excerpt && items.length < 2) {
+            const item = {...source,excerpt:data.excerpt}
+            items.push(item)
+            source = null
+            onUpdate({kind:'item',item})
+          } else if (event === 'done' && !source) {
+            return {items}
+          } else if (event === 'error') {
+            const code = typeof data.code === 'string' ? data.code : 'ANSWER_FAILED'
+            throw new TongyanApiError(code === 'HTTP_429' ? 429 : 502,code,'回答未完成，请重试。',requestId)
+          } else {
+            throw incomplete()
+          }
+        }
+        if (pending.length > 8192) throw incomplete()
+      }
+    } catch (error) {
+      if (error instanceof TongyanApiError || signal?.aborted) throw error
+      throw incomplete()
+    } finally {
+      await reader.cancel().catch(() => {})
+      reader.releaseLock()
+    }
   }
 
   async function restoreSession(): Promise<T.Account | null> {
@@ -211,6 +281,7 @@ export function createTongyanClient(options: ClientOptions = {}) {
         },signal),
       answer: (question: string, signal?: AbortSignal) =>
         send<T.ItemList<T.KnowledgeExcerpt>>('POST','/knowledge/answer',{question},signal),
+      streamAnswer,
     },
     articles: {
       list: (filters:{direction?:string;stage?:string;q?:string;page?:number}={}) =>

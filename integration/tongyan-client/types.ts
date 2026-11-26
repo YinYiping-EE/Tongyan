@@ -356,6 +356,8 @@ export interface ArticleDetail extends ArticleSummary { body: string }
 export interface ArticleExcerpt extends ArticleSummary { excerpt: string }
 export type KnowledgeExcerpt = Pick<SourceArticle, 'id' | 'revision' | 'title' | 'source' | 'updated_at'>
   & { excerpt: string }
+export type KnowledgeUpdate = {kind:'progress'; stage:'searching'|'extracting'}
+  | {kind:'item'; item:KnowledgeExcerpt}
 export interface RecruitmentFacts {
   id: number
   title: string

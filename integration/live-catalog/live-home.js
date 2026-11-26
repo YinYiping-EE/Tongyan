@@ -292,18 +292,26 @@ function experienceExcerpts(items) {
 
 function modelExtracts(state) {
   if (!state.result.model_available || !api.auth.account()) return ''
+  const itemList = (items) => `<h3 data-model-heading tabindex="-1">${t('AI 摘录', 'AI-selected excerpts')}</h3>
+      ${experienceExcerpts(items)}`
   if (state.modelItems?.length) {
-    return `<h3 data-model-heading tabindex="-1">${t('AI 摘录', 'AI-selected excerpts')}</h3>
-      ${experienceExcerpts(state.modelItems)}`
+    return itemList(state.modelItems)
   }
   const hasSources = state.result.items.length > 0
-  const message = state.modelItems ? `<p>${hasSources
+  const empty = hasSources
     ? t('暂时无法整理，请查看下方原文片段。', 'AI excerpts are unavailable. See the original excerpts below.')
-    : t('AI 暂时没有找到可引用的资料。', 'AI could not find an excerpt to cite.')}</p>` : ''
-  const label = state.modelController ? t('正在整理…', 'Selecting excerpts…')
-    : hasSources ? t('用 AI 提取要点', 'Extract key points with AI') : t('用 AI 检索经验库', 'Search the library with AI')
-  return `${message}<button type="button" class="text-button" data-extract-experience
-    aria-disabled="${Boolean(state.modelController)}">${label}</button>`
+    : t('AI 暂时没有找到可引用的资料。', 'AI could not find an excerpt to cite.')
+  const status = state.modelError === 'HTTP_429'
+    ? t('AI 请求较多，请稍后重试。', 'AI is busy. Please try again shortly.')
+    : state.modelError ? t('回答未完成，可以重试。', 'The answer was interrupted. You can try again.')
+      : state.modelItems ? empty : ''
+  const busy = state.modelStage === 'extracting' ? t('正在核验引用…', 'Verifying excerpts…')
+    : t('正在检索经验库…', 'Searching the library…')
+  const action = hasSources ? t('用 AI 提取要点', 'Extract key points with AI')
+    : t('用 AI 检索经验库', 'Search the library with AI')
+  return `${status ? `<p role="status">${status}</p>` : ''}<button type="button" class="text-button" data-extract-experience
+    aria-disabled="${Boolean(state.modelController)}">${state.modelController ? busy : action}</button>
+    ${state.modelPending?.length ? itemList(state.modelPending) : ''}`
 }
 
 function renderExperience() {
@@ -338,7 +346,7 @@ function renderExperience() {
       ${experienceExcerpts(result.items)}${libraryLink}`
   } else if (result) {
     content = `${modelExtracts(experience)}
-      ${experience.modelItems !== undefined ? '' : `<p>${t('没有找到相关经验。试试补充项目方向或任务关键词。',
+      ${experience.modelItems !== undefined || experience.modelError ? '' : `<p>${t('没有找到相关经验。试试补充项目方向或任务关键词。',
       'No relevant articles found. Try a project topic or a specific task.')}</p>`}${libraryLink}
       ${pageLink('guide.html', t('查看试用指南', 'Read the pilot guide'), {}, 'text-button')}`
   }
@@ -354,18 +362,30 @@ async function extractExperience() {
   if (state.modelController) return
   const controller = new AbortController()
   state.modelController = controller
+  state.modelItems = undefined
+  state.modelError = undefined
+  state.modelStage = undefined
+  state.modelPending = []
   renderExperience()
   experienceOutput.querySelector('[data-extract-experience]')?.focus({ preventScroll: true })
-  const timeout = setTimeout(() => controller.abort(), 14000)
+  const timeout = setTimeout(() => controller.abort(), 32000)
   try {
-    const { items } = await api.knowledge.answer(state.question, controller.signal)
+    const { items } = await api.knowledge.streamAnswer(state.question, (update) => {
+      if (experience !== state || experienceOutput.hidden) return
+      if (update.kind === 'progress') state.modelStage = update.stage
+      else state.modelPending.push(update.item)
+      const keepFocus = document.activeElement?.matches('[data-extract-experience]')
+      renderExperience()
+      if (keepFocus) experienceOutput.querySelector('[data-extract-experience]')?.focus({ preventScroll: true })
+    }, controller.signal)
     state.modelItems = items
   } catch (error) {
     if (isUnauthorized(error) && experience === state && !experienceOutput.hidden) goToSignIn()
-    else state.modelItems = []
+    else state.modelError = error?.code || 'ANSWER_INCOMPLETE'
   } finally {
     clearTimeout(timeout)
     state.modelController = null
+    state.modelPending = []
     if (experience === state && !experienceOutput.hidden) {
       const keepFocus = document.activeElement?.matches('[data-extract-experience]')
       renderExperience()
@@ -414,10 +434,12 @@ document.addEventListener('tongyan:search-experience', (event) => {
 
 experienceOutput.addEventListener('click', (event) => {
   if (event.target.closest('[data-extract-experience]')) extractExperience()
+  if (event.target.closest('[data-action="dismiss-response"]')) experience?.modelController?.abort()
 })
 
 contextRow.addEventListener('click', (event) => {
   if (!event.target.closest('[data-clear-project-context]')) return
+  experience?.modelController?.abort()
   currentProject = null
   const url = new URL(location.href)
   url.searchParams.delete('about')
