@@ -97,6 +97,7 @@ export interface Project extends Omit<ProjectInput,'roles'|'club_id'|'summary'> 
   status: ProjectStatus
   hidden_at: string | null
   recruitment_revision: number
+  draft_token?: string
   roles: Role[]
 }
 export interface ProjectState { id: number; status: ProjectStatus }

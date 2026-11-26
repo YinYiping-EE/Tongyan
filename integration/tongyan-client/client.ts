@@ -194,8 +194,10 @@ export function createTongyanClient(options: ClientOptions = {}) {
       generateOutline: (notes:string, declaredRoles:string[], signal?:AbortSignal) =>
         send<T.ProjectOutline>('POST','/project-outline',{notes,declared_roles:declaredRoles},signal),
       create: (project:T.ProjectInput) => send<T.Project>('POST','/projects',project),
-      editDraft: (id:RecordId,project:T.ProjectInput) => send<T.Project>('PUT',`/projects/${id}`,project),
-      publish: (id:RecordId) => send<T.ProjectState>('POST',`/projects/${id}/publish`),
+      editDraft: (id:RecordId,project:T.ProjectInput,draftToken?:string) =>
+        send<T.Project>('PUT',`/projects/${id}`,{...project,draft_token:draftToken}),
+      publish: (id:RecordId,draftToken?:string) =>
+        send<T.ProjectState>('POST',`/projects/${id}/publish`,draftToken ? {draft_token:draftToken} : undefined),
       revise: (id:RecordId,revision:T.RecruitmentRevisionInput) =>
         send<T.Project>('PUT',`/projects/${id}/recruitment`,revision),
       history: (id:RecordId,page=1) =>

@@ -20,6 +20,7 @@ let saving = false
 let dirty = false
 let notice
 let needsLatestVersion = false
+let draftChanged = false
 let fieldConflicts = []
 let revisions
 let events
@@ -62,6 +63,7 @@ function useProject(next) {
   dirty = false
   needsLatestVersion = false
   fieldConflicts = []
+  draftChanged = false
 }
 
 function select(name, label, options, value) {
@@ -107,7 +109,7 @@ function stateActions() {
   const manage = pageLink('workspace.html', t('返回招募管理', 'Back to my projects'), { tab: 'manage' })
   let actions = ''
   if (project.status === 'draft') {
-    actions = `<button class="primary-button" type="button" data-state="publish" ${dirty || saving ? 'disabled' : ''}>
+    actions = `<button class="primary-button" type="button" data-state="publish" ${dirty || saving || draftChanged ? 'disabled' : ''}>
       ${t('确认发布', 'Publish project')}</button>`
   } else {
     actions = pageLink('team.html', t('审核与团队', 'Review and team'), { project: project.id })
@@ -403,6 +405,10 @@ function displayConflictValue(field, value) {
 }
 
 function recruitmentConflictPanel() {
+  if (draftChanged) return `<section class="work-panel">
+    <a class="secondary-button" href="${escape(linkTo('publish.html', { id: projectId }))}" target="_blank" rel="noopener">
+      ${t('在新标签页核对最新草稿', 'Review the latest draft in a new tab')}
+    </a></section>`
   if (needsLatestVersion) return `<section class="work-panel">
     <button type="button" class="primary-button" data-latest-recruitment ${saving ? 'disabled' : ''}>
       ${saving ? t('正在读取最新版…', 'Loading the latest version…') : t('对照最新版本', 'Compare with latest version')}
@@ -453,7 +459,7 @@ function projectForm() {
       ${roles.map((role, index) => renderRole(role, index, revision)).join('')}
       <div class="work-shortcuts">
         <button type="button" class="secondary-button" data-add-role ${roles.length >= 50 ? 'disabled' : ''}>${t('添加岗位', 'Add role')}</button>
-        <button type="submit" class="primary-button" ${needsLatestVersion || roles.length > 50 ? 'disabled' : ''}>
+        <button type="submit" class="primary-button" ${needsLatestVersion || draftChanged || roles.length > 50 ? 'disabled' : ''}>
           ${revision ? t('保存招募条件', 'Save recruitment changes') : t('保存草稿', 'Save draft')}</button>
       </div>
       ${roles.length > 50 ? `<p class="work-note">${t('最多保留 50 个岗位，请移除多余的新增岗位。', 'Keep up to 50 roles. Remove extra roles added in this session.')}</p>` : ''}
@@ -596,6 +602,7 @@ async function reviewLatestRecruitment() {
 
 async function change(state) {
   if (saving || !api.auth.account() || (state === 'publish' && dirty)) return
+  if (draftChanged && (!state || state === 'publish')) return
   if (!state && (needsLatestVersion || fieldConflicts.length || roles.length > 50)) return
   if (state === 'ended' && !window.confirm(t('结束后无法恢复招募。确定结束？', 'Recruitment cannot resume after it ends. Continue?'))) return
   storeDraft()
@@ -613,7 +620,7 @@ async function change(state) {
     if (!state) {
       const input = payload()
       const next = !project ? await api.projects.create(input)
-        : project.status === 'draft' ? await api.projects.editDraft(project.id, input)
+        : project.status === 'draft' ? await api.projects.editDraft(project.id, input, project.draft_token)
           : await api.projects.revise(project.id, input)
       useProject(next)
       projectId = next.id
@@ -623,12 +630,19 @@ async function change(state) {
       notice = { text: next.status === 'draft' ? t('已保存草稿。核对后可确认发布。', 'Draft saved. Review it before publishing.')
         : t('已保存招募条件。', 'Recruitment changes saved.') }
     } else {
-      const result = state === 'publish' ? await api.projects.publish(project.id) : await api.projects.status(project.id, state)
+      const result = state === 'publish' ? await api.projects.publish(project.id, project.draft_token)
+        : await api.projects.status(project.id, state)
       project = { ...project, status: result.status }
       notice = { text: state === 'publish' ? t('项目已发布。', 'Project published.')
         : t('招募状态已更新。', 'Recruitment status updated.') }
     }
   } catch (error) {
+    if (error.code === 'DRAFT_CHANGED') {
+      draftChanged = true
+      notice = { text: t('草稿已由其他会话更新。当前标签页保留你的内容，请核对最新草稿后操作。',
+        'Another session updated the draft. Your entries remain in this tab. Review the latest draft before continuing.'), error: true }
+      return
+    }
     if (error.code === 'RECRUITMENT_REVISION_CONFLICT') {
       needsLatestVersion = true
       notice = { text: t('其他会话已保存新版招募条件。请对照最新版后保存你的修改。',
