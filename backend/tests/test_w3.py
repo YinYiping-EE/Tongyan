@@ -101,6 +101,17 @@ def test_profile_bookmark_and_team_formation():
     request(student, "DELETE", f"/me/favorites/{project_id}", 204)
     assert request(student, "GET", "/me/favorites")["items"] == []
 
+    request(student, "POST", path + "/team/leave")
+    assert request(student, "POST", accept, 409)["code"] == "MEMBERSHIP_ENDED"
+    newer = submit(student, project_id, role_id)
+    second = invite(owner, newer)
+    request(student, "POST", f"/invitations/{second['id']}/accept")
+    for client, endpoint in ((student, "/me/applications"), (owner, path + "/applications")):
+        history = request(client, "GET", endpoint)["items"]
+        assert [(item["id"], item["status"], item["membership_active"]) for item in history] == [
+            (newer["id"], "joined", True), (applied["id"], "joined", False),
+        ]
+
 
 def test_last_place_concurrent():
     owner = account()

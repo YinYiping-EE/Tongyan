@@ -31,6 +31,7 @@ APPLICATION_VIEW = """
            i.id AS invitation_id, i.expires_at AS invitation_expires_at,
            i.recruitment_revision AS invitation_recruitment_revision,
            p.recruitment_revision AS current_recruitment_revision,
+           (m.id IS NOT NULL AND m.left_at IS NULL) AS membership_active,
            a.status IN ('pending_review','awaiting_confirmation')
              AND coalesce(i.recruitment_revision,a.recruitment_revision) <> p.recruitment_revision AS recruitment_changed,
            CASE WHEN a.status='awaiting_confirmation' AND i.expires_at<=clock_timestamp()
@@ -39,6 +40,7 @@ APPLICATION_VIEW = """
     JOIN projects p ON p.id=a.project_id
     JOIN recruitment_roles r ON r.id=a.role_id
     LEFT JOIN invitations i ON i.application_id=a.id
+    LEFT JOIN memberships m ON m.invitation_id=i.id
 """
 
 
