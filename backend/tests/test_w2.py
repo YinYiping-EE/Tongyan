@@ -78,6 +78,12 @@ def test_ai_outline_does_not_write_or_invent_recruitment_terms(monkeypatch):
         "fields": {"title": "校园植物图像整理", "summary": "整理并复核图像样本"},
         "roles": [generated["roles"][0]], "stages": generated["stages"],
     }
+    original["notes"] += "。12月8日 18:00 截止。"
+    generated["fields"]["goal"] = "每周投入6至16小时"
+    generated["fields"]["expected_output"] = "12月8日 23:00 截止"
+    revised = client.post(path, json=original)
+    assert revised.status_code == 200
+    assert revised.json() == response.json()
     generated["roles"][0]["capacity"] = 20
     assert client.post(path, json=original).status_code == 502
     assert client.get(PREFIX + "/projects/mine").json() == []
