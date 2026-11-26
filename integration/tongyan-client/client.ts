@@ -261,7 +261,9 @@ export function createTongyanClient(options: ClientOptions = {}) {
     matching: {
       recommend: (input:T.MatchInput={},signal?:AbortSignal) =>
         send<T.MatchResult>('POST','/recommendations/rules',input,signal),
-      semantic: (input:T.MatchInput, signal?:AbortSignal) =>
+      interpret: (description:string, signal?:AbortSignal) =>
+        send<T.MatchIntent>('POST','/recommendations/interpret',{description},signal),
+      semantic: (input:T.MatchInput & {interests?:string[]}, signal?:AbortSignal) =>
         send<T.MatchResult>('POST','/recommendations/semantic',input,signal),
       preview: (input:T.MatchPreviewInput, signal?:AbortSignal) =>
         send<T.MatchResult>('POST','/recommendations/preview',input,signal),

@@ -184,31 +184,65 @@ const focusTerms = {
   hardware: /硬件|嵌入式|单片机|传感器|\b(?:hardware|embedded|stm32|esp32)\b/i,
 }
 
+const weeklyPeriod = /每周|每星期|一周|\/\s*周|\b(?:per week|a week|each week|weekly)\b|\/\s*(?:week|wk)\b/i
+const otherPeriod = /每天|每日|每月|\/\s*[天日月]|\b(?:per day|a day|daily|per month|a month|monthly)\b/i
+const timeWords = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve']
+const digits = '零一二三四五六七八九'
+const timeNumber = `(?:-?\\d+(?:\\.\\d+)?|半|[一二两三四]?十[一二三四五六七八九]?|[零一二两三四五六七八九]|half|${timeWords.join('|')})`
+const duration = new RegExp(`(?<![a-z0-9.])(${timeNumber})(?:\\s*(?:[-–~至到]|to)\\s*(${timeNumber}))?\\s*(?:个|an\\s+)?\\s*(?:小时|hours?\\b|hrs?\\b|h\\b)`, 'gi')
+
+function durationValue(word) {
+  if (!Number.isNaN(Number(word))) return Number(word)
+  if (word === '半' || word.toLowerCase() === 'half') return 0.5
+  const index = timeWords.indexOf(word.toLowerCase())
+  if (index !== -1) return index
+  const chinese = word.replace('两', '二')
+  if (!chinese.includes('十')) return digits.indexOf(chinese)
+  const [tens, units] = chinese.split('十')
+  return (tens ? digits.indexOf(tens) : 1) * 10 + (units ? digits.indexOf(units) : 0)
+}
+
+function weeklyHours(description) {
+  if (!weeklyPeriod.test(description) || otherPeriod.test(description)
+    || /不能投入|没有时间|不确定|\b(?:cannot|can't|not sure)\b/i.test(description)) return undefined
+  const times = [...description.matchAll(duration)]
+  if (times.length !== 1) return undefined
+  const [phrase, start, end] = times[0]
+  const before = description.slice(0, times[0].index)
+  const after = description.slice(times[0].index + phrase.length)
+  const weeklyBefore = /(?:每周|每星期|一周)\s*(?:(?:我|至少|最多|大约|大概|约|可以|能|可|想|投入|安排|腾出|抽出|有)\s*)*$|\b(?:weekly|each week|per week)\s*(?:availability\s*)?[:：]?\s*$/i
+  const weeklyAfter = /^\s*(?:\/\s*(?:周|week\b|wk\b)|(?:per week|a week|each week|weekly)\b)/i
+  if (!weeklyBefore.test(before) && !weeklyAfter.test(after)) return undefined
+  const low = durationValue(start)
+  if (!end) return low
+  const high = durationValue(end)
+  return high >= low && high <= 40 ? low : undefined
+}
+
 document.addEventListener('tongyan:find-projects', (event) => {
   event.preventDefault()
   const question = event.detail.normalize('NFKC')
   const criteria = {}
   const skills = mentionedSkills(question)
-  const weekly = /每周|每星期|一周|\/\s*周|\b(?:per week|a week|weekly)\b|\/\s*(?:week|wk)\b/i.test(question)
-  const otherPeriod = /每天|每日|每月|\/\s*[天日月]|\b(?:per day|a day|daily|per month|a month|monthly)\b/i.test(question)
-  const hours = question.match(/(?:\d+(?:\.\d+)?\s*[-–~至到]\s*)?(-?\d+(?:\.\d+)?)\s*(?:个)?\s*(?:小时|hours?\b|hrs?\b|h\b)/i)
-  if (hours && (!skills.length || (weekly && !otherPeriod))) {
-    const value = Number(hours[1])
-    if (value < 0.5 || value > 40) {
+  const hours = weeklyHours(question)
+  if (hours !== undefined) {
+    if (hours < 0.5 || hours > 40) {
       notify(t('每周投入时间请输入 0.5 到 40 小时。', 'Enter between 0.5 and 40 hours per week.'))
       document.getElementById('ai-input').focus()
       return
     }
-    criteria.max_hours = value
+    criteria.max_hours = hours
   }
   const focuses = Object.keys(focusTerms).filter((focus) => focusTerms[focus].test(question))
   if (focuses.length === 1) criteria.direction = focuses[0]
   if (/新手|零基础|\bbeginner\b|\bno experience\b/i.test(question)
     && !/不是新手|不限新手|不接收新手|\bnot a beginner\b/i.test(question)) criteria.beginners = '1'
-  if (skills.length) {
+  const personal = /我(?:会|用过|做过|想|希望|对|学过)|想(?:参加|找|做)|\bI\s+(?:know|used|want|can|have|am)\b/i.test(question)
+  if (skills.length || weeklyPeriod.test(question) || otherPeriod.test(question) || personal) {
     const input = new URLSearchParams({ skills: skills.join(','), directions: focuses.join(',') })
     if (criteria.max_hours) input.set('hours', criteria.max_hours)
     if (criteria.beginners) input.set('beginners', criteria.beginners)
+    try { sessionStorage.setItem('tongyan-match-description', question.slice(0, 500)) } catch { /* the form still works */ }
     location.assign(linkTo('match.html', { from: 'home' }) + '#' + input)
     return
   }

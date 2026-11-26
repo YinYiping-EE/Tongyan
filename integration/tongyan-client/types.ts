@@ -254,6 +254,12 @@ export interface MatchInput {
   limit_directions?: boolean
 }
 export interface MatchPreviewInput extends MatchInput { weekly_hours: number }
+export interface MatchIntent {
+  skills: string[]
+  directions: ('ai' | 'web' | 'hardware')[]
+  interests: string[]
+  beginners: boolean
+}
 export interface SourceArticle {
   id: number
   title: string

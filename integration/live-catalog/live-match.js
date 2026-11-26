@@ -16,12 +16,24 @@ let semanticResult
 let semanticController
 let showSemantic = false
 let semanticUnavailable = false
+let interpreted = false
 let criteria = fromHome ? {
   skills: skillTags((promptInput.get('skills') ?? '').slice(0, 1000)).slice(0, 50).join(', '),
   directions: (promptInput.get('directions') ?? '').split(',').filter((item) => Object.hasOwn(directions, item)),
   hours: promptHours >= 0.5 && promptHours <= 40 ? String(promptHours) : '',
   beginners: promptInput.get('beginners') === '1',
 } : { skills: '', directions: [], hours: '', beginners: false }
+criteria.interests = ''
+
+function takeDescription() {
+  try {
+    const description = sessionStorage.getItem('tongyan-match-description')
+    sessionStorage.removeItem('tongyan-match-description')
+    return description
+  } catch {
+    return null
+  }
+}
 
 const join = (items) => escape(items.join(' / '))
 const percent = (value) => Math.round(value * 100) + '%'
@@ -40,6 +52,10 @@ function criteriaForm() {
           <label class="field">${t('每周可投入时间（小时）', 'Available hours per week')}
             <input type="number" name="hours" min="0.5" max="40" step="any" value="${escape(criteria.hours)}" required>
           </label>
+          ${interpreted ? `<label class="field wide">${t('想做的工作（可选）', 'Work interests (optional)')}
+            <textarea name="interests" rows="2" maxlength="403">${escape(criteria.interests)}</textarea>
+            <small>${t('每行填写一项，用于 AI 语义排序。', 'One interest per line, used for AI ranking.')}</small>
+          </label>` : ''}
         </div>
         <fieldset><legend>${fromHome ? t('筛选项目方向', 'Filter by project focus') : t('感兴趣的方向', 'Areas of interest')}</legend>
           <div class="check-options">${choices().map(([key, names]) => `<label class="check-option">
@@ -90,7 +106,7 @@ function matchCard(item, hours) {
 }
 
 function semanticControls() {
-  if (!result.model_available && !semanticResult) return ''
+  if (!result.model_available && !semanticResult && !submittedCriteria?.interests?.length) return ''
   if (semanticResult) {
     const label = showSemantic ? t('查看规则排序', 'View rule-based ranking') : t('查看 AI 语义排序', 'View AI ranking')
     return `<button type="button" class="text-button" data-semantic-toggle>${label}</button>`
@@ -110,8 +126,8 @@ function resultBody() {
   const ranked = showSemantic ? semanticResult : result
   const title = showSemantic ? t('AI 语义排序', 'AI ranking') : t('匹配结果', 'Matching results')
   const method = showSemantic
-    ? t('综合分由规则分数占 65%、技能与方向和岗位说明的文本相似度占 35% 得出。',
-      'The combined score uses 65% rules and 35% text similarity between your skills, interests and each role.')
+    ? t('综合分由规则分数（65%）和文字相似度（35%）组成。文字比较使用技能、方向和你想做的工作。',
+      'The combined score uses 65% rules and 35% text similarity based on skills, areas of interest and the work you want to do.')
     : t('排序依据为技能覆盖占 70%，方向重合占 30%。', 'Ranking uses 70% skill coverage and 30% focus overlap.')
   return `<section aria-labelledby="match-result-title">
     <h2 id="match-result-title">${title}</h2>
@@ -156,22 +172,48 @@ function store() {
   const values = new FormData(form)
   criteria = {
     skills: values.get('skills'), directions: values.getAll('directions'), hours: values.get('hours'),
-    beginners: values.has('beginners'),
+    beginners: values.has('beginners'), interests: values.get('interests') ?? '',
+  }
+}
+
+async function suggestCriteria(description) {
+  notice = { text: t('正在提取匹配条件…', 'Reading your description…') }
+  draw()
+  try {
+    const proposed = await api.matching.interpret(description, AbortSignal.timeout(30000))
+    if (!proposed.skills.length && !proposed.directions.length && !proposed.interests.length && !proposed.beginners) {
+      notice = { text: t('请补充匹配条件，再查看项目。', 'Add matching criteria before finding projects.') }
+      return
+    }
+    criteria.skills = skillTags(proposed.skills.join(', ')).join(', ')
+    criteria.directions = proposed.directions
+    criteria.beginners = proposed.beginners
+    criteria.interests = proposed.interests.join('\n')
+    interpreted = true
+    notice = { text: criteria.hours
+      ? t('请核对提取的条件，再查看匹配项目。', 'Review the suggested criteria before finding matches.')
+      : t('请核对提取的条件，并补充每周可投入时间。', 'Review the suggested criteria and add your available hours per week.') }
+  } catch {
+    notice = { text: t('AI 提取暂不可用，可核对或手动填写条件后继续。', 'AI suggestions are unavailable. Review or enter criteria to continue.') }
   }
 }
 
 async function load() {
+  const description = fromHome ? takeDescription() : null
+  let reviewPrompt = false
   try {
     const account = await api.auth.restoreSession()
     if (fromHome) {
+      reviewPrompt = Boolean(account && description)
+      if (reviewPrompt) await suggestCriteria(description)
+      else if (!criteria.hours) notice = { text: t('填写每周可投入时间后即可查看匹配。', 'Enter your available hours per week to see matches.') }
       state = 'ready'
-      if (!criteria.hours) notice = { text: t('填写每周可投入时间后即可查看匹配。', 'Enter your available hours per week to see matches.') }
     } else if (!account) state = 'anonymous'
     else {
       profile = await api.profile.get()
       criteria = {
         skills: profile?.skills.join(', ') ?? '', directions: profile?.interest ? [profile.interest] : [],
-        hours: profile?.weekly_hours ?? '', beginners: false,
+        hours: profile?.weekly_hours ?? '', beginners: false, interests: '',
       }
       state = 'ready'
     }
@@ -181,15 +223,18 @@ async function load() {
   } finally {
     draw()
   }
-  if (fromHome && criteria.hours) match()
+  if (fromHome && criteria.hours && !reviewPrompt) match()
 }
 
 async function match() {
   if (busy || state !== 'ready') return
   store()
   const skills = skillTags(criteria.skills, profile?.skills)
-  if (skills.length > 50 || skills.some((skill) => skill.length > 100)) {
-    const message = t('最多填写 50 项技能，每项不超过 100 字。', 'Enter up to 50 skills, with up to 100 characters each.')
+  const interests = criteria.interests.split(/\r?\n/).map((line) => line.trim()).filter(Boolean)
+  const skillsInvalid = skills.length > 50 || skills.some((skill) => skill.length > 100)
+  if (skillsInvalid || interests.length > 4 || interests.some((interest) => interest.length > 100)) {
+    const message = skillsInvalid ? t('最多填写 50 项技能，每项不超过 100 字。', 'Enter up to 50 skills, with up to 100 characters each.')
+      : t('最多填写 4 项想做的工作，每项独占一行且不超过 100 字。', 'Enter up to four work interests, one per line and up to 100 characters each.')
     notice = { text: message, error: true }
     showMessage(root.querySelector('[data-feedback]'), message, true)
     root.querySelector('[data-feedback]').focus()
@@ -206,7 +251,7 @@ async function match() {
   try {
     const recommend = api.auth.account() ? api.matching.recommend : api.matching.preview
     result = await recommend(query)
-    submittedCriteria = query
+    submittedCriteria = { ...query, ...(interests.length ? { interests } : {}) }
     notice = null
   } catch (error) {
     if (isUnauthorized(error) && !fromHome) state = 'anonymous'
@@ -217,6 +262,7 @@ async function match() {
     const focus = root.querySelector(result ? '#match-result-title, .work-empty h2' : '[data-feedback]')
     if (focus) { focus.tabIndex = -1; focus.focus() }
   }
+  if (interpreted && result?.items.length && (result.model_available || interests.length)) compareSemantically()
 }
 
 async function compareSemantically() {
