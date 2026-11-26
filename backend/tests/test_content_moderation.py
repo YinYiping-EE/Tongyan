@@ -6,6 +6,19 @@ from test_w2 import account, engine, scenario
 from test_w3 import invite, profile, project, request, submit
 
 
+def test_experience_excerpt_keeps_the_matching_fact():
+    from app.articles import relevant_excerpt
+
+    fact = "无法辨认的图像放入复核清单，保留原始照片和拍摄日期。"
+    patterns = ["遇到", "无法辨认", "复核清单"]
+    short = fact + "保存标注底稿并逐项核对记录，还应登记图像编号。遇到重复文件时，保留原始资料。"
+    assert relevant_excerpt(short, patterns) == short
+
+    long = "遇到重复文件时保留原始资料。" + "按地点与时间整理图像。" * 26 + fact
+    excerpt = relevant_excerpt(long, patterns)
+    assert fact in excerpt and len(excerpt) <= 211
+
+
 def administrator():
     client, credentials = account(return_credentials=True)
     with engine.begin() as conn:

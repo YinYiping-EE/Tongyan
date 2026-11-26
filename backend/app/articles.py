@@ -76,10 +76,17 @@ def relevant_excerpt(body: str, patterns: list[str]) -> str:
     paragraphs = [" ".join(paragraph.split()) for paragraph in body.splitlines() if paragraph.strip()]
     matchers = [re.compile(pattern, re.IGNORECASE) for pattern in patterns]
     paragraph = max(paragraphs, key=lambda value: sum(bool(pattern.search(value)) for pattern in matchers), default="")
-    first_match = next((match for pattern in matchers if (match := pattern.search(paragraph))), None)
-    start = max(0, first_match.start()-45) if first_match else 0
     limit = 210
-    end = start+limit
+    last_start = max(0, len(paragraph) - limit)
+    starts = {0, last_start}
+    for pattern in matchers:
+        if match := pattern.search(paragraph):
+            starts.add(min(last_start, max(0, match.start() - 45)))
+    # Keep short paragraphs intact. For longer paragraphs, prefer the window covering more distinct terms.
+    start = min(starts, key=lambda offset: (
+        -sum(bool(pattern.search(paragraph, offset, offset + limit)) for pattern in matchers), offset,
+    ))
+    end = start + limit
     return ("…" if start else "") + paragraph[start:end].strip() + ("…" if end < len(paragraph) else "")
 
 
