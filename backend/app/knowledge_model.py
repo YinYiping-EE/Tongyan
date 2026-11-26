@@ -1,4 +1,4 @@
-from .model_gateway import REDACTION, redact, structured_chat
+from .model_gateway import REDACTION, ModelRun, redact, structured_chat
 
 
 PROMPT = (
@@ -10,12 +10,12 @@ PROMPT = (
 )
 
 
-def select_excerpts(key: str, user_id: int, sources: list[dict]) -> list[dict]:
+def select_excerpts(key: str, run: ModelRun, sources: list[dict]) -> list[dict]:
     if not sources:
         return []
     by_ref = {f"S{i}": source for i, source in enumerate(sources, 1)}
     excerpts = {ref: redact(source["excerpt"]) for ref, source in by_ref.items()}
-    result = structured_chat(key, user_id, PROMPT, excerpts, max_tokens=400)
+    result = structured_chat(key, run, PROMPT, excerpts, max_tokens=400)
 
     selections = result.get("selections") if isinstance(result, dict) else None
     if not isinstance(selections, list) or len(selections) > 2:

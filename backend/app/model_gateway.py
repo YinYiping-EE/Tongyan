@@ -3,6 +3,7 @@ import json
 import os
 import re
 from collections import deque
+from contextlib import contextmanager
 from http.client import HTTPException as TransportError, HTTPSConnection
 from threading import BoundedSemaphore, Lock
 from time import monotonic
@@ -12,7 +13,8 @@ from fastapi import HTTPException
 
 SLOTS = BoundedSemaphore(2)
 RATE_LOCK = Lock()
-RECENT_CALLS: deque[tuple[float, int]] = deque()
+RECENT_RUNS: deque[tuple[float, int]] = deque()
+MODEL_TIMEOUT = 30
 REDACTION = "[…]"
 CONTACT = re.compile(r"https?://\S+|[\w.+-]+@[\w.-]+\.[a-z]{2,}|(?<!\d)\d{8,}(?!\d)", re.I)
 
@@ -25,47 +27,122 @@ def redact(text: str) -> str:
     return CONTACT.sub(REDACTION, text)
 
 
-def claim_call(user_id: int) -> bool:
+def claim_account_request(user_id: int) -> bool:
     # The pilot service runs a single API worker.
     with RATE_LOCK:
         now = monotonic()
-        while RECENT_CALLS and RECENT_CALLS[0][0] <= now - 60:
-            RECENT_CALLS.popleft()
-        if len(RECENT_CALLS) >= 512 or sum(uid == user_id for _, uid in RECENT_CALLS) >= 6:
+        while RECENT_RUNS and RECENT_RUNS[0][0] <= now - 60:
+            RECENT_RUNS.popleft()
+        if len(RECENT_RUNS) >= 512 or sum(uid == user_id for _, uid in RECENT_RUNS) >= 6:
             return False
-        RECENT_CALLS.append((now, user_id))
+        RECENT_RUNS.append((now, user_id))
         return True
 
 
-def request_model(key: str, user_id: int | None, endpoint: str, payload: dict, response_limit: int) -> dict:
-    if not SLOTS.acquire(blocking=False):
-        raise HTTPException(429, "AI 服务繁忙，请稍后重试")
+class ModelRun:
+    """Reserve capacity once for an interactive operation or a background batch."""
+
+    def __init__(self):
+        self._lock = Lock()
+        self._deadline: float | None = None
+        self._in_flight = False
+        self._closed = False
+
+    def start(self, user_id: int | None, timeout: float = MODEL_TIMEOUT):
+        with self._lock:
+            if self._closed or self._deadline is not None:
+                raise RuntimeError("The model run has already been started or closed.")
+            if not SLOTS.acquire(blocking=False):
+                raise HTTPException(429, "AI 服务繁忙，请稍后重试")
+            if user_id is not None and not claim_account_request(user_id):
+                SLOTS.release()
+                raise HTTPException(429, "AI 请求过于频繁，请稍后重试")
+            self._deadline = monotonic() + timeout
+
+    def remaining(self) -> float:
+        if self._deadline is None:
+            raise RuntimeError("Start the model run before calling the provider.")
+        seconds = self._deadline - monotonic()
+        if seconds <= 0:
+            raise HTTPException(504, "AI 请求已超时，请重试")
+        return seconds
+
+    @contextmanager
+    def transport(self):
+        with self._lock:
+            if self._closed or self._in_flight:
+                raise RuntimeError("The model run cannot start another provider call.")
+            self.remaining()
+            self._in_flight = True
+        try:
+            yield
+        finally:
+            with self._lock:
+                self._in_flight = False
+                if self._closed:
+                    SLOTS.release()
+
+    def close(self):
+        with self._lock:
+            if self._closed:
+                return
+            self._closed = True
+            # A disconnected client cannot free a slot that the provider still uses.
+            if self._deadline is not None and not self._in_flight:
+                SLOTS.release()
+
+
+def request_model(key: str, owner: int | ModelRun | None, endpoint: str, payload: dict, response_limit: int) -> dict:
+    """Use an existing reservation, or reserve capacity for a single call."""
+    if isinstance(owner, ModelRun):
+        return send_to_provider(key, owner, endpoint, payload, response_limit)
+    run = ModelRun()
     try:
-        if user_id is not None and not claim_call(user_id):
-            raise HTTPException(429, "AI 请求过于频繁，请稍后重试")
-        connection = HTTPSConnection("dashscope.aliyuncs.com", timeout=6)
+        run.start(owner)
+        return send_to_provider(key, run, endpoint, payload, response_limit)
+    finally:
+        run.close()
+
+
+def send_to_provider(key: str, run: ModelRun, endpoint: str, payload: dict, response_limit: int) -> dict:
+    with run.transport():
+        connection = HTTPSConnection("dashscope.aliyuncs.com", timeout=min(6, run.remaining()))
         try:
             body = json.dumps(payload, ensure_ascii=False).encode()
             connection.request("POST", f"/compatible-mode/v1/{endpoint}", body=body, headers={
                 "Content-Type": "application/json",
                 "Authorization": f"Bearer {key}",
             })
+            set_read_timeout(connection, run)
             response = connection.getresponse()
             if response.status != 200:
                 return {}
-            data = response.read(response_limit + 1)
+            data = bytearray()
+            while len(data) <= response_limit:
+                set_read_timeout(connection, run)
+                chunk = response.read1(min(16_384, response_limit + 1 - len(data)))
+                if not chunk:
+                    break
+                data.extend(chunk)
+            run.remaining()
             result = json.loads(data) if len(data) <= response_limit else None
             return result if isinstance(result, dict) else {}
         except (OSError, TransportError, ValueError):
+            run.remaining()
             return {}
         finally:
             connection.close()
-    finally:
-        SLOTS.release()
 
 
-def structured_chat(key: str, user_id: int, prompt: str, context: dict, max_tokens: int) -> dict:
-    response = request_model(key, user_id, "chat/completions", {
+def set_read_timeout(connection, run):
+    timeout = min(6, run.remaining())
+    sock = getattr(connection, "sock", None)
+    if sock is not None:
+        sock.settimeout(timeout)
+
+
+def structured_chat(key: str, owner: int | ModelRun, prompt: str, context: dict, max_tokens: int) -> dict:
+    response = request_model(key, owner, "chat/completions", {
         "model": "qwen-plus",
         "enable_thinking": False,
         "max_tokens": max_tokens,

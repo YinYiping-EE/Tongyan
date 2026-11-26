@@ -22,13 +22,13 @@ from .articles import ExperienceQuestion, PUBLIC_ARTICLE, PUBLIC_SOURCE, search_
 from .db import db_session, engine
 from .embeddings import embed_texts
 from .knowledge_model import select_excerpts
-from .model_gateway import REDACTION, model_key, redact
+from .model_gateway import MODEL_TIMEOUT, REDACTION, ModelRun, model_key, redact
 from .projects import public_recruitment_facts
 
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
-ANSWER_TIMEOUT = 30
+ANSWER_TIMEOUT = MODEL_TIMEOUT
 QUOTED_NAME = re.compile(r'“([^”]{3,60})”|「([^」]{3,60})」|"([^"\r\n]{3,60})"')
 RECRUITMENT_QUESTION = re.compile(
     r"名额|招募截止|报名截止|是否还在招|还在招募|还招人|还剩.*(?:人|个)|"
@@ -65,7 +65,7 @@ class AnswerState(TypedDict):
 
 @dataclass(frozen=True)
 class AnswerContext:
-    user_id: int
+    run: ModelRun = field(repr=False)
     key: str = field(repr=False)
 
 
@@ -95,8 +95,17 @@ def search(data: KnowledgeQuestion, db: Session = Depends(db_session)):
     return result
 
 
+def answer_model_run():
+    run = ModelRun()
+    try:
+        yield run
+    finally:
+        run.close()
+
+
 @router.post("/knowledge/answer", responses={200: {"content": {"text/event-stream": {}}}})
-def answer(data: ExperienceQuestion, request: Request, user=Depends(identity), db: Session = Depends(db_session)):
+def answer(data: ExperienceQuestion, request: Request, user=Depends(identity), db: Session = Depends(db_session),
+           run: ModelRun = Depends(answer_model_run)):
     streaming = "text/event-stream" in request.headers.get("accept", "")
     key = model_key()
     result = search(KnowledgeQuestion(question=data.question), db) if key else None
@@ -106,7 +115,9 @@ def answer(data: ExperienceQuestion, request: Request, user=Depends(identity), d
     db.rollback()
     query = redact(data.question).replace(REDACTION, " ").strip() if indexed else ""
     state: AnswerState = {"query": query, "sources": sources, "items": []}
-    context = AnswerContext(user["id"], key)
+    if sources or query:
+        run.start(user["id"], timeout=ANSWER_TIMEOUT)
+    context = AnswerContext(run, key)
     if streaming:
         return StreamingResponse(answer_events(state, context),
                                  media_type="text/event-stream",
@@ -119,7 +130,7 @@ def answer(data: ExperienceQuestion, request: Request, user=Depends(identity), d
 def retrieve_sources(state: AnswerState, runtime: Runtime[AnswerContext]):
     runtime.stream_writer("searching")
     sources = state["sources"]
-    vectors = embed_texts(runtime.context.key, runtime.context.user_id, [state["query"]])
+    vectors = embed_texts(runtime.context.key, runtime.context.run, [state["query"]])
     with Session(engine) as db:
         if vectors:
             semantic = semantic_excerpts(db, vectors[0])
@@ -130,7 +141,7 @@ def retrieve_sources(state: AnswerState, runtime: Runtime[AnswerContext]):
 
 def extract_quotes(state: AnswerState, runtime: Runtime[AnswerContext]):
     runtime.stream_writer("extracting")
-    return {"selections": select_excerpts(runtime.context.key, runtime.context.user_id, state["sources"])}
+    return {"selections": select_excerpts(runtime.context.key, runtime.context.run, state["sources"])}
 
 
 def verify_sources(state: AnswerState):
@@ -177,7 +188,7 @@ async def answer_events(state: AnswerState, context: AnswerContext):
     async def produce():
         try:
             with tracing_context(enabled=False):
-                async with asyncio.timeout(ANSWER_TIMEOUT):
+                async with asyncio.timeout(context.run.remaining() if state["sources"] or state["query"] else ANSWER_TIMEOUT):
                     async for mode, update in answer_graph.astream(state, context=context,
                                                                   stream_mode=["custom", "updates"]):
                         if mode == "custom":
@@ -190,7 +201,8 @@ async def answer_events(state: AnswerState, context: AnswerContext):
         except TimeoutError:
             updates.put_nowait(("error", {"code": "ANSWER_TIMEOUT"}))
         except HTTPException as error:
-            updates.put_nowait(("error", {"code": f"HTTP_{error.status_code}"}))
+            code = "ANSWER_TIMEOUT" if error.status_code == 504 else f"HTTP_{error.status_code}"
+            updates.put_nowait(("error", {"code": code}))
         except Exception:
             logger.exception("Unable to stream a knowledge answer")
             updates.put_nowait(("error", {"code": "ANSWER_FAILED"}))

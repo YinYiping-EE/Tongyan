@@ -212,6 +212,7 @@ def test_knowledge_answer_stream_sends_only_verified_excerpts(monkeypatch):
     from langsmith.utils import tracing_is_enabled
 
     from app import knowledge_model
+    from app.model_gateway import ModelRun
 
     monkeypatch.delenv("TONGYAN_TEST_LIVE_HTTP", raising=False)
     monkeypatch.setenv("DASHSCOPE_API_KEY", "local-test-key")
@@ -250,6 +251,15 @@ def test_knowledge_answer_stream_sends_only_verified_excerpts(monkeypatch):
     assert request(author, "POST", "/knowledge/answer", json=query) == {
         "items": [events[1][1] | events[2][1]],
     }
+    occupied = [ModelRun(), ModelRun()]
+    try:
+        for run in occupied:
+            run.start(None)
+        request(author, "POST", "/knowledge/answer", 429, json=query, headers=headers)
+        assert request(author, "POST", "/knowledge/search", json=query)["items"]
+    finally:
+        for run in occupied:
+            run.close()
 
     def limited(*args, **kwargs):
         raise HTTPException(429)
