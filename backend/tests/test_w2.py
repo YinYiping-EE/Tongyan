@@ -157,11 +157,24 @@ def test_two_accounts_and_role_intersection():
         "question": "这个项目还有名额吗？", "context_project_id": ids[1],
     })
     assert fresh.json()["project"]["id"] == ids[1]
-    for question in ("样本标注每周要多久？", "“样本标注”还剩空位吗？", "模型训练的基础要求是什么？"):
-        scoped = reader.post(PREFIX+"/knowledge/search", json={"question": question, "context_project_id": ids[0]})
-        assert scoped.json()["project"]["id"] == ids[0]
+    roles = reader.get(f"{PREFIX}/projects/{ids[0]}").json()["roles"]
+    role_context = {"context_project_id": ids[0], "context_role_id": roles[0]["id"]}
+    for question, expected in (
+        ("样本标注每周要多久？", [roles[0]["id"]]),
+        ("“样本标注”还剩空位吗？", [roles[0]["id"]]),
+        ("模型训练的基础要求是什么？", [roles[1]["id"]]),
+        ("每周需要多少时间？", [roles[0]["id"]]),
+        ("这个岗位还有名额吗？", [roles[0]["id"]]),
+        ("整个项目有多少个名额？", []),
+    ):
+        scoped = reader.post(PREFIX+"/knowledge/search", json={"question": question, **role_context}).json()
+        assert scoped["project"]["id"] == ids[0] and scoped.get("role_ids", []) == expected
+    wrong_role = reader.post(PREFIX+"/knowledge/search", json={
+        "question": "还剩几个名额？", "context_project_id": ids[0], "context_role_id": detail["roles"][0]["id"],
+    }).json()
+    assert wrong_role["project"]["id"] == ids[0] and "role_ids" not in wrong_role
     unmatched = reader.post(PREFIX+"/knowledge/search", json={
-        "question": "“其他比赛小组”还有名额吗？", "context_project_id": ids[0],
+        "question": "“其他比赛小组”的样本标注还有名额吗？", **role_context,
     })
     assert unmatched.json() == {"kind": "unavailable"}
     token = reader.cookies.get("tongyan_session")

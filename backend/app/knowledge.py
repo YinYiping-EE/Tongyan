@@ -40,7 +40,8 @@ ROLE_QUESTION = re.compile(
     r"截止|所需基础|基础要求|需要(?:哪些|什么)(?:技能|基础)|每周|接收新手|"
     r"\b(?:deadline|prerequisites|hours per week|beginners welcome)\b", re.I,
 )
-PROJECT_REFERENCE = re.compile(r"(?:这个|该|本)(?:项目|团队)|\b(?:this|the current) project\b", re.I)
+PROJECT_REFERENCE = re.compile(r"(?:这个|该|本|整个)(?:项目|团队)|\b(?:this|the current|the whole) project\b", re.I)
+ROLE_REFERENCE = re.compile(r"(?:这个|该|本)(?:岗位|角色)|\b(?:this|the current) role\b", re.I)
 FOLLOW_UP = re.compile(
     r"(?:(?:那(?:么)?|请问)[，,\s]*)?(?:"
     r"(?:还(?:剩|有))?(?:多少|几个|几名)?(?:个)?(?:名额|空位|岗位)|(?:名额|空位)(?:还)?(?:剩|有)多少|"
@@ -64,6 +65,7 @@ class ArticleQuestion(ExperienceQuestion):
 class KnowledgeQuestion(ArticleQuestion):
     project_id: int | None = Field(default=None, ge=1, le=9223372036854775807)
     context_project_id: int | None = Field(default=None, ge=1, le=9223372036854775807)
+    context_role_id: int | None = Field(default=None, ge=1, le=9223372036854775807)
 
 
 class AnswerState(TypedDict):
@@ -100,6 +102,13 @@ def article_results(db, question, article_id):
     return result
 
 
+def mentioned_roles(project, question, quoted_name=None):
+    if quoted_name is not None:
+        return [role["id"] for role in project["roles"] if role["name"].casefold() == quoted_name.casefold()]
+    folded = question.casefold()
+    return [role["id"] for role in project["roles"] if role["name"].casefold() in folded]
+
+
 @router.post("/knowledge/search")
 def search(data: KnowledgeQuestion, db: Session = Depends(db_session)):
     if data.context_article_id is not None and data.project_id is None:
@@ -107,25 +116,29 @@ def search(data: KnowledgeQuestion, db: Session = Depends(db_session)):
     match = QUOTED_NAME.search(data.question)
     name = next((group.strip() for group in match.groups() if group), "") if match else data.question
     projects = public_recruitment_facts(db, data.question, name, data.project_id)
-    follow_up = FOLLOW_UP.fullmatch(data.question) or PROJECT_REFERENCE.search(data.question)
+    project_reference = PROJECT_REFERENCE.search(data.question)
+    role_follow_up = FOLLOW_UP.fullmatch(data.question) or ROLE_REFERENCE.search(data.question)
+    follow_up = project_reference or role_follow_up
     recruitment = RECRUITMENT_QUESTION.search(data.question)
     if (not projects and data.project_id is None and data.context_project_id is not None
             and (follow_up or recruitment or ROLE_QUESTION.search(data.question))
             and not OTHER_PROJECT.search(data.question)):
         context = public_recruitment_facts(db, data.question, name, data.context_project_id)
         if context:
-            role_found = any(
-                role["name"].casefold() == name.casefold() if match else role["name"].casefold() in data.question.casefold()
-                for role in context[0]["roles"]
-            )
-            if (follow_up and not match) or role_found:
+            if (follow_up and not match) or mentioned_roles(context[0], data.question, name if match else None):
                 projects = context
         elif follow_up and not match:
             return {"kind": "unavailable", "context_unavailable": True}
     if len(projects) == 1:
         project = projects[0]
         del project["exact"]
-        return {"kind": "recruitment", "project": project}
+        role_ids = mentioned_roles(project, data.question, name) if match else []
+        if not role_ids:
+            role_ids = mentioned_roles(project, data.question)
+        if (not role_ids and not match and role_follow_up and not project_reference
+                and data.context_project_id == project["id"]):
+            role_ids = [role["id"] for role in project["roles"] if role["id"] == data.context_role_id]
+        return {"kind": "recruitment", "project": project, **({"role_ids": role_ids} if role_ids else {})}
     if projects:
         return {"kind": "projects", "items": [{"id": p["id"], "title": p["title"]} for p in projects]}
     if data.project_id is not None or follow_up or recruitment:
