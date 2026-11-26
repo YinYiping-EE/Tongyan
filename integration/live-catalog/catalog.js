@@ -56,6 +56,15 @@ function roleSummary(role) {
   return `${role.min_hours} ${t('小时 / 周', 'hours / week')} · ${admission} · ${availability}`
 }
 
+const roleIsOpen = (role) => role.is_open && role.remaining_capacity > 0
+
+function matchesRoleFilters(role) {
+  const skill = filter.skill.toLowerCase()
+  return (!filter.beginners || role.accepts_beginners)
+    && (!filter.max_hours || role.min_hours <= Number(filter.max_hours))
+    && (!skill || role.required_skills.some((value) => value.toLowerCase() === skill))
+}
+
 function listCard(project) {
   const category = Object.hasOwn(projectCategories, project.category) ? t(...projectCategories[project.category]) : project.category
   return `<article class="project-card catalog-project-card"><div class="catalog-project-content">
@@ -143,9 +152,14 @@ function renderDetail() {
   if (!result) return back + renderStatus()
   const project = result
   const status = project.recruitment_status ?? project.status
-  const stillRecruiting = status === 'published' && project.roles.some((role) => role.is_open && role.remaining_capacity > 0)
+  const stillRecruiting = status === 'published' && project.roles.some(roleIsOpen)
   const focused = project.roles.find((role) => role.id === requestedRole)
-  const displayed = focused ? [focused, ...project.roles.filter((role) => role.id !== focused.id)] : project.roles
+  const hasRoleFilters = filter.beginners || filter.max_hours || filter.skill
+  const filtered = new Set(stillRecruiting && hasRoleFilters
+    ? project.roles.filter((role) => roleIsOpen(role) && matchesRoleFilters(role)).map((role) => role.id) : [])
+  const priority = (role) => role === focused ? 2 : Number(filtered.has(role.id))
+  const displayed = [...project.roles].sort((left, right) => priority(right) - priority(left))
+  const selectedUnavailable = requestedRole && (!stillRecruiting || !focused || !roleIsOpen(focused))
   return `<section class="work-panel">
     <header>
       <p class="work-note">${escape(direction(project.direction))} · ${escape(project.category)}</p>
@@ -158,20 +172,25 @@ function renderDetail() {
     <p class="work-note">${t('招募截止（北京时间）', 'Application deadline (China time)')} · ${date(project.deadline)}</p>
   </section>
   <h2>${t('招募岗位', 'Recruiting roles')}</h2>
+  ${selectedUnavailable ? `<p class="work-note">${t('所选岗位当前不可申请。', 'The selected role is currently unavailable.')}</p>` : ''}
   <div class="project-grid">
-    ${displayed.map((role) => `<section class="work-panel">
-      <h3>${escape(role.name)}</h3>
-      ${role === focused ? `<span class="work-status">${t('所选岗位', 'Selected role')}</span>` : ''}
-      <p class="work-note">${roleSummary(role)}</p>
-      <p><strong>${t('所需基础', 'Prerequisites')}</strong> · ${escape(role.prerequisites)}</p>
-      <p><strong>${t('岗位职责', 'Responsibilities')}</strong> · ${escape(role.responsibilities)}</p>
-      ${role.required_skills.length ? `<p><strong>${t('技能', 'Skills')}</strong> · ${escape(role.required_skills.join(' / '))}</p>` : ''}
+    ${displayed.map((role) => `<section class="work-panel catalog-role-card" aria-labelledby="role-${role.id}">
+      <div>
+        <h3 id="role-${role.id}">${escape(role.name)}</h3>
+        ${role === focused ? `<span class="work-status">${t('所选岗位', 'Selected role')}</span>` : ''}
+        ${filtered.has(role.id) ? `<span class="work-status published">${t('符合筛选条件', 'Matches your filters')}</span>` : ''}
+        <p class="work-note">${roleSummary(role)}</p>
+        <p><strong>${t('所需基础', 'Prerequisites')}</strong> · ${escape(role.prerequisites)}</p>
+        <p><strong>${t('岗位职责', 'Responsibilities')}</strong> · ${escape(role.responsibilities)}</p>
+        ${role.required_skills.length ? `<p><strong>${t('技能', 'Skills')}</strong> · ${escape(role.required_skills.join(' / '))}</p>` : ''}
+      </div>
+      ${stillRecruiting && roleIsOpen(role) ? `<div class="form-actions catalog-project-actions">
+        <a class="primary-button" href="${escape(linkTo('apply.html', { project: project.id, role: role.id,
+          ...(availableHours && { available_hours: availableHours }) }))}"
+          aria-label="${t('申请加入', 'Apply to join')} · ${escape(role.name)}">${t('申请加入', 'Apply to join')}</a>
+      </div>` : ''}
     </section>`).join('')}
   </div><div class="work-shortcuts">
-    ${stillRecruiting ? pageLink('apply.html', t('申请加入', 'Apply to join'),
-      { project: project.id, ...(requestedRole && { role: requestedRole }),
-        ...(availableHours && { available_hours: availableHours }) },
-      'primary-button') : ''}
     ${pageLink('index.html', t('查询招募信息', 'Ask about recruitment'), { mode: 'knowledge', about: project.id })}
     ${back}${favoriteAction(project)}${reportLink('project', project.id)}</div>`
 }

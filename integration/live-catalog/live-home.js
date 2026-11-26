@@ -289,7 +289,9 @@ function recruitmentFacts(project, question) {
     ? `<p>${available.some((role) => role.accepts_beginners)
       ? t('有可申请的新手岗位。', 'Beginners can apply for an open role.')
       : t('当前没有可申请的新手岗位。', 'No roles open to beginners right now.')}</p>` : ''
-  const source = t('查看项目详情和全部岗位', 'View project and all roles')
+  const namedRole = namedRoles.length === 1 ? namedRoles[0] : null
+  const source = namedRole ? t('查看该岗位详情', 'View this role')
+    : t('查看项目详情和全部岗位', 'View project and all roles')
   return `<div class="experience-results"><h3>${escape(project.title)}</h3>
     <p>${projectStatus(project.recruitment_status)} · ${t('招募截止（北京时间）', 'Deadline (China time)')} ${beijingDate(project.deadline)}</p>
     ${capacity}${beginner}<p>${escape(project.goal)}</p>
@@ -305,7 +307,7 @@ function recruitmentFacts(project, question) {
     <p class="article-meta">${t('招募版本', 'Recruitment version')} v${project.recruitment_revision}
       ${project.terms_updated_at ? ` · ${t('更新于', 'Updated')} ${beijingDate(project.terms_updated_at)}` : ''}
       · ${t('查询于', 'Checked')} ${beijingDate(project.checked_at)}</p>
-  </div>${pageLink('projects.html', source, { project: project.id })}`
+  </div>${pageLink('projects.html', source, { project: project.id, ...(namedRole && { role: namedRole.id }) })}`
 }
 
 function guideAnswer(question) {

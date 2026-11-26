@@ -137,6 +137,7 @@ body[data-page] .page-footer,body[data-page] .page-footer>span:first-child{color
 [data-live-home] #live-home-clubs { display: contents; }
 [data-live-home] #project-grid > :is(.empty-state, .home-status) { grid-column: 1 / -1; }
 .catalog-project-content { padding-bottom: 18px; }
+.catalog-role-card { display: flex; flex-direction: column; gap: 16px; }
 .catalog-project-actions { margin-top: auto; }
 .catalog-project-actions :is(.primary-button, .secondary-button) { justify-content: center; white-space: nowrap; min-height: 44px; }
 .catalog-project-actions .primary-button { width: 150px; }
