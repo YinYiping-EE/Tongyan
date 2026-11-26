@@ -16,6 +16,7 @@ def test_five_participant_trial_from_recommendation_to_task_review(monkeypatch):
     admin = administrator()
     roles = ("海岸影像登记", "照片来源核对")
     skills = ("海岸影像归档", "照片来源核对")
+    direction = f"海岸影像试用-{uuid4().hex[:10]}"
     goal = "整理海岸照片并抽查原始记录"
     generated = {
         "fields": {"title": "海岸照片归档实践", "summary": "整理照片编号和来源", "goal": goal},
@@ -31,6 +32,7 @@ def test_five_participant_trial_from_recommendation_to_task_review(monkeypatch):
     assert request(owner, "GET", "/projects/mine") == []
     project_data = project_input(None)
     project_data.update(outline["fields"])
+    project_data["direction"] = direction
     project_data["roles"] = [
         dict(role, capacity=2, min_hours=4, accepts_beginners=True) for role in outline["roles"]
     ]
@@ -54,12 +56,13 @@ def test_five_participant_trial_from_recommendation_to_task_review(monkeypatch):
         role = draft["roles"][group]
         skill = skills[group]
         request(student, "PUT", "/me/profile", json={
-            "display_name": f"试用成员 {index + 2}", "skills": [skill], "interest": "ai", "weekly_hours": 4,
+            "display_name": f"试用成员 {index + 2}", "skills": [skill], "interest": direction, "weekly_hours": 4,
         })
-        query = {"skills": [skill], "directions": ["ai"], "weekly_hours": 4,
+        query = {"skills": [skill], "directions": [direction], "weekly_hours": 4,
                  "beginners": True, "limit_directions": True}
         baseline = request(student, "POST", "/recommendations/rules", json=query)
         semantic = request(student, "POST", "/recommendations/semantic", json=query)
+        assert semantic["method"] == matching_model.SEMANTIC_VERSION
         assert (baseline["items"][0]["project_id"], baseline["items"][0]["role_id"]) == (project_id, role["id"])
         assert (semantic["items"][0]["project_id"], semantic["items"][0]["role_id"]) == (project_id, role["id"])
         assert semantic["items"][0]["semantic_similarity"] == 1
