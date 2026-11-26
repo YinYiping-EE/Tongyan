@@ -1,5 +1,6 @@
 """Collect reproducible Tongyan AI comparisons and combine independent reviews."""
 import argparse
+from collections import Counter
 from datetime import datetime, timedelta, timezone
 from hashlib import sha256
 import json
@@ -112,9 +113,30 @@ def collect_case(client, case, mode, projects, articles, provider):
             "fixture_match": fixture_match, "expected_empty": case.get("expected_empty", False),
             "error_code": (payload.get("code") or f"HTTP_{response.status_code}") if not response.is_success else None,
             "items": [
-                {"review_id": uuid4().hex, "display": {field: item[field] for field in display_fields}}
+                {"review_id": uuid4().hex, "display": {field: item[field] for field in display_fields},
+                 **({"semantic_scored": item.get("semantic_similarity") is not None} if recommendation else {})}
                 for item in items
             ]}
+
+
+def model_execution(row):
+    if row["status"] >= 400:
+        return "request_error"
+    if not row["items"]:
+        return "expected_empty" if row["expected_empty"] else "no_results"
+    if row["task"] == "knowledge":
+        return "cited_answer"
+    if any(item.get("semantic_scored") for item in row["items"]):
+        return "semantic_ranking"
+    if all("semantic_scored" in item for item in row["items"]):
+        return "rules_fallback"
+    # Reports collected before per-item scoring metadata can still identify the returned method.
+    method = row.get("method") or ""
+    if method.startswith(("pgvector-", "embedding-")):
+        return "semantic_ranking"
+    if method.startswith("tags-"):
+        return "rules_fallback"
+    return "unclassified"
 
 
 def summarize(records):
@@ -123,7 +145,7 @@ def summarize(records):
     for mode, task in sorted(groups):
         rows = [row for row in records if (row["mode"], row["task"]) == (mode, task)]
         durations = sorted(row["elapsed_ms"] for row in rows)
-        result.setdefault(mode, {})[task] = {
+        metrics = {
             "queries": len(rows), "errors": sum(row["status"] >= 400 for row in rows),
             "no_results": sum(row["status"] < 400 and not row["items"] for row in rows),
             "fixture_matches": sum(row["fixture_match"] for row in rows),
@@ -133,10 +155,13 @@ def summarize(records):
             "p50_ms": durations[ceil(len(rows) * .50) - 1],
             "p95_ms": durations[ceil(len(rows) * .95) - 1],
         }
+        if mode == "model":
+            metrics["execution_counts"] = dict(sorted(Counter(model_execution(row) for row in rows).items()))
+        result.setdefault(mode, {})[task] = metrics
     return result
 
 
-def collect(output, real_model):
+def collect(output, real_model, *, simulated_provider=False):
     from contextlib import ExitStack
 
     from sqlalchemy import create_engine, text
@@ -192,7 +217,9 @@ def collect(output, real_model):
     write_json(output / "run.json", {
         "dataset": DATASET_VERSION, "as_of": now.isoformat(), "commit": git_commit, "dirty": dirty,
         "schema": EXPECTED_REVISION, "transport": "in_process_http",
-        "model": {"enabled": real_model, "embeddings": EMBEDDING_MODEL if real_model else None,
+        "model": {"enabled": real_model,
+                  "provider": ("simulated" if simulated_provider else "dashscope") if real_model else None,
+                  "embeddings": EMBEDDING_MODEL if real_model else None,
                   "chat": model_gateway.CHAT_MODEL if real_model else None,
                   "indexed_articles": indexed_articles, "indexed_roles": indexed_roles, "index_provider_calls": index_calls},
         "cases": cases, "results": records, "summary": summary,
@@ -223,6 +250,12 @@ def read_review(path, expected_ids):
     return reviewer.strip(), accepted
 
 
+def agreed_relevance(rows, approved):
+    items = [item for row in rows for item in row["items"]]
+    count = sum(item["review_id"] in approved for item in items)
+    return {"accepted": count, "total": len(items), "rate": count / len(items) if items else None}
+
+
 def grade(run_path, reviews, output):
     run = json.loads(run_path.read_text(encoding="utf-8"))
     records = run["results"]
@@ -235,15 +268,19 @@ def grade(run_path, reviews, output):
     for mode, tasks in summary.items():
         for task, metrics in tasks.items():
             rows = [row for row in records if (row["mode"], row["task"]) == (mode, task)]
-            accepted_counts = [sum(item["review_id"] in combined for item in row["items"]) for row in rows]
             if task == "recommendation":
-                count = sum(len(row["items"]) for row in rows)
-                metrics["top3_agreed_relevance"] = {"accepted": sum(accepted_counts), "total": count,
-                                                      "rate": sum(accepted_counts) / count if count else None}
+                metrics["top3_agreed_relevance"] = agreed_relevance(rows, combined)
+                if mode == "model":
+                    metrics["top3_agreed_by_execution"] = {
+                        state: agreed_relevance([row for row in rows if model_execution(row) == state], combined)
+                        for state in ("semantic_ranking", "rules_fallback", "unclassified")
+                        if state in metrics["execution_counts"]
+                    }
             else:
-                correct = sum(count > 0 for count in accepted_counts)
+                correct = sum(any(item["review_id"] in combined for item in row["items"]) for row in rows)
                 metrics["key_fact_citation"] = {"correct": correct, "queries": len(rows), "rate": correct / len(rows)}
     write_json(output, {"dataset": run["dataset"], "commit": run["commit"],
+                        "model": run.get("model"),
                         "reviewers": [name_a, name_b], "summary": summary,
                         "disagreements": sorted(key for key in ids if first[key] != second[key])})
 

@@ -14,6 +14,8 @@ python scripts/evaluate_ai.py collect --output dist/ai-evaluation/run-1
 
 `run.json` 记录每道题的候选、序号、调用量、响应时长、错误和夹具命中。延迟来自进程内 HTTP 评测，P50 和 P95 分别使用最近秩分位数。夹具命中统计用于复核采集过程。
 
+模型组按实际执行结果统计。推荐区分语义排序、规则回退、预期为空和其他无结果，并逐条记录候选是否具有语义分数。问答区分返回引文、无结果和接口错误。`provider` 标记真实百炼调用和模拟演练的数据来源，评审模板继续隐藏生成方式。
+
 候选 `e2a930a` 采集了当前合成题集的基线。推荐 30 条查询均成功，25 个有匹配目标的案例全部命中，5 个预期无结果的案例全部返回空。关键词问答 20 条均命中指定出处。两类查询都未调用百炼。真实模型结果及两名评审的评价在取得实际记录后汇总。
 
 ## 独立评审
@@ -24,6 +26,8 @@ python scripts/evaluate_ai.py collect --output dist/ai-evaluation/run-1
 - 问答摘录确实支持该题给出的关键事实，而且出处和版本对应时，标记为认可。
 
 评审结束后将两份文件汇总。前 3 条推荐认可率使用两人均认可的条目数除以实际展示的条目数。关键事实引用正确率使用至少有一项引用获两人共同认可的题数除以全部问答题数。无结果和错误继续单列，分歧保留对应的评审条目编号。
+
+汇总保留模型组的整体认可率，同时分别给出实际语义排序和规则回退场次的认可率。可结合各场次的分母判断改进幅度。
 
 ```powershell
 python scripts/evaluate_ai.py grade --run dist/ai-evaluation/run-1/run.json --review reviewer-a.json reviewer-b.json --output dist/ai-evaluation/run-1/comparison.json
