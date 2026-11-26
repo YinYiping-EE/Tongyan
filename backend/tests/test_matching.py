@@ -3,9 +3,10 @@ from io import BytesIO
 import json
 import secrets
 
+from fastapi.testclient import TestClient
 from sqlalchemy import text
 
-from test_w2 import account, engine
+from test_w2 import ORIGIN, account, app, engine
 from test_w3 import invite, request, submit
 from test_team_workspace import join
 from test_content_moderation import administrator, article_input
@@ -166,11 +167,14 @@ def test_semantic_matching_reranks_only_eligible_roles(monkeypatch):
 
     monkeypatch.setattr(model_gateway, "HTTPSConnection", Provider)
     path = "/recommendations/semantic"
+    with TestClient(app, base_url=ORIGIN, headers={"origin": ORIGIN}) as guest:
+        request(guest, "POST", path, 401, json=query)
     request(student, "POST", path, 403, headers={"x-csrf-token": ""}, json=query)
     ranked = request(student, "POST", path, json=query)
     assert ranked["method"] == matching.SEMANTIC_VERSION
     first = ranked["items"][0]
     assert first["project_id"] == semantic["id"] and first["semantic_similarity"] == 1
+    assert first["role_id"] == semantic["roles"][0]["id"]
     assert first["semantic_score"] > float(first["score"])
     assert unreachable["id"] not in {item["project_id"] for item in ranked["items"]}
     assert request(student, "POST", path, json=query)["items"] == base["items"]

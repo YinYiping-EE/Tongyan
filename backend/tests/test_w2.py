@@ -51,7 +51,8 @@ def test_ai_outline_does_not_write_or_invent_recruitment_terms(monkeypatch):
     with TestClient(app, base_url=ORIGIN, headers={"origin": ORIGIN}) as visitor:
         assert visitor.post(path, json=original).status_code == 401
     assert client.get(path + "/capabilities").json() == {"available": False}
-    assert client.post(path, json=original).status_code == 503
+    disabled = client.post(path, json=original)
+    assert disabled.status_code == 503 and disabled.json()["code"] == "OUTLINE_MODEL_DISABLED"
 
     monkeypatch.setenv("DASHSCOPE_API_KEY", "local-test-key")
     generated = {
@@ -70,6 +71,7 @@ def test_ai_outline_does_not_write_or_invent_recruitment_terms(monkeypatch):
     monkeypatch.setattr(project_outline, "structured_chat", stub)
     assert client.get(path + "/capabilities").json() == {"available": True}
     assert client.post(path, json=original, headers={"x-csrf-token": ""}).status_code == 403
+    assert client.post(path, json={"notes": "做个项目"}).status_code == 422
     response = client.post(path, json=original)
     assert response.status_code == 200, response.text
     assert response.json() == {
@@ -137,7 +139,18 @@ def test_two_accounts_and_role_intersection():
     lookup = reader.post(PREFIX+"/knowledge/search", json={
         "question": f"“{other_title}”还有名额吗？", "context_project_id": ids[0],
     })
-    assert lookup.json()["project"]["id"] == ids[1]
+    fact = lookup.json()["project"]
+    assert fact["id"] == ids[1]
+    assert fact["recruitment_status"] == "published"
+    detail = reader.get(f"{PREFIX}/projects/{ids[1]}").json()
+    assert fact["deadline"] == detail["deadline"]
+    assert [(role["id"], role["remaining_capacity"]) for role in fact["roles"]] == [
+        (role["id"], role["remaining_capacity"]) for role in detail["roles"]
+    ]
+    fresh = reader.post(PREFIX+"/knowledge/search", json={
+        "question": "这个项目还有名额吗？", "context_project_id": ids[1],
+    })
+    assert fresh.json()["project"]["id"] == ids[1]
     token = reader.cookies.get("tongyan_session")
     assert reader.post(PREFIX+"/auth/logout").status_code == 204
     reader.cookies.set("tongyan_session",token)
