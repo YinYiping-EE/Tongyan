@@ -11,6 +11,7 @@ ROOT = Path(__file__).resolve().parents[1]
 PILOT_FILES = (
     "activate_release.py", "check-host.sh", "nginx-api.conf", "rehearse-ubuntu.sh", "stage_release.py", "stage_site.py",
     "tongyan-pilot.service", "tongyan-pilot-backup.service", "tongyan-pilot-backup.timer",
+    "tongyan-pilot-knowledge.service", "tongyan-pilot-knowledge.timer",
 )
 
 
@@ -28,7 +29,7 @@ def build(rehearsal=False, *, output=None):
     files = [
         "backend/alembic.ini", "backend/requirements.txt", "backend/requirements.lock",
         "backend/migrations/env.py", "backend/migrations/script.py.mako",
-        "deploy/backup.py", "deploy/restore_backup.py", "docs/W6-试用部署与验收.md",
+        "deploy/backup.py", "deploy/restore_backup.py", "docs/W5-社团内容与审核联调.md", "docs/W6-试用部署与验收.md",
         "docs/W7-招募维护与版本联调.md",
         "docs/W8-规则推荐与团队覆盖联调.md",
         "scripts/benchmark_catalog.py", "scripts/check_restore.py", "scripts/check_pilot_proxy.py",

@@ -37,11 +37,11 @@ def claim_call(user_id: int) -> bool:
         return True
 
 
-def request_model(key: str, user_id: int, endpoint: str, payload: dict, response_limit: int) -> dict:
+def request_model(key: str, user_id: int | None, endpoint: str, payload: dict, response_limit: int) -> dict:
     if not SLOTS.acquire(blocking=False):
         raise HTTPException(429, "AI 服务繁忙，请稍后重试")
     try:
-        if not claim_call(user_id):
+        if user_id is not None and not claim_call(user_id):
             raise HTTPException(429, "AI 请求过于频繁，请稍后重试")
         connection = HTTPSConnection("dashscope.aliyuncs.com", timeout=6)
         try:

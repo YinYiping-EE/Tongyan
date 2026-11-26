@@ -1,0 +1,11 @@
+[Unit]
+Description=Refresh the Tongyan public knowledge index every minute
+
+[Timer]
+OnCalendar=*-*-* *:*:00
+AccuracySec=5s
+Persistent=true
+Unit=tongyan-pilot-knowledge.service
+
+[Install]
+WantedBy=timers.target

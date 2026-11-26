@@ -2,13 +2,16 @@ import re
 
 from fastapi import APIRouter, Depends
 from pydantic import Field
+from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from .accounts import identity
-from .articles import ExperienceQuestion, search_published_excerpts
+from .article_index import indexed_content_available, semantic_excerpts
+from .articles import ExperienceQuestion, PUBLIC_ARTICLE, PUBLIC_SOURCE, search_published_excerpts
 from .db import db_session
+from .embeddings import embed_texts
 from .knowledge_model import select_excerpts
-from .model_gateway import model_key
+from .model_gateway import REDACTION, model_key, redact
 from .projects import public_recruitment_facts
 
 
@@ -61,7 +64,7 @@ def search(data: KnowledgeQuestion, db: Session = Depends(db_session)):
         return {"kind": "unavailable"}
     items = search_published_excerpts(db, data.question)
     result = {"kind": "articles", "items": items}
-    if items and model_key():
+    if model_key() and (items or indexed_content_available(db)):
         result["model_available"] = True
     return result
 
@@ -74,11 +77,25 @@ def answer(data: ExperienceQuestion, user=Depends(identity), db: Session = Depen
     result = search(KnowledgeQuestion(question=data.question), db)
     if result["kind"] != "articles":
         return {"items": []}
+    sources = result["items"]
+    indexed = indexed_content_available(db)
     db.rollback()
-    selections = select_excerpts(key, user["id"], result["items"])
-    if selections:
-        # Do not return a source hidden or superseded while the provider was responding.
-        current = search_published_excerpts(db, data.question)
-        revisions = {(item["id"], item["revision"]) for item in current}
-        selections = [item for item in selections if (item["id"], item["revision"]) in revisions]
-    return {"items": selections}
+    query = redact(data.question).replace(REDACTION, " ").strip()
+    if indexed and query:
+        vectors = embed_texts(key, user["id"], [query])
+        if vectors:
+            semantic = semantic_excerpts(db, vectors[0])
+            semantic_ids = {item["id"] for item in semantic}
+            sources = semantic + [item for item in sources if item["id"] not in semantic_ids]
+        sources = visible_excerpts(db, sources)[:3]
+        db.rollback()
+    selections = select_excerpts(key, user["id"], sources)
+    return {"items": visible_excerpts(db, selections)}
+
+
+def visible_excerpts(db, excerpts):
+    if not excerpts:
+        return []
+    revisions = set(db.execute(text(f"""SELECT a.id,v.revision {PUBLIC_SOURCE}
+        WHERE a.id=ANY(:ids) AND {PUBLIC_ARTICLE}"""), {"ids":[item["id"] for item in excerpts]}).tuples())
+    return [item for item in excerpts if (item["id"], item["revision"]) in revisions]

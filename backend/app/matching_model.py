@@ -1,11 +1,9 @@
 """Semantic scoring for a bounded batch of eligible public roles."""
-from math import hypot, isfinite
+from .embeddings import BATCH_SIZE, embed_texts
+from .model_gateway import REDACTION, redact
 
-from .model_gateway import REDACTION, redact, request_model
 
-
-DIMENSIONS = 256
-MAX_CANDIDATES = 9
+MAX_CANDIDATES = BATCH_SIZE - 1
 SEMANTIC_VERSION = "embedding-35-rules-65-v1"
 
 
@@ -28,33 +26,9 @@ def role_text(item: dict) -> str:
 def semantic_scores(key: str, user_id: int, query: str, candidates: list[dict]) -> dict[int, float]:
     if not query or not candidates:
         return {}
-    response = request_model(key, user_id, "embeddings", {
-        "model": "text-embedding-v4",
-        "dimensions": DIMENSIONS,
-        "encoding_format": "float",
-        "input": [query, *(role_text(item) for item in candidates)],
-    }, 128_000)
-
-    entries = response.get("data")
-    size = len(candidates) + 1
-    if not isinstance(entries, list) or len(entries) != size:
+    vectors = embed_texts(key, user_id, [query, *(role_text(item) for item in candidates)])
+    if not vectors:
         return {}
-    vectors = {}
-    for entry in entries:
-        if not isinstance(entry, dict):
-            return {}
-        index, values = entry.get("index"), entry.get("embedding")
-        if type(index) is not int or not 0 <= index < size or index in vectors:
-            return {}
-        if not isinstance(values, list) or len(values) != DIMENSIONS:
-            return {}
-        # The provider should return small finite floats. Reject invalid responses as a whole.
-        if any(type(value) not in (float, int) or not -1e6 <= value <= 1e6 for value in values):
-            return {}
-        length = hypot(*values)
-        if length == 0 or not isfinite(length):
-            return {}
-        vectors[index] = [value / length for value in values]
 
     return {
         item["role_id"]: max(0., min(1., sum(a * b for a, b in zip(vectors[0], vectors[index]))))

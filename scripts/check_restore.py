@@ -15,6 +15,8 @@ TABLE_KEYS = {
     "article_versions":"id", "feedback":"id", "moderation_events":"id",
     "recruitment_versions":["project_id","revision"],
     "task_batches":["project_id","request_id"],
+    "knowledge_chunks":["version_id","position"],
+    "knowledge_index_jobs":"version_id",
 }
 
 
@@ -23,13 +25,16 @@ def snapshot(database):
     with psycopg.connect(dbname=database, connect_timeout=5) as conn:
         conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
         conn.execute("SET LOCAL TIME ZONE 'UTC'")
-        requires_batch_receipts = conn.execute("""SELECT
-            to_regclass('task_batches') IS NOT NULL OR EXISTS (
-                SELECT 1 FROM alembic_version WHERE version_num = '009_task_batches'
-            )""").fetchone()[0]
+        current_revision = conn.execute("SELECT version_num FROM alembic_version").fetchone()[0]
+        optional_tables = {
+            "task_batches": {"009_task_batches", "010_knowledge_index"},
+            "knowledge_chunks": {"010_knowledge_index"},
+            "knowledge_index_jobs": {"010_knowledge_index"},
+        }
         for table, columns in TABLE_KEYS.items():
-            if table == "task_batches" and not requires_batch_receipts:
-                continue
+            if table in optional_tables and current_revision not in optional_tables[table]:
+                if conn.execute("SELECT to_regclass(%s) IS NULL", (table,)).fetchone()[0]:
+                    continue
             names = [columns] if isinstance(columns, str) else columns
             query = sql.SQL("""SELECT count(*),md5(coalesce(string_agg(to_jsonb(t)::text, chr(10)
                       ORDER BY {}),'')) FROM {} t""").format(

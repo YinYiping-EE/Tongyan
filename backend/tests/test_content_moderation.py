@@ -205,6 +205,74 @@ def test_knowledge_model_uses_verified_public_excerpts(monkeypatch):
     assert len(calls) == 3
 
 
+def test_knowledge_index_retries_and_only_keeps_public_versions(monkeypatch):
+    from sqlalchemy.orm import Session
+
+    from app import article_index, knowledge, knowledge_model
+
+    monkeypatch.delenv("TONGYAN_TEST_LIVE_HTTP", raising=False)
+    monkeypatch.setenv("DASHSCOPE_API_KEY", "local-test-key")
+    admin, author = administrator(), account()
+    excerpt = "将观测记录按采样点编号整理成册。"
+    email = "contact@example.invalid"
+    sender = "participant@query.orbit"
+    content = dict(article_input("湿地鸟类观测手册"), direction="生态调查",
+                   body=(f"{excerpt} 联系人 {email}。") * 18)
+    draft = request(author, "POST", "/articles", 201, json=content)
+    article_id, version_id = draft["article_id"], draft["id"]
+    vector = [1., *([0.] * 255)]
+    fail = True
+    hide = False
+
+    def embed(key, user, inputs):
+        assert all(email not in item and sender not in item for item in inputs)
+        if hide:
+            request(admin, "POST", f"/admin/articles/{article_id}/hide", 204)
+        return [] if fail else [vector for _ in inputs]
+
+    def publish(version):
+        path = f"/article-versions/{version}"
+        request(author, "POST", path + "/submit")
+        request(admin, "POST", path + "/review", json={"decision":"publish", "note":"已核对"})
+        with engine.begin() as conn:
+            # Place this fixture first without relying on jobs created by other tests.
+            assert conn.execute(text("""UPDATE knowledge_index_jobs SET ready_at='2000-01-01'
+                WHERE version_id=:id"""), {"id": version}).rowcount == 1
+
+    monkeypatch.setattr(article_index, "embed_texts", embed)
+    publish(version_id)
+    with Session(engine) as db:
+        assert article_index.build_index(db, "local-test-key", 1) == 0
+        attempt, lease = db.execute(text("""SELECT attempts,lease_token FROM knowledge_index_jobs
+            WHERE version_id=:id"""), {"id":version_id}).one()
+        assert attempt == 1 and lease is None
+        db.execute(text("UPDATE knowledge_index_jobs SET ready_at='2000-01-01' WHERE version_id=:id"), {"id":version_id})
+        db.commit()
+        fail = False
+        assert article_index.build_index(db, "local-test-key", 1) == 1
+        if article_index.vector_installed(db):
+            monkeypatch.setattr(knowledge, "embed_texts", embed)
+            monkeypatch.setattr(knowledge_model, "structured_chat", lambda *args, **kwargs:
+                                {"selections":[{"ref":"S1", "quote":excerpt}]})
+            query = {"question":"户外行动如何复盘？ " + sender}
+            found = request(author, "POST", "/knowledge/search", json=query)
+            assert found["items"] == [] and found["model_available"]
+            item, = request(author, "POST", "/knowledge/answer", json=query)["items"]
+            assert (item["id"], item["revision"], item["excerpt"]) == (article_id, 1, excerpt)
+
+        changed = request(author, "POST", f"/articles/{article_id}/versions", 201, json=content)
+        publish(changed["id"])
+        assert db.execute(text("SELECT count(*) FROM knowledge_chunks WHERE version_id=:id"),
+                          {"id":version_id}).scalar_one() == 0
+        db.rollback()
+        hide = True
+        assert article_index.build_index(db, "local-test-key", 1) == 0
+        assert db.execute(text("""SELECT
+            EXISTS(SELECT 1 FROM knowledge_chunks WHERE version_id=:id),
+            EXISTS(SELECT 1 FROM knowledge_index_jobs WHERE version_id=:id)
+        """), {"id":changed["id"]}).one() == (False, False)
+
+
 def test_admin_project_takedown_and_signup_code():
     admin, owner, student = administrator(), account(), account()
     invite_code = request(admin,"POST","/admin/signup-codes",201)["invite_code"]
