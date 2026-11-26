@@ -22,12 +22,15 @@ def seed(db_name, count):
         if owner_id is None:
             raise SystemExit("Catalogue already exists. For a different size use an empty validation database.")
         conn.execute(text("""WITH made AS (
-            INSERT INTO projects(owner_id,title,category,direction,goal,expected_output,starts_at,ends_at,deadline,status)
+            INSERT INTO projects(owner_id,title,category,direction,goal,expected_output,starts_at,ends_at,deadline,status,summary)
             SELECT :owner_id,'联调样例图像项目 '||i,
                 CASE WHEN i % 2=0 THEN '学生科研' ELSE '学科竞赛' END,
                 CASE WHEN i % 3=0 THEN 'web' ELSE 'ai' END,
                 '核对校园样本并整理图像分类记录','分类标注表与核对说明',
-                now()+interval '2 days',now()+interval '35 days',now()+interval '1 day','published'
+                now()+interval '2 days',now()+interval '35 days',
+                now()+CASE WHEN i % 10=5 THEN interval '-1 day' ELSE interval '1 day' END,
+                CASE WHEN i % 10=0 THEN 'paused' ELSE 'published' END,
+                CASE WHEN i % 11=0 THEN '整理候鸟观测手记并对照图像记录' END
             FROM generate_series(1,:count) AS g(i) RETURNING id
         ), owners AS (
             INSERT INTO memberships(project_id,user_id) SELECT id,:owner_id FROM made
