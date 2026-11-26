@@ -3,10 +3,15 @@ import json
 import logging
 import re
 from contextlib import suppress
+from dataclasses import dataclass, field
+from typing import NotRequired, TypedDict
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.encoders import jsonable_encoder
 from fastapi.responses import StreamingResponse
+from langgraph.graph import END, START, StateGraph
+from langgraph.runtime import Runtime
+from langsmith import tracing_context
 from pydantic import Field
 from sqlalchemy import text
 from sqlalchemy.orm import Session
@@ -51,6 +56,19 @@ class KnowledgeQuestion(ExperienceQuestion):
     context_project_id: int | None = Field(default=None, ge=1, le=9223372036854775807)
 
 
+class AnswerState(TypedDict):
+    query: str
+    sources: list[dict]
+    selections: NotRequired[list[dict]]
+    items: list[dict]
+
+
+@dataclass(frozen=True)
+class AnswerContext:
+    user_id: int
+    key: str = field(repr=False)
+
+
 @router.post("/knowledge/search")
 def search(data: KnowledgeQuestion, db: Session = Depends(db_session)):
     match = QUOTED_NAME.search(data.question)
@@ -87,52 +105,87 @@ def answer(data: ExperienceQuestion, request: Request, user=Depends(identity), d
     indexed = articles and indexed_content_available(db)
     db.rollback()
     query = redact(data.question).replace(REDACTION, " ").strip() if indexed else ""
-    user_id = user["id"]
+    state: AnswerState = {"query": query, "sources": sources, "items": []}
+    context = AnswerContext(user["id"], key)
     if streaming:
-        return StreamingResponse(answer_events(key, user_id, sources, query),
+        return StreamingResponse(answer_events(state, context),
                                  media_type="text/event-stream",
                                  headers={"X-Accel-Buffering": "no", "Vary": "Accept"})
-    if query:
-        sources = find_semantic_sources(key, user_id, query, sources)
-    return {"items": checked_answer(key, user_id, sources)}
+    with tracing_context(enabled=False):
+        result = answer_graph.invoke(state, context=context)
+    return {"items": result["items"]}
 
 
-def find_semantic_sources(key, user_id, query, sources):
-    vectors = embed_texts(key, user_id, [query])
+def retrieve_sources(state: AnswerState, runtime: Runtime[AnswerContext]):
+    runtime.stream_writer("searching")
+    sources = state["sources"]
+    vectors = embed_texts(runtime.context.key, runtime.context.user_id, [state["query"]])
     with Session(engine) as db:
         if vectors:
             semantic = semantic_excerpts(db, vectors[0])
             semantic_ids = {item["id"] for item in semantic}
             sources = semantic + [item for item in sources if item["id"] not in semantic_ids]
-        return visible_excerpts(db, sources)[:3]
+        return {"sources": visible_excerpts(db, sources)[:3]}
 
 
-def checked_answer(key, user_id, sources):
-    selections = select_excerpts(key, user_id, sources)
+def extract_quotes(state: AnswerState, runtime: Runtime[AnswerContext]):
+    runtime.stream_writer("extracting")
+    return {"selections": select_excerpts(runtime.context.key, runtime.context.user_id, state["sources"])}
+
+
+def verify_sources(state: AnswerState):
     with Session(engine) as db:
-        return visible_excerpts(db, selections)
+        return {"items": visible_excerpts(db, state["selections"])}
+
+
+def visible_excerpts(db, excerpts):
+    if not excerpts:
+        return []
+    revisions = set(db.execute(text(f"""SELECT a.id,v.revision {PUBLIC_SOURCE}
+        WHERE a.id=ANY(:ids) AND {PUBLIC_ARTICLE}"""), {"ids":[item["id"] for item in excerpts]}).tuples())
+    return [item for item in excerpts if (item["id"], item["revision"]) in revisions]
+
+
+def after_retrieval(state: AnswerState):
+    return "extract" if state["sources"] else END
+
+
+def first_step(state: AnswerState):
+    return "retrieve" if state["query"] else after_retrieval(state)
+
+
+answer_graph = (
+    StateGraph(AnswerState, context_schema=AnswerContext)
+    .add_node("retrieve", retrieve_sources)
+    .add_node("extract", extract_quotes)
+    .add_node("verify", verify_sources)
+    .add_conditional_edges(START, first_step, ["retrieve", "extract", END])
+    .add_conditional_edges("retrieve", after_retrieval, ["extract", END])
+    .add_edge("extract", "verify")
+    .add_edge("verify", END)
+    .compile()
+)
 
 
 def answer_event(name, data):
     return f"event: {name}\ndata: {json.dumps(jsonable_encoder(data), ensure_ascii=False)}\n\n"
 
 
-async def answer_events(key, user_id, sources, query):
+async def answer_events(state: AnswerState, context: AnswerContext):
     updates = asyncio.Queue()
 
     async def produce():
         try:
-            async with asyncio.timeout(ANSWER_TIMEOUT):
-                visible = sources
-                if query:
-                    updates.put_nowait(("progress", {"stage": "searching"}))
-                    visible = await asyncio.to_thread(find_semantic_sources, key, user_id, query, visible)
-                if visible:
-                    updates.put_nowait(("progress", {"stage": "extracting"}))
-                    for item in await asyncio.to_thread(checked_answer, key, user_id, visible):
-                        excerpt = item["excerpt"]
-                        updates.put_nowait(("source", {k: v for k, v in item.items() if k != "excerpt"}))
-                        updates.put_nowait(("delta", {"excerpt": excerpt}))
+            with tracing_context(enabled=False):
+                async with asyncio.timeout(ANSWER_TIMEOUT):
+                    async for mode, update in answer_graph.astream(state, context=context,
+                                                                  stream_mode=["custom", "updates"]):
+                        if mode == "custom":
+                            updates.put_nowait(("progress", {"stage": update}))
+                        elif "verify" in update:
+                            for item in update["verify"]["items"]:
+                                updates.put_nowait(("source", {k: v for k, v in item.items() if k != "excerpt"}))
+                                updates.put_nowait(("delta", {"excerpt": item["excerpt"]}))
             updates.put_nowait(("done", {}))
         except TimeoutError:
             updates.put_nowait(("error", {"code": "ANSWER_TIMEOUT"}))
@@ -157,11 +210,3 @@ async def answer_events(key, user_id, sources, query):
         worker.cancel()
         with suppress(asyncio.CancelledError):
             await worker
-
-
-def visible_excerpts(db, excerpts):
-    if not excerpts:
-        return []
-    revisions = set(db.execute(text(f"""SELECT a.id,v.revision {PUBLIC_SOURCE}
-        WHERE a.id=ANY(:ids) AND {PUBLIC_ARTICLE}"""), {"ids":[item["id"] for item in excerpts]}).tuples())
-    return [item for item in excerpts if (item["id"], item["revision"]) in revisions]

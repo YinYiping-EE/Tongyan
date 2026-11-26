@@ -209,11 +209,13 @@ def test_knowledge_answer_stream_sends_only_verified_excerpts(monkeypatch):
     import json
 
     from fastapi import HTTPException
+    from langsmith.utils import tracing_is_enabled
 
     from app import knowledge_model
 
     monkeypatch.delenv("TONGYAN_TEST_LIVE_HTTP", raising=False)
     monkeypatch.setenv("DASHSCOPE_API_KEY", "local-test-key")
+    monkeypatch.setenv("LANGSMITH_TRACING", "true")
     admin, author = administrator(), account()
     quote = "先将组件运行日志按温度区间分组。"
     document = dict(article_input("低温组件稳定性记录"), body=quote * 12, direction="机电试验")
@@ -224,8 +226,11 @@ def test_knowledge_answer_stream_sends_only_verified_excerpts(monkeypatch):
     query = {"question":"低温组件运行日志如何分组？"}
     headers = {"Accept":"text/event-stream"}
 
-    monkeypatch.setattr(knowledge_model, "structured_chat", lambda *args, **kwargs:
-                        {"selections":[{"ref":"S1","quote":quote}]})
+    def model_reply(*args, **kwargs):
+        assert not tracing_is_enabled()
+        return {"selections":[{"ref":"S1","quote":quote}]}
+
+    monkeypatch.setattr(knowledge_model, "structured_chat", model_reply)
 
     def stream():
         from test_w2 import PREFIX
@@ -242,6 +247,9 @@ def test_knowledge_answer_stream_sends_only_verified_excerpts(monkeypatch):
     assert [event for event, _ in events] == ["progress", "source", "delta", "done"]
     assert events[1][1]["id"] == draft["article_id"] and events[1][1]["revision"] == 1
     assert events[2][1] == {"excerpt":quote}
+    assert request(author, "POST", "/knowledge/answer", json=query) == {
+        "items": [events[1][1] | events[2][1]],
+    }
 
     def limited(*args, **kwargs):
         raise HTTPException(429)
