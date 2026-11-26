@@ -205,6 +205,51 @@ def test_knowledge_model_uses_verified_public_excerpts(monkeypatch):
     assert len(calls) == 3
 
 
+def test_knowledge_answer_stream_sends_only_verified_excerpts(monkeypatch):
+    import json
+
+    from fastapi import HTTPException
+
+    from app import knowledge_model
+
+    monkeypatch.delenv("TONGYAN_TEST_LIVE_HTTP", raising=False)
+    monkeypatch.setenv("DASHSCOPE_API_KEY", "local-test-key")
+    admin, author = administrator(), account()
+    quote = "先将组件运行日志按温度区间分组。"
+    document = dict(article_input("低温组件稳定性记录"), body=quote * 12, direction="机电试验")
+    draft = request(author, "POST", "/articles", 201, json=document)
+    version = f"/article-versions/{draft['id']}"
+    request(author, "POST", version+"/submit")
+    request(admin, "POST", version+"/review", json={"decision":"publish", "note":"已核对"})
+    query = {"question":"低温组件运行日志如何分组？"}
+    headers = {"Accept":"text/event-stream"}
+
+    monkeypatch.setattr(knowledge_model, "structured_chat", lambda *args, **kwargs:
+                        {"selections":[{"ref":"S1","quote":quote}]})
+
+    def stream():
+        from test_w2 import PREFIX
+
+        response = author.post(PREFIX+"/knowledge/answer", json=query, headers=headers)
+        assert response.status_code == 200
+        assert response.headers["content-type"].startswith("text/event-stream")
+        assert response.headers["x-accel-buffering"] == "no"
+        return [(frame.splitlines()[0][7:], json.loads(frame.splitlines()[1][6:]))
+                for frame in response.text.strip().split("\n\n")]
+
+    request(author, "POST", "/knowledge/answer", 403, json=query, headers={**headers, "x-csrf-token":""})
+    events = stream()
+    assert [event for event, _ in events] == ["progress", "source", "delta", "done"]
+    assert events[1][1]["id"] == draft["article_id"] and events[1][1]["revision"] == 1
+    assert events[2][1] == {"excerpt":quote}
+
+    def limited(*args, **kwargs):
+        raise HTTPException(429)
+
+    monkeypatch.setattr(knowledge_model, "structured_chat", limited)
+    assert stream()[-1] == ("error", {"code":"HTTP_429"})
+
+
 def test_knowledge_index_retries_and_only_keeps_public_versions(monkeypatch):
     from sqlalchemy.orm import Session
 

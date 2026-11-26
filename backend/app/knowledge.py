@@ -1,6 +1,12 @@
+import asyncio
+import json
+import logging
 import re
+from contextlib import suppress
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.encoders import jsonable_encoder
+from fastapi.responses import StreamingResponse
 from pydantic import Field
 from sqlalchemy import text
 from sqlalchemy.orm import Session
@@ -8,7 +14,7 @@ from sqlalchemy.orm import Session
 from .accounts import identity
 from .article_index import indexed_content_available, semantic_excerpts
 from .articles import ExperienceQuestion, PUBLIC_ARTICLE, PUBLIC_SOURCE, search_published_excerpts
-from .db import db_session
+from .db import db_session, engine
 from .embeddings import embed_texts
 from .knowledge_model import select_excerpts
 from .model_gateway import REDACTION, model_key, redact
@@ -16,6 +22,8 @@ from .projects import public_recruitment_facts
 
 
 router = APIRouter()
+logger = logging.getLogger(__name__)
+ANSWER_TIMEOUT = 30
 QUOTED_NAME = re.compile(r'“([^”]{3,60})”|「([^」]{3,60})」|"([^"\r\n]{3,60})"')
 RECRUITMENT_QUESTION = re.compile(
     r"名额|招募截止|报名截止|是否还在招|还在招募|还招人|还剩.*(?:人|个)|"
@@ -69,28 +77,86 @@ def search(data: KnowledgeQuestion, db: Session = Depends(db_session)):
     return result
 
 
-@router.post("/knowledge/answer")
-def answer(data: ExperienceQuestion, user=Depends(identity), db: Session = Depends(db_session)):
+@router.post("/knowledge/answer", responses={200: {"content": {"text/event-stream": {}}}})
+def answer(data: ExperienceQuestion, request: Request, user=Depends(identity), db: Session = Depends(db_session)):
+    streaming = "text/event-stream" in request.headers.get("accept", "")
     key = model_key()
-    if not key:
-        return {"items": []}
-    result = search(KnowledgeQuestion(question=data.question), db)
-    if result["kind"] != "articles":
-        return {"items": []}
-    sources = result["items"]
-    indexed = indexed_content_available(db)
+    result = search(KnowledgeQuestion(question=data.question), db) if key else None
+    articles = result is not None and result["kind"] == "articles"
+    sources = result["items"] if articles else []
+    indexed = articles and indexed_content_available(db)
     db.rollback()
-    query = redact(data.question).replace(REDACTION, " ").strip()
-    if indexed and query:
-        vectors = embed_texts(key, user["id"], [query])
+    query = redact(data.question).replace(REDACTION, " ").strip() if indexed else ""
+    user_id = user["id"]
+    if streaming:
+        return StreamingResponse(answer_events(key, user_id, sources, query),
+                                 media_type="text/event-stream",
+                                 headers={"X-Accel-Buffering": "no", "Vary": "Accept"})
+    if query:
+        sources = find_semantic_sources(key, user_id, query, sources)
+    return {"items": checked_answer(key, user_id, sources)}
+
+
+def find_semantic_sources(key, user_id, query, sources):
+    vectors = embed_texts(key, user_id, [query])
+    with Session(engine) as db:
         if vectors:
             semantic = semantic_excerpts(db, vectors[0])
             semantic_ids = {item["id"] for item in semantic}
             sources = semantic + [item for item in sources if item["id"] not in semantic_ids]
-        sources = visible_excerpts(db, sources)[:3]
-        db.rollback()
-    selections = select_excerpts(key, user["id"], sources)
-    return {"items": visible_excerpts(db, selections)}
+        return visible_excerpts(db, sources)[:3]
+
+
+def checked_answer(key, user_id, sources):
+    selections = select_excerpts(key, user_id, sources)
+    with Session(engine) as db:
+        return visible_excerpts(db, selections)
+
+
+def answer_event(name, data):
+    return f"event: {name}\ndata: {json.dumps(jsonable_encoder(data), ensure_ascii=False)}\n\n"
+
+
+async def answer_events(key, user_id, sources, query):
+    updates = asyncio.Queue()
+
+    async def produce():
+        try:
+            async with asyncio.timeout(ANSWER_TIMEOUT):
+                visible = sources
+                if query:
+                    updates.put_nowait(("progress", {"stage": "searching"}))
+                    visible = await asyncio.to_thread(find_semantic_sources, key, user_id, query, visible)
+                if visible:
+                    updates.put_nowait(("progress", {"stage": "extracting"}))
+                    for item in await asyncio.to_thread(checked_answer, key, user_id, visible):
+                        excerpt = item["excerpt"]
+                        updates.put_nowait(("source", {k: v for k, v in item.items() if k != "excerpt"}))
+                        updates.put_nowait(("delta", {"excerpt": excerpt}))
+            updates.put_nowait(("done", {}))
+        except TimeoutError:
+            updates.put_nowait(("error", {"code": "ANSWER_TIMEOUT"}))
+        except HTTPException as error:
+            updates.put_nowait(("error", {"code": f"HTTP_{error.status_code}"}))
+        except Exception:
+            logger.exception("Unable to stream a knowledge answer")
+            updates.put_nowait(("error", {"code": "ANSWER_FAILED"}))
+
+    worker = asyncio.create_task(produce())
+    try:
+        while True:
+            try:
+                name, data = await asyncio.wait_for(updates.get(), timeout=5)
+            except TimeoutError:
+                yield ": keep-alive\n\n"
+                continue
+            yield answer_event(name, data)
+            if name in {"done", "error"}:
+                return
+    finally:
+        worker.cancel()
+        with suppress(asyncio.CancelledError):
+            await worker
 
 
 def visible_excerpts(db, excerpts):
