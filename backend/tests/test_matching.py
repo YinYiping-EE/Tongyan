@@ -10,7 +10,7 @@ from test_w2 import ORIGIN, account, app, engine
 from test_w3 import invite, request, submit
 from test_team_workspace import join
 from test_content_moderation import administrator, article_input
-from app import coverage_model, matching, model_gateway
+from app import coverage_model, matching, matching_intent, model_gateway
 
 
 def save_profile(client, skills, interest, hours=4):
@@ -149,6 +149,7 @@ def test_semantic_matching_reranks_only_eligible_roles(monkeypatch):
             assert payload["model"] == "text-embedding-v4" and payload["dimensions"] == 256
             texts = payload["input"]
             assert len(texts) == 5 and "Python" in texts[0] and "account@example.invalid" not in texts[0]
+            assert "修复受损照片" in texts[0] and "interest@example.invalid" not in texts[0]
             assert sum("Git" in text for text in texts[1:]) == 1
 
         def getresponse(self):
@@ -167,6 +168,7 @@ def test_semantic_matching_reranks_only_eligible_roles(monkeypatch):
 
     monkeypatch.setattr(model_gateway, "HTTPSConnection", Provider)
     path = "/recommendations/semantic"
+    query = dict(query, interests=["修复受损照片", "interest@example.invalid"])
     with TestClient(app, base_url=ORIGIN, headers={"origin": ORIGIN}) as guest:
         request(guest, "POST", path, 401, json=query)
     request(student, "POST", path, 403, headers={"x-csrf-token": ""}, json=query)
@@ -181,6 +183,49 @@ def test_semantic_matching_reranks_only_eligible_roles(monkeypatch):
     refreshed = request(student, "POST", path, json=query)
     assert [item["project_id"] for item in refreshed["items"]] == base_ids
     assert calls == 3
+
+
+def test_ai_match_intent_extracts_grounded_editable_criteria(monkeypatch):
+    monkeypatch.delenv("TONGYAN_TEST_LIVE_HTTP", raising=False)
+    monkeypatch.delenv("DASHSCOPE_API_KEY", raising=False)
+    student = account()
+    save_profile(student, ["HTML"], "web", hours=4)
+    profile = request(student, "GET", "/me/profile")
+    description = ("我用过 ＳｖｅｌｔｅＫｉｔ，不会 Python，想学 Rust。想做受损照片的修复，欢迎新手的团队优先。"
+                   "每月只有六小时。联系方式 student@example.invalid，学号 832401228。")
+    query = {"description": description}
+    path = "/recommendations/interpret"
+    with TestClient(app, base_url=ORIGIN, headers={"origin": ORIGIN}) as guest:
+        request(guest, "POST", path, 401, json=query)
+    request(student, "POST", path, 403, json=query, headers={"x-csrf-token": ""})
+    assert request(student, "POST", path, 503, json=query)["code"] == "MATCH_MODEL_DISABLED"
+    monkeypatch.setenv("DASHSCOPE_API_KEY", "local-test-key")
+
+    def extract(key, user_id, prompt, context, max_tokens):
+        assert set(context) == {"description"}
+        assert "SvelteKit" in context["description"]
+        assert "student@example.invalid" not in context["description"]
+        assert "832401228" not in context["description"]
+        assert "HTML" not in context["description"]
+        return {
+            "skills": [{"name": "SvelteKit", "evidence": "用过 SvelteKit"},
+                       {"name": "Python", "evidence": "不会 Python"},
+                       {"name": "Rust", "evidence": "Rust"},
+                       {"name": "Git", "evidence": "了解 Git"},
+                       {"name": "Kit", "evidence": "用过 SvelteKit"}],
+            "directions": [{"direction": "ai", "evidence": "受损照片的修复"},
+                           {"direction": "hardware", "evidence": "单片机"}],
+            "interests": ["受损照片的修复", "校队图像增强"],
+            "beginner_evidence": "欢迎新手的团队优先",
+        }
+
+    monkeypatch.setattr(matching_intent, "structured_chat", extract)
+    assert request(student, "POST", path, json=query) == {
+        "skills": ["SvelteKit"], "directions": ["ai"], "interests": ["受损照片的修复"], "beginners": True,
+    }
+    assert request(student, "GET", "/me/profile") == profile
+    monkeypatch.setattr(matching_intent, "structured_chat", lambda *args, **kwargs: {})
+    assert request(student, "POST", path, 502, json=query)["code"] == "MATCH_MODEL_UNAVAILABLE"
 
 
 def test_coverage_uses_project_scoped_candidates_and_role_capacity():

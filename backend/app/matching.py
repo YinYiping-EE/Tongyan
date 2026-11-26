@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 from .accounts import identity
 from .coverage_model import explain_groups, skill_set
 from .db import db_session, row
+from .matching_intent import IntentInput, interpret
 from .matching_model import MAX_CANDIDATES, SEMANTIC_VERSION, match_query, semantic_scores
 from .model_gateway import model_key
 from .projects import Form, Short
@@ -36,6 +37,10 @@ class MatchPreviewInput(MatchInput):
     weekly_hours: float = Field(ge=.5, le=40)
 
 
+class SemanticMatchInput(MatchInput):
+    interests: list[Short] = Field(default_factory=list, max_length=4)
+
+
 def match_criteria(db: Session, data: MatchInput, user_id: int):
     profile = row(db,"SELECT skills,interest,weekly_hours FROM profiles WHERE user_id=:id",id=user_id)
     skills = data.skills if data.skills is not None else (profile.skills if profile else [])
@@ -58,10 +63,10 @@ def recommend(data: MatchInput, user=Depends(identity), db: Session = Depends(db
 
 
 @router.post("/recommendations/semantic")
-def recommend_semantic(data: MatchInput, user=Depends(identity), db: Session = Depends(db_session)):
+def recommend_semantic(data: SemanticMatchInput, user=Depends(identity), db: Session = Depends(db_session)):
     criteria = match_criteria(db, data, user["id"])
     key = model_key()
-    query = match_query(criteria["skills"], criteria["directions"])
+    query = match_query(criteria["skills"], criteria["directions"], data.interests)
     items = rank_roles(db, **criteria, limit=MAX_CANDIDATES)
     if not key or not query or not items:
         return match_result(db, items, criteria["hours"])
@@ -84,6 +89,18 @@ def recommend_semantic(data: MatchInput, user=Depends(identity), db: Session = D
         return match_result(db, current, criteria["hours"])
     ranked.sort(key=lambda item: item["semantic_score"], reverse=True)
     return match_result(db, ranked, criteria["hours"], SEMANTIC_VERSION)
+
+
+@router.post("/recommendations/interpret")
+def interpret_intent(data: IntentInput, user=Depends(identity), db: Session = Depends(db_session)):
+    key = model_key()
+    if not key:
+        raise RecruitmentError(503, "MATCH_MODEL_DISABLED", "AI 条件提取暂不可用，可直接填写条件")
+    db.rollback()
+    result = interpret(key, user["id"], data.description)
+    if result is None:
+        raise RecruitmentError(502, "MATCH_MODEL_UNAVAILABLE", "暂时无法提取条件，可直接填写")
+    return result
 
 
 @router.post("/recommendations/preview")

@@ -1,4 +1,6 @@
 """Semantic scoring for a bounded batch of eligible public roles."""
+from collections.abc import Sequence
+
 from .embeddings import BATCH_SIZE, embed_texts
 from .model_gateway import REDACTION, redact
 
@@ -7,11 +9,12 @@ MAX_CANDIDATES = BATCH_SIZE - 1
 SEMANTIC_VERSION = "embedding-35-rules-65-v1"
 
 
-def match_query(skills: list[str], directions: list[str]) -> str:
+def match_query(skills: list[str], directions: list[str], interests: Sequence[str] = ()) -> str:
     def safe_tags(tags):
         return ", ".join(tag for tag in tags if REDACTION not in redact(tag))[:300]
 
-    fields = [("技能 / Skills", safe_tags(skills)), ("方向 / Interests", safe_tags(directions))]
+    fields = [("技能 / Skills", safe_tags(skills)), ("方向 / Interests", safe_tags(directions)),
+              ("想做的工作 / Work interests", safe_tags(interests))]
     return "\n".join(f"{label}: {value}" for label, value in fields if value)
 
 
