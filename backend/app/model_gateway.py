@@ -15,6 +15,7 @@ SLOTS = BoundedSemaphore(2)
 RATE_LOCK = Lock()
 RECENT_RUNS: deque[tuple[float, int]] = deque()
 MODEL_TIMEOUT = 30
+CHAT_MODEL = "qwen3.7-flash"
 REDACTION = "[…]"
 CONTACT = re.compile(r"https?://\S+|[\w.+-]+@[\w.-]+\.[a-z]{2,}|(?<!\d)\d{8,}(?!\d)", re.I)
 
@@ -143,7 +144,7 @@ def set_read_timeout(connection, run):
 
 def structured_chat(key: str, owner: int | ModelRun, prompt: str, context: dict, max_tokens: int) -> dict:
     response = request_model(key, owner, "chat/completions", {
-        "model": "qwen-plus",
+        "model": CHAT_MODEL,
         "enable_thinking": False,
         "max_tokens": max_tokens,
         "response_format": {"type": "json_object"},

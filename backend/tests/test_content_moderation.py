@@ -206,7 +206,9 @@ def test_knowledge_model_uses_verified_public_excerpts(monkeypatch):
     item, = request(author, "POST", answer, json=query)["items"]
     assert item["id"] == draft["article_id"] and item["revision"] == 1 and item["excerpt"] == quote
     assert item["source"] == article["source"] and item["title"] == article["title"]
-    assert calls[0]["model"] == "qwen-plus"
+    assert calls[0]["model"] == "qwen3.7-flash"
+    assert calls[0]["enable_thinking"] is False
+    assert calls[0]["response_format"] == {"type": "json_object"}
     sources = json.loads(calls[0]["messages"][1]["content"])
     assert quote in sources["S1"] and question not in sources["S1"] and email not in sources["S1"]
     selections[0]["quote"] = "来源中没有出现过的虚构文本。"
