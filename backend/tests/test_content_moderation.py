@@ -99,6 +99,10 @@ def test_article_review_revision_and_hidden_search():
                   if item["id"] == draft["article_id"])
     assert source["revision"] == 1 and source["excerpt"] in original["body"]
     assert source["source"] == original["source"] and "body" not in source
+    followup = {"question": "文中说要如何核对？", "context_article_id": draft["article_id"]}
+    scoped = request(reader, "POST", "/knowledge/search", json=followup)
+    assert scoped["article_context"] == {"id": draft["article_id"], "title": original["title"]}
+    assert [(item["id"], item["revision"]) for item in scoped["items"]] == [(draft["article_id"], 1)]
 
     revision = request(author,"POST",article_path+"/versions",201,
                        json=article_input("校内图像标注流程修订版"))
@@ -115,6 +119,7 @@ def test_article_review_revision_and_hidden_search():
     request(author,"POST",third_path+"/submit")
     request(admin,"POST",third_path+"/review",json=review)
     assert request(reader,"GET",article_path)["revision"] == 3
+    assert request(reader, "POST", "/knowledge/search", json=followup)["items"][0]["revision"] == 3
     assert next(item for item in request(reader,"POST","/articles/search",json=search)["items"]
                 if item["id"] == draft["article_id"])["revision"] == 3
     report = request(reader,"POST","/feedback",201,json={
@@ -130,6 +135,9 @@ def test_article_review_revision_and_hidden_search():
     resolved = request(admin, "GET", "/admin/feedback", params={"status": "resolved"})["items"][0]
     assert resolved["id"] == report["id"] and not resolved["public_target_available"]
     request(reader,"GET",article_path,404)
+    assert request(reader, "POST", "/knowledge/search", json=followup) == {
+        "kind": "unavailable", "article_context_unavailable": True,
+    }
     results = request(reader,"GET","/articles",params={"direction":original["direction"],"q":"图像标注"})
     assert draft["article_id"] not in {article["id"] for article in results["items"]}
     assert not any(item["id"] == draft["article_id"]
@@ -166,7 +174,7 @@ def test_knowledge_model_uses_verified_public_excerpts(monkeypatch):
     version = f"/article-versions/{draft['id']}"
     request(author, "POST", version + "/submit")
     request(admin, "POST", version + "/review", json={"decision": "publish", "note": "已核对"})
-    query = {"question": question}
+    query = {"question": question, "context_article_id": draft["article_id"]}
     search, answer = "/knowledge/search", "/knowledge/answer"
     with TestClient(app, base_url=ORIGIN, headers={"origin": ORIGIN}) as guest:
         assert "model_available" not in request(guest, "POST", search, json=query)
@@ -209,8 +217,9 @@ def test_knowledge_model_uses_verified_public_excerpts(monkeypatch):
     assert calls[0]["model"] == "qwen3.7-flash"
     assert calls[0]["enable_thinking"] is False
     assert calls[0]["response_format"] == {"type": "json_object"}
-    sources = json.loads(calls[0]["messages"][1]["content"])
-    assert quote in sources["S1"] and question not in sources["S1"] and email not in sources["S1"]
+    context = json.loads(calls[0]["messages"][1]["content"])
+    assert context["question"] == "显微图像边缘标注怎么复核?"
+    assert quote in context["excerpts"]["S1"] and email not in json.dumps(context)
     selections[0]["quote"] = "来源中没有出现过的虚构文本。"
     assert request(author, "POST", answer, json=query) == {"items": []}
     selections[0]["quote"] = quote
@@ -328,6 +337,9 @@ def test_knowledge_index_retries_and_only_keeps_public_versions(monkeypatch):
         db.commit()
         fail = False
         assert article_index.build_index(db, "local-test-key", 1) == 1
+        if db.execute(text("SELECT EXISTS(SELECT 1 FROM pg_available_extensions WHERE name='vector')")).scalar_one():
+            db.execute(text("CREATE EXTENSION IF NOT EXISTS vector"))
+            db.commit()
         if article_index.vector_installed(db):
             monkeypatch.setattr(knowledge, "embed_texts", embed)
             monkeypatch.setattr(knowledge_model, "structured_chat", lambda *args, **kwargs:
@@ -337,6 +349,9 @@ def test_knowledge_index_retries_and_only_keeps_public_versions(monkeypatch):
             assert found["items"] == [] and found["model_available"]
             item, = request(author, "POST", "/knowledge/answer", json=query)["items"]
             assert (item["id"], item["revision"], item["excerpt"]) == (article_id, 1, excerpt)
+            scoped = dict(query, context_article_id=article_id)
+            assert request(author, "POST", "/knowledge/answer", json=scoped) == {"items": [item]}
+            assert article_index.semantic_excerpts(db, vector, article_id + 10000) == []
 
         changed = request(author, "POST", f"/articles/{article_id}/versions", 201, json=content)
         publish(changed["id"])

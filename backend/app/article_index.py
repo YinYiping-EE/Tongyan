@@ -17,8 +17,15 @@ CHUNK_OVERLAP = 48
 MAX_DISTANCE = 0.58
 
 
-def indexed_content_available(db) -> bool:
-    return vector_installed(db) and db.execute(text("SELECT EXISTS(SELECT 1 FROM knowledge_chunks)")).scalar_one()
+def indexed_content_available(db, article_id=None) -> bool:
+    if not vector_installed(db):
+        return False
+    if article_id is None:
+        return db.execute(text("SELECT EXISTS(SELECT 1 FROM knowledge_chunks)")).scalar_one()
+    return db.execute(text(f"""SELECT EXISTS (
+        SELECT 1 {PUBLIC_SOURCE} JOIN knowledge_chunks k ON k.version_id=v.id
+        WHERE a.id=:id AND {PUBLIC_ARTICLE}
+    )"""), {"id": article_id}).scalar_one()
 
 
 def public_chunks(body: str) -> list[str]:
@@ -108,15 +115,16 @@ def build_index(db, key, limit):
     return indexed
 
 
-def semantic_excerpts(db, vector):
+def semantic_excerpts(db, vector, article_id=None):
     return [dict(item) for item in db.execute(text(f"""WITH best AS (
         SELECT DISTINCT ON (a.id) {PUBLIC_FIELDS}, k.excerpt,
             CAST(k.embedding AS vector(256)) <=> CAST(CAST(:vector AS real[]) AS vector(256)) AS distance
         {PUBLIC_SOURCE} JOIN knowledge_chunks k ON k.version_id=v.id
-        WHERE {PUBLIC_ARTICLE} ORDER BY a.id, distance, k.position
+        WHERE {PUBLIC_ARTICLE} AND (CAST(:article_id AS bigint) IS NULL OR a.id=:article_id)
+        ORDER BY a.id, distance, k.position
     )
     SELECT * FROM best WHERE distance <= :max_distance ORDER BY distance,id LIMIT 3"""),
-        {"vector": vector, "max_distance": MAX_DISTANCE}).mappings()]
+        {"vector": vector, "max_distance": MAX_DISTANCE, "article_id": article_id}).mappings()]
 
 
 def main():

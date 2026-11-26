@@ -151,6 +151,13 @@ def test_two_accounts_and_role_intersection():
         "question": "这个项目还有名额吗？", "context_project_id": ids[1],
     })
     assert fresh.json()["project"]["id"] == ids[1]
+    for question in ("样本标注每周要多久？", "“样本标注”还剩空位吗？", "模型训练的基础要求是什么？"):
+        scoped = reader.post(PREFIX+"/knowledge/search", json={"question": question, "context_project_id": ids[0]})
+        assert scoped.json()["project"]["id"] == ids[0]
+    unmatched = reader.post(PREFIX+"/knowledge/search", json={
+        "question": "“其他比赛小组”还有名额吗？", "context_project_id": ids[0],
+    })
+    assert unmatched.json() == {"kind": "unavailable"}
     token = reader.cookies.get("tongyan_session")
     assert reader.post(PREFIX+"/auth/logout").status_code == 204
     reader.cookies.set("tongyan_session",token)

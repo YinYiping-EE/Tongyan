@@ -5,6 +5,7 @@ import re
 from contextlib import suppress
 from dataclasses import dataclass, field
 from typing import NotRequired, TypedDict
+from unicodedata import normalize
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.encoders import jsonable_encoder
@@ -18,8 +19,9 @@ from sqlalchemy.orm import Session
 
 from .accounts import identity
 from .article_index import indexed_content_available, semantic_excerpts
-from .articles import ExperienceQuestion, PUBLIC_ARTICLE, PUBLIC_SOURCE, search_published_excerpts
-from .db import db_session, engine
+from .articles import (ExperienceQuestion, PUBLIC_ARTICLE, PUBLIC_FIELDS, PUBLIC_SOURCE,
+                       relevant_excerpt, search_patterns, search_published_excerpts)
+from .db import db_session, engine, row
 from .embeddings import embed_texts
 from .knowledge_model import select_excerpts
 from .model_gateway import MODEL_TIMEOUT, REDACTION, ModelRun, model_key, redact
@@ -31,8 +33,12 @@ logger = logging.getLogger(__name__)
 ANSWER_TIMEOUT = MODEL_TIMEOUT
 QUOTED_NAME = re.compile(r'“([^”]{3,60})”|「([^」]{3,60})」|"([^"\r\n]{3,60})"')
 RECRUITMENT_QUESTION = re.compile(
-    r"名额|招募截止|报名截止|是否还在招|还在招募|还招人|还剩.*(?:人|个)|"
+    r"名额|空位|招募截止|报名截止|是否还在招|还在招募|还招人|还剩.*(?:人|个)|"
     r"\b(?:remaining places|open spots|vacancies|still recruiting|application deadline)\b", re.I
+)
+ROLE_QUESTION = re.compile(
+    r"截止|所需基础|基础要求|需要(?:哪些|什么)(?:技能|基础)|每周|接收新手|"
+    r"\b(?:deadline|prerequisites|hours per week|beginners welcome)\b", re.I,
 )
 PROJECT_REFERENCE = re.compile(r"(?:这个|该|本)(?:项目|团队)|\b(?:this|the current) project\b", re.I)
 FOLLOW_UP = re.compile(
@@ -51,12 +57,18 @@ FOLLOW_UP = re.compile(
 OTHER_PROJECT = re.compile(r"另一个|另外的|其他项目|别的项目|\b(?:another|other|different) project\b", re.I)
 
 
-class KnowledgeQuestion(ExperienceQuestion):
+class ArticleQuestion(ExperienceQuestion):
+    context_article_id: int | None = Field(default=None, ge=1, le=9223372036854775807)
+
+
+class KnowledgeQuestion(ArticleQuestion):
     project_id: int | None = Field(default=None, ge=1, le=9223372036854775807)
     context_project_id: int | None = Field(default=None, ge=1, le=9223372036854775807)
 
 
 class AnswerState(TypedDict):
+    question: str
+    article_id: int | None
     query: str
     sources: list[dict]
     selections: NotRequired[list[dict]]
@@ -69,16 +81,46 @@ class AnswerContext:
     key: str = field(repr=False)
 
 
+def article_results(db, question, article_id):
+    if article_id is None:
+        items = search_published_excerpts(db, question)
+        result = {"kind": "articles", "items": items}
+    else:
+        article = row(db, f"""SELECT {PUBLIC_FIELDS},v.body {PUBLIC_SOURCE}
+            WHERE a.id=:id AND {PUBLIC_ARTICLE}""", id=article_id)
+        if not article:
+            return {"kind": "unavailable", "article_context_unavailable": True}
+        item = dict(article)
+        patterns, _ = search_patterns(question)
+        item["excerpt"] = relevant_excerpt(item.pop("body"), patterns)
+        items = [item]
+        result = {"kind": "articles", "items": items, "article_context": {"id": item["id"], "title": item["title"]}}
+    if model_key() and (items or indexed_content_available(db, article_id)):
+        result["model_available"] = True
+    return result
+
+
 @router.post("/knowledge/search")
 def search(data: KnowledgeQuestion, db: Session = Depends(db_session)):
+    if data.context_article_id is not None and data.project_id is None:
+        return article_results(db, data.question, data.context_article_id)
     match = QUOTED_NAME.search(data.question)
     name = next((group.strip() for group in match.groups() if group), "") if match else data.question
     projects = public_recruitment_facts(db, data.question, name, data.project_id)
     follow_up = FOLLOW_UP.fullmatch(data.question) or PROJECT_REFERENCE.search(data.question)
+    recruitment = RECRUITMENT_QUESTION.search(data.question)
     if (not projects and data.project_id is None and data.context_project_id is not None
-            and not match and follow_up and not OTHER_PROJECT.search(data.question)):
-        projects = public_recruitment_facts(db, data.question, name, data.context_project_id)
-        if not projects:
+            and (follow_up or recruitment or ROLE_QUESTION.search(data.question))
+            and not OTHER_PROJECT.search(data.question)):
+        context = public_recruitment_facts(db, data.question, name, data.context_project_id)
+        if context:
+            role_found = any(
+                role["name"].casefold() == name.casefold() if match else role["name"].casefold() in data.question.casefold()
+                for role in context[0]["roles"]
+            )
+            if (follow_up and not match) or role_found:
+                projects = context
+        elif follow_up and not match:
             return {"kind": "unavailable", "context_unavailable": True}
     if len(projects) == 1:
         project = projects[0]
@@ -86,13 +128,9 @@ def search(data: KnowledgeQuestion, db: Session = Depends(db_session)):
         return {"kind": "recruitment", "project": project}
     if projects:
         return {"kind": "projects", "items": [{"id": p["id"], "title": p["title"]} for p in projects]}
-    if data.project_id is not None or follow_up or RECRUITMENT_QUESTION.search(data.question):
+    if data.project_id is not None or follow_up or recruitment:
         return {"kind": "unavailable"}
-    items = search_published_excerpts(db, data.question)
-    result = {"kind": "articles", "items": items}
-    if model_key() and (items or indexed_content_available(db)):
-        result["model_available"] = True
-    return result
+    return article_results(db, data.question, None)
 
 
 def answer_model_run():
@@ -104,17 +142,19 @@ def answer_model_run():
 
 
 @router.post("/knowledge/answer", responses={200: {"content": {"text/event-stream": {}}}})
-def answer(data: ExperienceQuestion, request: Request, user=Depends(identity), db: Session = Depends(db_session),
+def answer(data: ArticleQuestion, request: Request, user=Depends(identity), db: Session = Depends(db_session),
            run: ModelRun = Depends(answer_model_run)):
     streaming = "text/event-stream" in request.headers.get("accept", "")
     key = model_key()
-    result = search(KnowledgeQuestion(question=data.question), db) if key else None
+    result = search(KnowledgeQuestion(**data.model_dump()), db) if key else None
     articles = result is not None and result["kind"] == "articles"
     sources = result["items"] if articles else []
-    indexed = articles and indexed_content_available(db)
+    indexed = articles and indexed_content_available(db, data.context_article_id)
     db.rollback()
-    query = redact(data.question).replace(REDACTION, " ").strip() if indexed else ""
-    state: AnswerState = {"query": query, "sources": sources, "items": []}
+    question = redact(normalize("NFKC", data.question)).replace(REDACTION, " ").strip()
+    query = question if indexed else ""
+    state: AnswerState = {"question": question, "article_id": data.context_article_id,
+                          "query": query, "sources": sources, "items": []}
     if sources or query:
         run.start(user["id"], timeout=ANSWER_TIMEOUT)
     context = AnswerContext(run, key)
@@ -133,15 +173,19 @@ def retrieve_sources(state: AnswerState, runtime: Runtime[AnswerContext]):
     vectors = embed_texts(runtime.context.key, runtime.context.run, [state["query"]])
     with Session(engine) as db:
         if vectors:
-            semantic = semantic_excerpts(db, vectors[0])
-            semantic_ids = {item["id"] for item in semantic}
-            sources = semantic + [item for item in sources if item["id"] not in semantic_ids]
+            semantic = semantic_excerpts(db, vectors[0], state["article_id"])
+            if state["article_id"] is None:
+                seen = {item["id"] for item in semantic}
+                sources = semantic + [item for item in sources if item["id"] not in seen]
+            else:
+                seen = {item["excerpt"] for item in semantic}
+                sources = semantic + [item for item in sources if item["excerpt"] not in seen]
         return {"sources": visible_excerpts(db, sources)[:3]}
 
 
 def extract_quotes(state: AnswerState, runtime: Runtime[AnswerContext]):
     runtime.stream_writer("extracting")
-    return {"selections": select_excerpts(runtime.context.key, runtime.context.run, state["sources"])}
+    return {"selections": select_excerpts(runtime.context.key, runtime.context.run, state["sources"], state["question"])}
 
 
 def verify_sources(state: AnswerState):
