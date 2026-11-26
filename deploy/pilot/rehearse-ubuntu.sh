@@ -69,7 +69,7 @@ PY
 
 (
     cd "$scratch/packages"
-    apt-get download postgresql-16 postgresql-client-16 libpq5 libllvm17t64
+    apt-get download postgresql-16 postgresql-client-16 postgresql-16-pgvector libpq5 libllvm17t64
     for package in ./*.deb; do
         dpkg-deb -x "$package" "$scratch/pg"
     done
