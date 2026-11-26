@@ -127,6 +127,8 @@ function detail() {
     ${revised}
     <p class="article-topic">${escape(directionLabel(item.direction))} · ${escape(item.stage)}</p>
     ${byline(item)}${articleSource(item)}${plainBody(item.body)}
+    <div class="work-shortcuts">${pageLink('index.html', t('就这篇文章提问', 'Ask about this article'),
+      { mode: 'knowledge', about_article: item.id, about_revision: item.revision }, 'primary-button')}</div>
   </article>`
   return body + `<div class="work-shortcuts">${pageLink(pageName,
     clubDirectory ? t('返回社团名录', 'Back to clubs') : t('返回经验库', 'Back to experience library'), { ...filters, page })}

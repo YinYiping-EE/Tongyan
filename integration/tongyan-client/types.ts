@@ -388,7 +388,7 @@ export interface RecruitmentFacts {
 }
 export type KnowledgeResult = { kind: 'recruitment'; project: RecruitmentFacts; role_ids?: number[] }
   | { kind: 'projects'; items: Pick<RecruitmentFacts, 'id' | 'title'>[] }
-  | { kind: 'articles'; items: ArticleExcerpt[]; model_available?: true; article_context?: Pick<SourceArticle, 'id' | 'title'> }
+  | { kind: 'articles'; items: ArticleExcerpt[]; model_available?: true; article_context?: Pick<SourceArticle, 'id' | 'title' | 'revision'> }
   | { kind: 'unavailable'; context_unavailable?: true; article_context_unavailable?: true }
 export type ArticleStatus = 'draft' | 'in_review' | 'published' | 'returned' | 'superseded'
 export interface ArticleVersionStub {

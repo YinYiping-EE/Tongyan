@@ -253,7 +253,10 @@ document.addEventListener('tongyan:find-projects', (event) => {
 const experienceOutput = document.getElementById('ai-response')
 const experienceInput = document.getElementById('ai-input')
 const askButton = document.getElementById('ask-button')
-const projectContext = readId(new URLSearchParams(location.search).get('about'))
+const sourceParams = new URLSearchParams(location.search)
+const projectContext = readId(sourceParams.get('about'))
+const articleContext = readId(sourceParams.get('about_article'))
+const articleRevision = readId(sourceParams.get('about_revision'))
 const contextRow = document.createElement('div')
 contextRow.className = 'experience-context'
 contextRow.hidden = true
@@ -268,11 +271,46 @@ function renderContext() {
     return
   }
   const label = currentContext.kind === 'article' ? t('当前文章', 'Current article') : t('当前项目', 'Current project')
-  contextRow.innerHTML = `<span>${label} · <strong>${escape(currentContext.title)}</strong>
-    ${currentContext.role ? `<br>${t('当前岗位', 'Current role')} · ${escape(currentContext.role.name)}` : ''}</span>
+  contextRow.innerHTML = `<span>${label}
+    ${currentContext.title ? ` · <strong>${escape(currentContext.title)}</strong>` : ''}
+    ${currentContext.revision ? ` · v${currentContext.revision}` : ''}
+    ${currentContext.role ? `<br>${t('当前岗位', 'Current role')} · ${escape(currentContext.role.name)}` : ''}
+    ${currentContext.articleUpdated ? `<br><span role="status">${t('文章已更新，追问使用当前公开版本。',
+      'The article was updated. Questions use the current public version.')}</span>` : ''}</span>
     <button class="text-button" type="button" data-clear-context ${askButton.disabled ? 'disabled' : ''}>
       ${t('结束追问', 'Clear context')}
     </button>`
+}
+
+function useArticleContext(article, previousRevision) {
+  currentContext = { kind: 'article', id: article.id, title: article.title, revision: article.revision,
+    articleUpdated: Boolean(previousRevision && article.revision !== previousRevision) }
+}
+
+async function openArticleContext() {
+  const scope = { kind: 'article', id: articleContext, revision: articleRevision }
+  currentContext = scope
+  renderContext()
+  experienceInput.focus()
+  const controller = new AbortController()
+  const timeout = setTimeout(() => controller.abort(), 8000)
+  try {
+    const article = await api.articles.details(scope.id, controller.signal)
+    if (currentContext === scope) {
+      useArticleContext(article, scope.revision)
+      renderContext()
+    }
+  } catch (error) {
+    if (error.status === 404 && currentContext === scope && !askButton.disabled) {
+      currentContext = null
+      experience = { question: '', articleId: scope.id, result: { kind: 'unavailable', article_context_unavailable: true } }
+      renderContext()
+      experienceOutput.hidden = false
+      renderExperience()
+    }
+  } finally {
+    clearTimeout(timeout)
+  }
 }
 
 function recruitmentFacts(project, question, roleIds = []) {
@@ -448,6 +486,7 @@ async function searchExperience(question, projectId = null) {
   if (askButton.disabled) return
   experience?.modelController?.abort()
   const articleId = currentContext?.kind === 'article' ? currentContext.id : undefined
+  const previousRevision = articleId ? currentContext.revision : undefined
   experience = { question, articleId, projectId }
   askButton.disabled = true
   askButton.setAttribute('aria-busy', 'true')
@@ -466,7 +505,7 @@ async function searchExperience(question, projectId = null) {
         ? result.project.roles.find((item) => item.id === result.role_ids[0]) : undefined
       currentContext = { kind: 'project', id: result.project.id, title: result.project.title, role }
     } else if (result.article_context) {
-      currentContext = { kind: 'article', ...result.article_context }
+      useArticleContext(result.article_context, previousRevision)
     } else if (result.context_unavailable || result.article_context_unavailable || result.kind === 'projects') {
       currentContext = null
     }
@@ -500,7 +539,7 @@ experienceOutput.addEventListener('click', (event) => {
   const items = [...experience.result.items, ...(experience.modelItems ?? [])]
   const article = items.find((item) => item.id === readId(followUp.dataset.followupArticle))
   if (!article) return
-  currentContext = { kind: 'article', id: article.id, title: article.title }
+  useArticleContext(article)
   renderContext()
   renderExperience()
   experienceInput.focus()
@@ -513,6 +552,8 @@ contextRow.addEventListener('click', (event) => {
   currentContext = null
   const url = new URL(location.href)
   url.searchParams.delete('about')
+  url.searchParams.delete('about_article')
+  url.searchParams.delete('about_revision')
   history.replaceState(history.state, '', url)
   renderContext()
   experienceOutput.hidden = true
@@ -578,7 +619,8 @@ document.addEventListener('click', (event) => {
 })
 window.addEventListener('pageshow', (event) => { if (event.persisted) location.reload() })
 keys.forEach(load)
-if (projectContext) {
+if (articleContext) openArticleContext()
+else if (projectContext) {
   const question = t('这个项目的岗位、名额和截止时间是什么？', 'What are the roles, remaining places and deadline for this project?')
   experienceInput.value = question
   searchExperience(question, projectContext)
