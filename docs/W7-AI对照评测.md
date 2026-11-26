@@ -27,4 +27,19 @@ python scripts/evaluate_ai.py collect --output dist/ai-evaluation/run-1
 python scripts/evaluate_ai.py grade --run dist/ai-evaluation/run-1/run.json --review reviewer-a.json reviewer-b.json --output dist/ai-evaluation/run-1/comparison.json
 ```
 
-本评测记录 API 返回质量、延迟和调用量。项目查找用时、草稿修改量和五人试用走查用团队任务单另行采集，权限与业务验收依照测试报告记录。 [试用任务单](同研五人试用任务单.md)
+## 页面试用记录
+
+项目查找和草稿修改由试用者实际操作。用运行中的提交号生成记录表，示例使用 `64da495`。`observed` 表示真实试用，`synthetic` 表示合成演练。
+
+```powershell
+python scripts/record_ai_trial.py template --commit 64da495 --data observed --output dist/ai-trial-record.json
+python scripts/record_ai_trial.py score --input dist/ai-trial-record.json --output dist/ai-trial-summary.json
+```
+
+试用成员 2 至 5 按表中顺序完成两次找项目。两次都要求岗位接收新手、每周最低投入不超过 4 小时，方向分别是软件与 Web（`web`）和人工智能（`ai`）。每个方向各有两次使用规则排序、两次使用 AI 辅助。准备固定项目数据后，参与者从打开匹配页开始计时，在详情中核对岗位达到要求时结束。分别填写带时区的 `started_at` 和 `ended_at`。未找到或中止时记录停止时间，并填写原因。
+
+找到符合条件的岗位时，按当时的详情填写 `candidate` 的项目与岗位编号、方向、新手条件、最低投入、余量、招募状态、截止时间及试用者是否已申请或入队。用 `found`、`not_found`、`stopped` 记录结果。如果选中的岗位不符合条件，记录为 `not_found` 并写明原因。AI 辅助场次填写 `ai_ranking`，可记录为已显示 AI 排序（`shown`）、回退规则排序（`fallback`）或尚未进入结果页（`not_reached`）。汇总提供每组尝试与找到的人次、中止和未找到人次，以及成功场次的用时中位数。
+
+项目负责人分别记录一份招募需求草稿和一批任务草稿。在 AI 预览后记录 `before`，在确认保存后记录 `after`。同一个岗位或任务在两份记录里用相同的字段编号。对新增或删除的字段，可在对应一侧留空。保存结果填 `saved`，中止填 `abandoned` 并写明原因。同一字段反复编辑只计一次，汇总只输出变化字段名和数量。若需先汇总部分场次，从输入中移除尚未执行的行，报告会列出未采集场次和草稿类型。
+
+五人完整组队任务与权限验收继续使用原任务单。 [试用任务单](同研五人试用任务单.md)
