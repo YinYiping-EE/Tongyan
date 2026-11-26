@@ -216,6 +216,15 @@ export interface TeamTask extends TaskSnapshot {
   needs_reassignment: boolean
   unfinished_prerequisite_ids: number[]
 }
+export interface TaskRiskExplanation {
+  task_id: number
+  version: number
+  recommendations: {
+    task_id: number
+    action: 'review_submission' | 'assign_owner' | 'confirm_progress' | 'split_deliverable'
+      | 'review_prerequisite' | 'advance_prerequisite'
+  }[]
+}
 export interface TaskEvent {
   id: number
   task_id: number

@@ -12,6 +12,15 @@ const taskEvents = {
   approved: ['验收通过', 'Approved'], assignee_departed: ['责任人离队', 'Assignee departed'],
 }
 
+const riskActions = {
+  review_submission: ['成果已提交，优先核对验收标准并反馈结论。', 'The work is submitted. Review it against the acceptance criteria and respond.'],
+  assign_owner: ['任务已逾期且没有责任人，先重新分配，再确认交付时间。', 'The task is overdue and unassigned. Assign it first, then confirm delivery timing.'],
+  confirm_progress: ['任务已逾期，先和责任人核实剩余工作，再确认新的交付时间。', 'The task is overdue. Confirm the remaining work with the assignee before agreeing on a new deadline.'],
+  split_deliverable: ['任务已逾期，先确认哪些成果可以提前验收，将剩余工作分开跟进。', 'The task is overdue. Identify what can be reviewed now and track the remaining work separately.'],
+  review_prerequisite: ['前置成果已提交，先完成验收，再推进依赖它的任务。', 'The prerequisite has been submitted. Review it to clear the dependency.'],
+  advance_prerequisite: ['前置任务仍未完成，先确认其交付时间和当前卡点。', 'The prerequisite is still open. Check its expected delivery time and current blockers.'],
+}
+
 const resourceStatus = {
   reported: ['有人反馈链接失效，等待核对', 'Reported as broken, awaiting review'],
   working: ['编辑者已确认链接可用', 'Editor confirmed the link works'],
@@ -59,6 +68,8 @@ export function createCollaboration(projectId, view, params) {
   let batchRequestId
   let aiAvailable = false
   let aiDrafts
+  let riskExplanationAvailable = false
+  let riskExplanation
   const draft = new Map()
   const link = (text, options = {}, style) => pageLink('team.html', text, { project: projectId, view, ...options }, style)
   const listTasks = () => api.tasks.list(projectId)
@@ -68,8 +79,10 @@ export function createCollaboration(projectId, view, params) {
       const board = await listTasks()
       tasks = board.items
       aiAvailable = Boolean(board.model_available)
+      riskExplanationAvailable = Boolean(board.risk_explanation_available)
       tasksById = new Map(tasks.map((item) => [item.id, item]))
       history = tasksById.has(taskId) ? (await api.tasks.history(taskId)).items : []
+      riskExplanation = null
     }
     if (view === 'resources') resources = (await api.resources.list(projectId)).items
   }
@@ -121,13 +134,25 @@ export function createCollaboration(projectId, view, params) {
     }).join(t('、', ', '))
   }
 
-  function taskRisks() {
+  function riskAdvice(item) {
+    if (riskExplanation?.task_id !== item.id || riskExplanation.version !== item.version) return ''
+    return `<div class="task-risk-advice" role="group" aria-label="${t('AI 调整建议', 'AI recommendations')}" tabindex="-1" data-task-risk-result>
+      <p class="work-note"><strong>${t('AI 调整建议', 'AI recommendations')}</strong></p>
+      ${riskExplanation.recommendations.map(({ task_id: sourceId, action }) => {
+        const source = tasksById.get(sourceId)
+        const citation = source && sourceId !== item.id ? link(escape(source.title), { task: sourceId }, 'text-button') : ''
+        return `<p>${citation ? `${citation} · ` : ''}${t(...riskActions[action])}</p>`
+      }).join('')}
+    </div>`
+  }
+
+  function taskRisks(owner, saving) {
     const risks = tasks.filter((item) => item.status !== 'completed' && (item.overdue || item.unfinished_prerequisite_ids.length))
       .sort((left, right) => Date.parse(left.deadline) - Date.parse(right.deadline) || left.id - right.id)
     if (!risks.length) return ''
     return `<section class="work-panel" aria-labelledby="task-risk-title">
       <h2 id="task-risk-title">${t('进度提醒', 'Task risks')}</h2>
-      <ul class="activity-list">${risks.map((item) => `<li>
+      <ul class="activity-list">${risks.map((item) => `<li class="task-risk-row">
         <div><strong>${link(escape(item.title), { task: item.id }, 'text-button')}</strong>
           ${item.overdue ? `<span class="work-status expired">${t('已逾期', 'Overdue')}</span>` : ''}
           <p class="work-note">${t('责任人', 'Assignee')} · ${escape(item.assignee_name ?? t('未分配', 'Unassigned'))}
@@ -135,15 +160,21 @@ export function createCollaboration(projectId, view, params) {
           ${item.unfinished_prerequisite_ids.length ? `<p>${t('前置任务未完成', 'Unfinished prerequisites')} · ${prerequisiteLinks(item)}</p>` : ''}
         </div>
         <time datetime="${escape(item.deadline)}">${t('截止（北京时间）', 'Deadline (China time)')} · ${beijingDate(item.deadline)}</time>
+        ${owner && riskExplanationAvailable ? `<div class="task-risk-actions">
+          <button class="text-button" type="button" data-explain-task-risk="${item.id}"
+            aria-label="${t('AI 解读风险', 'Explain risk with AI')} · ${escape(item.title)}" ${saving ? 'disabled' : ''}>
+            ${t('AI 解读风险', 'Explain risk with AI')}</button>
+          ${riskAdvice(item)}
+        </div>` : ''}
       </li>`).join('')}</ul>
     </section>`
   }
 
-  function board(owner) {
+  function board(owner, saving) {
     return `<div class="work-shortcuts">${owner ? link(t('新建任务', 'New task'), { task: 'new' }, 'primary-button')
       + link(t('批量新建', 'Create tasks in bulk'), { task: 'batch' })
       + (aiAvailable ? link(t('AI 任务草稿', 'AI task drafts'), { task: 'ai' }) : '') : ''}</div>
-      ${taskRisks()}
+      ${taskRisks(owner, saving)}
       <div class="task-board" style="grid-template-columns:repeat(auto-fit,minmax(min(100%, 13rem),1fr))">
         ${Object.entries(taskStates).map(([state, label]) => {
           const column = tasks.filter((item) => item.status === state)
@@ -294,10 +325,17 @@ export function createCollaboration(projectId, view, params) {
     if (params.get('task') === 'batch' && owner) return taskBatch(team, saving)
     if (params.get('task') === 'ai' && owner) return taskPlanning(team, saving)
     const item = tasksById.get(taskId)
-    return item ? taskDetail(item, team, member, owner, saving) : board(owner)
+    return item ? taskDetail(item, team, member, owner, saving) : board(owner, saving)
   }
 
   async function submit(action, data) {
+    if (action === 'explain-risk') {
+      riskExplanation = null
+      const explanation = await api.tasks.explainRisk(data, AbortSignal.timeout(30000))
+      await load()
+      riskExplanation = explanation
+      return null
+    }
     const value = (name) => data.get(name)?.trim() ?? ''
     const version = Number(data.get('version'))
     if (action === 'suggest-tasks') {

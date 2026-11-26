@@ -224,7 +224,9 @@ async function updateTeam(action, data) {
   collaboration.saveDraft(root)
   saving = true
   const generating = action === 'suggest-tasks'
-  notice = generating ? { text: t('正在生成任务草稿…', 'Generating task drafts…') } : null
+  const explaining = action === 'explain-risk'
+  notice = generating ? { text: t('正在生成任务草稿…', 'Generating task drafts…') }
+    : explaining ? { text: t('正在核对任务风险…', 'Checking task risks…') } : null
   draw()
   try {
     if (action === 'leave') {
@@ -242,18 +244,20 @@ async function updateTeam(action, data) {
         location.assign(linkTo('team.html', { project: projectId, view, ...next }))
         return
       }
-      notice = { text: generating ? t('草稿已生成，请核对并勾选要保存的任务。', 'Drafts are ready. Review and select tasks to save.')
-        : t('已保存。', 'Saved.') }
+      notice = explaining ? null
+        : { text: generating ? t('草稿已生成，请核对并勾选要保存的任务。', 'Drafts are ready. Review and select tasks to save.')
+          : t('已保存。', 'Saved.') }
     }
   } catch (error) {
-    if (isUnauthorized(error) || error.code === 'TEAM_NOT_FOUND') {
+    if (isUnauthorized(error) || ['TEAM_NOT_FOUND', 'TASK_NOT_FOUND', 'OWNER_REQUIRED'].includes(error.code)) {
       team = null
       project = null
     }
-    if (error.code === 'VERSION_CONFLICT') {
+    if (error.code === 'VERSION_CONFLICT' || error.code === 'TASK_RISK_CHANGED') {
       try {
         await collaboration.load()
-        notice = { text: t('记录已更新。请核对最新状态后再提交。', 'The record changed. Review its latest status before submitting again.'), error: true }
+        notice = explaining ? { text: t('任务状态已更新，请查看进度提醒。', 'Task status changed. Check the latest task risks.') }
+          : { text: t('记录已更新。请核对最新状态后再提交。', 'The record changed. Review its latest status before submitting again.'), error: true }
       } catch (refreshError) {
         if (isUnauthorized(refreshError) || refreshError.code === 'TEAM_NOT_FOUND') { team = null; project = null }
         notice = { text: t('暂时无法刷新记录，请稍后重试。', 'Could not refresh the record. Try again.'), error: true }
@@ -261,19 +265,23 @@ async function updateTeam(action, data) {
     } else {
       const fallback = generating ? t('暂时无法生成草稿，请重试或使用批量新建。',
         'Could not generate drafts. Try again or create tasks in bulk.')
+        : explaining ? t('暂时无法解读，可继续查看进度提醒或重试。', 'The AI explanation is unavailable. Check the task risks or try again.')
         : t('操作未完成，请核对输入后重试。', 'Could not save. Check your entries and try again.')
       notice = { text: requestError(error, fallback), error: true }
     }
   } finally {
     saving = false
     draw()
-    if (notice) root.querySelector('[data-feedback]').focus()
+    const focus = notice ? root.querySelector('[data-feedback]') : root.querySelector('[data-task-risk-result]')
+    focus?.focus()
   }
 }
 
 setupPage(root, () => { storeReasons(); collaboration.saveDraft(root); draw() })
 root.addEventListener('click', (event) => {
   if (event.target.closest('[data-explain-coverage]')) requestCoverageExplanation()
+  const risk = event.target.closest('[data-explain-task-risk]')
+  if (risk && owner) updateTeam('explain-risk', Number(risk.dataset.explainTaskRisk))
   const invite = event.target.closest('[data-invite]')
   if (invite) review(Number(invite.dataset.invite), true)
   const remove = event.target.closest('[data-remove-member]')

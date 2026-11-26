@@ -233,8 +233,10 @@ export function createTongyanClient(options: ClientOptions = {}) {
     },
     tasks: {
       list: (projectId:RecordId) =>
-        send<T.ItemList<T.TeamTask> & {model_available?:true}>('GET',`/projects/${projectId}/tasks`),
+        send<T.ItemList<T.TeamTask> & {model_available?:true; risk_explanation_available?:true}>('GET',`/projects/${projectId}/tasks`),
       history: (id:RecordId) => send<T.ItemList<T.TaskEvent>>('GET',`/tasks/${id}/history`),
+      explainRisk: (id:RecordId,signal?:AbortSignal) =>
+        send<T.TaskRiskExplanation>('POST',`/tasks/${id}/risk-explanation`,undefined,signal),
       create: (projectId:RecordId,task:T.TaskInput) => send<T.TeamTask>('POST',`/projects/${projectId}/tasks`,task),
       createBatch: (projectId:RecordId,requestId:string,tasks:T.BatchTaskInput[]) =>
         send<{task_ids:number[]}>('POST',`/projects/${projectId}/tasks/batch`,{ request_id:requestId, tasks }),
