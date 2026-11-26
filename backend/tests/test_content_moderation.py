@@ -102,7 +102,7 @@ def test_article_review_revision_and_hidden_search():
     assert source["source"] == original["source"] and "body" not in source
     followup = {"question": "文中说要如何核对？", "context_article_id": draft["article_id"]}
     scoped = request(reader, "POST", "/knowledge/search", json=followup)
-    assert scoped["article_context"] == {"id": draft["article_id"], "title": original["title"]}
+    assert scoped["article_context"] == {"id": draft["article_id"], "title": original["title"], "revision": 1}
     assert [(item["id"], item["revision"]) for item in scoped["items"]] == [(draft["article_id"], 1)]
 
     revision = request(author,"POST",article_path+"/versions",201,
