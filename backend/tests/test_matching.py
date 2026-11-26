@@ -2,15 +2,18 @@ from datetime import datetime, timedelta, timezone
 from io import BytesIO
 import json
 import secrets
+from uuid import uuid4
 
+import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import text
+from sqlalchemy.orm import Session
 
 from test_w2 import ORIGIN, account, app, engine
 from test_w3 import invite, request, submit
 from test_team_workspace import join
 from test_content_moderation import administrator, article_input
-from app import coverage_model, matching, matching_intent, model_gateway
+from app import coverage_model, matching, matching_intent, model_gateway, recruitment_index
 
 
 def save_profile(client, skills, interest, hours=4):
@@ -124,6 +127,7 @@ def test_semantic_matching_reranks_only_eligible_roles(monkeypatch):
     # Run against the in-process API so the provider substitute receives its requests.
     monkeypatch.delenv("TONGYAN_TEST_LIVE_HTTP", raising=False)
     monkeypatch.setenv("DASHSCOPE_API_KEY", "local-test-key")
+    monkeypatch.setattr(matching, "role_index_available", lambda db: False)
     owner, student = account(), account()
     direction = "semantic-" + secrets.token_hex(5)
     for _ in range(3):
@@ -183,6 +187,112 @@ def test_semantic_matching_reranks_only_eligible_roles(monkeypatch):
     refreshed = request(student, "POST", path, json=query)
     assert [item["project_id"] for item in refreshed["items"]] == base_ids
     assert calls == 3
+
+
+def test_role_index_retries_and_discards_revised_and_hidden_vectors(monkeypatch):
+    from test_recruitment_revision import revision
+
+    owner = account()
+    admin = administrator()
+    draft = project(owner, "ai", ["Python"])
+    role_id = draft["roles"][0]["id"]
+    path = f"/projects/{draft['id']}"
+    monkeypatch.setattr(recruitment_index, "BATCH_SIZE", 1)
+    monkeypatch.setattr(recruitment_index, "embed_texts", lambda *args: [])
+
+    with Session(engine) as db:
+        def make_ready():
+            db.execute(text("UPDATE recruitment_index_jobs SET ready_at='epoch' WHERE role_id=:id"), {"id": role_id})
+            db.commit()
+
+        make_ready()
+        assert recruitment_index.build_role_index(db, "local-test-key", 1) == 0
+        assert db.execute(text("""SELECT attempts,ready_at>now(),lease_token IS NULL
+            FROM recruitment_index_jobs WHERE role_id=:id"""), {"id": role_id}).one() == (1, True, True)
+        make_ready()
+        token = uuid4()
+        projects, roles = recruitment_index.claim_batch(db, token)
+        assert projects == [draft["id"]] and roles[0]["role_id"] == role_id
+
+        terms = revision(draft)
+        terms["roles"][0]["name"] = "图像修复新岗位"
+        terms["roles"][0]["responsibilities"] = "核对图像样本，联系人 owner@example.invalid"
+        changed = request(owner, "PUT", path+"/recruitment", json=terms)
+        vector = [1.] + [0.] * 255
+        assert recruitment_index.finish_batch(db, token, projects, {role_id: vector}) == 0
+        make_ready()
+
+        def embed(key, account, inputs):
+            assert len(inputs) == 1 and "图像修复新岗位" in inputs[0]
+            assert "owner@example.invalid" not in inputs[0]
+            return [vector]
+
+        monkeypatch.setattr(recruitment_index, "embed_texts", embed)
+        assert recruitment_index.build_role_index(db, "local-test-key", 1) == 1
+        assert db.execute(text("SELECT revision FROM recruitment_role_vectors WHERE role_id=:id"),
+                          {"id": role_id}).scalar_one() == changed["recruitment_revision"]
+        db.commit()
+        request(admin, "POST", f"/admin{path}/hide", 204)
+        assert db.execute(text("""SELECT EXISTS(SELECT 1 FROM recruitment_role_vectors WHERE role_id=:id),
+            EXISTS(SELECT 1 FROM recruitment_index_jobs WHERE role_id=:id)"""), {"id": role_id}).one() == (False, False)
+
+
+def test_pgvector_recalls_roles_outside_rule_shortlist_and_rechecks_capacity(monkeypatch):
+    from test_recruitment_revision import revision
+
+    with engine.begin() as conn:
+        available = conn.execute(text("SELECT EXISTS(SELECT 1 FROM pg_available_extensions WHERE name='vector')"))
+        if not available.scalar_one():
+            pytest.skip("requires the PostgreSQL pgvector extension")
+        conn.execute(text("CREATE EXTENSION IF NOT EXISTS vector"))
+    monkeypatch.delenv("TONGYAN_TEST_LIVE_HTTP", raising=False)
+    monkeypatch.setenv("DASHSCOPE_API_KEY", "local-test-key")
+    owner, student, teammate = account(), account(), account()
+    direction = "indexed-" + secrets.token_hex(5)
+    for _ in range(matching.MAX_CANDIDATES + 1):
+        project(owner, direction, ["Python"])
+    target = project(owner, direction, ["Python", "OpenCV"], second=True)
+    target_id = target["id"]
+    role_id = target["roles"][1]["id"]
+    terms = revision(target)
+    marker = "去除扫描照片划痕"
+    terms["roles"][1]["responsibilities"] = marker
+    request(owner, "PUT", f"/projects/{target_id}/recruitment", json=terms)
+    excessive = project(owner, direction, ["Python", marker], hours=12)
+    criteria = {"skills": ["Python"], "directions": [direction], "weekly_hours": 4, "limit_directions": True}
+
+    vector = [1.] + [0.] * 255
+    other_vector = [0., 1.] + [0.] * 254
+    monkeypatch.setattr(recruitment_index, "embed_texts", lambda key, owner, texts: [
+        vector if marker in item else other_vector for item in texts
+    ])
+    with Session(engine) as db:
+        shortlist = matching.rank_roles(db, skills=criteria["skills"], directions=[direction], hours=4,
+                                        beginners=False, limit_directions=True, limit=matching.MAX_CANDIDATES)
+        assert target_id not in {item["project_id"] for item in shortlist}
+        assert recruitment_index.build_role_index(db, "local-test-key", 30) >= len(shortlist) + 3
+        assert recruitment_index.role_index_available(db)
+
+    calls = []
+
+    def embedding(key, user_id, texts):
+        calls.append(texts)
+        assert len(texts) == 1 and "修补老照片" in texts[0]
+        if len(calls) == 2:
+            join(owner, teammate, target_id, role_id)
+        return [vector]
+
+    monkeypatch.setattr(matching, "embed_texts", embedding)
+    path = "/recommendations/semantic"
+    query = dict(criteria, interests=["修补老照片"])
+    first = request(student, "POST", path, json=query)
+    assert first["method"] == matching.INDEX_VERSION
+    assert first["items"][0]["project_id"] == target_id and first["items"][0]["role_id"] == role_id
+    assert all(item["project_id"] != excessive["id"] for item in first["items"])
+    assert len({item["project_id"] for item in first["items"]}) == len(first["items"]) == 3
+    refreshed = request(student, "POST", path, json=query)
+    assert role_id not in {item["role_id"] for item in refreshed["items"]}
+    assert len(calls) == 2
 
 
 def test_ai_match_intent_extracts_grounded_editable_criteria(monkeypatch):

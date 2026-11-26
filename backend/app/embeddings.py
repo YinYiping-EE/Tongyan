@@ -1,18 +1,25 @@
 """Validated vector batches for the shared DashScope embedding model."""
 from math import hypot
 
+from sqlalchemy import text
+
 from .model_gateway import ModelRun, request_model
 
 
 DIMENSIONS = 256
 BATCH_SIZE = 10
+EMBEDDING_MODEL = "text-embedding-v4"
+
+
+def vector_installed(db) -> bool:
+    return db.execute(text("SELECT EXISTS(SELECT 1 FROM pg_extension WHERE extname='vector')")).scalar_one()
 
 
 def embed_texts(key: str, owner: int | ModelRun | None, texts: list[str]) -> list[list[float]]:
     if not 1 <= len(texts) <= BATCH_SIZE:
         return []
     response = request_model(key, owner, "embeddings", {
-        "model": "text-embedding-v4",
+        "model": EMBEDDING_MODEL,
         "dimensions": DIMENSIONS,
         "encoding_format": "float",
         "input": texts,

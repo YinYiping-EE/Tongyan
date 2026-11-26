@@ -7,17 +7,14 @@ from sqlalchemy.orm import Session
 
 from .articles import PUBLIC_ARTICLE, PUBLIC_FIELDS, PUBLIC_SOURCE
 from .db import engine, row
-from .embeddings import BATCH_SIZE, embed_texts
+from .embeddings import BATCH_SIZE, embed_texts, vector_installed
 from .model_gateway import model_key, redact
+from .recruitment_index import build_role_index
 
 
 CHUNK_SIZE = 360
 CHUNK_OVERLAP = 48
 MAX_DISTANCE = 0.58
-
-
-def vector_installed(db) -> bool:
-    return db.execute(text("SELECT EXISTS(SELECT 1 FROM pg_extension WHERE extname='vector')")).scalar_one()
 
 
 def indexed_content_available(db) -> bool:
@@ -125,13 +122,16 @@ def semantic_excerpts(db, vector):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--limit", type=int, default=4, choices=range(1, 21))
+    parser.add_argument("--recruitment-batches", type=int, default=0, choices=range(0, 11))
     limit = parser.parse_args().limit
     key = model_key()
     with Session(engine) as db:
         if not key or not vector_installed(db):
             print("Knowledge indexing requires DASHSCOPE_API_KEY and the vector extension.")
             return
-        print(f"Indexed article versions: {build_index(db, key, limit)}")
+        if args.recruitment_batches:
+            print(f"Indexed recruitment roles: {build_role_index(db, key, args.recruitment_batches)}")
+        print(f"Indexed article versions: {build_index(db, key, args.limit)}")
 
 
 if __name__ == "__main__":

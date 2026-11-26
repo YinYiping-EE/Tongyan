@@ -10,7 +10,7 @@
 python scripts/evaluate_ai.py collect --output dist/ai-evaluation/run-1
 ```
 
-默认采集规则推荐和关键词检索结果。配置 `DASHSCOPE_API_KEY` 并确认 PostgreSQL 支持 pgvector 后，可加 `--model` 在同一批数据和相同输入下补采语义推荐与经验问答。此模式会发出真实百炼请求，并尝试先索引 10 篇合成文章。问答实际检索的索引覆盖与索引请求量记录在 `run.json`。建议保留维度、权重、模型和代码版本记录以便复现。
+默认采集规则推荐和关键词检索结果。配置 `DASHSCOPE_API_KEY` 并确认 PostgreSQL 支持 pgvector 后，可加 `--model` 在同一批数据和相同输入下补采语义推荐与经验问答。此模式会发出真实百炼请求，并尝试先索引 10 个合成岗位和 10 篇合成文章。`run.json` 记录索引覆盖和索引请求量，可结合模型配置与代码版本复现评测。
 
 `run.json` 记录每道题的候选、序号、调用量、响应时长、错误和夹具命中。延迟来自进程内 HTTP 评测，P50 和 P95 分别使用最近秩分位数。夹具命中统计用于复核采集过程。
 

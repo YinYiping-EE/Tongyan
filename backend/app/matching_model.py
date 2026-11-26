@@ -1,4 +1,4 @@
-"""Semantic scoring for a bounded batch of eligible public roles."""
+"""Convert verified criteria and public recruitment terms into embedding inputs."""
 from collections.abc import Sequence
 
 from .embeddings import BATCH_SIZE, embed_texts
@@ -7,6 +7,7 @@ from .model_gateway import REDACTION, redact
 
 MAX_CANDIDATES = BATCH_SIZE - 1
 SEMANTIC_VERSION = "embedding-35-rules-65-v1"
+INDEX_VERSION = "pgvector-35-rules-65-v1"
 
 
 def match_query(skills: list[str], directions: list[str], interests: Sequence[str] = ()) -> str:
@@ -21,7 +22,7 @@ def match_query(skills: list[str], directions: list[str], interests: Sequence[st
 def role_text(item: dict) -> str:
     return "\n".join(redact(value)[:300] for value in (
         item["title"], item["direction"], item["summary"] or "", item["goal"], item["role_name"],
-        ", ".join(item["matched_skills"] + item["missing_skills"]),
+        ", ".join(item["required_skills"]),
         item["prerequisites"], item["responsibilities"],
     ))
 

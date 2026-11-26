@@ -161,8 +161,9 @@ def collect(output, real_model):
         with lock_engine.connect() as lock, ExitStack() as stack:
             require_empty_database(lock, address.database)
             subprocess.run([sys.executable, "-m", "alembic", "upgrade", "head"], cwd=ROOT / "backend", check=True)
-            from app import article_index, model_gateway
+            from app import article_index, model_gateway, recruitment_index
             from app.db import engine
+            from app.embeddings import BATCH_SIZE, EMBEDDING_MODEL
             from app.main import EXPECTED_REVISION, app
 
             stack.callback(engine.dispose)
@@ -172,12 +173,15 @@ def collect(output, real_model):
                         for topic in TOPICS}
             projects, articles = seed_projects_and_articles(owner, admin, now)
             with patch.object(model_gateway, "HTTPSConnection", wraps=model_gateway.HTTPSConnection) as provider:
-                indexed = 0
+                indexed_articles = indexed_roles = 0
                 if real_model:
                     with Session(engine) as db:
                         db.execute(text("CREATE EXTENSION IF NOT EXISTS vector"))
                         db.commit()
-                        indexed = article_index.build_index(db, model_gateway.model_key(), len(articles))
+                        indexed_articles = article_index.build_index(db, model_gateway.model_key(), len(articles))
+                        indexed_roles = recruitment_index.build_role_index(
+                            db, model_gateway.model_key(), ceil(len(projects) / BATCH_SIZE),
+                        )
                 index_calls = provider.call_count
                 records = [collect_case(students[case["topic"]], case, mode, projects, articles, provider)
                            for mode in (("baseline", "model") if real_model else ("baseline",)) for case in cases]
@@ -188,9 +192,9 @@ def collect(output, real_model):
     write_json(output / "run.json", {
         "dataset": DATASET_VERSION, "as_of": now.isoformat(), "commit": git_commit, "dirty": dirty,
         "schema": EXPECTED_REVISION, "transport": "in_process_http",
-        "model": {"enabled": real_model, "embeddings": "text-embedding-v4" if real_model else None,
-                  "chat": "qwen-plus" if real_model else None,
-                  "indexed_articles": indexed, "index_provider_calls": index_calls},
+        "model": {"enabled": real_model, "embeddings": EMBEDDING_MODEL if real_model else None,
+                  "chat": model_gateway.CHAT_MODEL if real_model else None,
+                  "indexed_articles": indexed_articles, "indexed_roles": indexed_roles, "index_provider_calls": index_calls},
         "cases": cases, "results": records, "summary": summary,
     })
     case_by_id = {case["id"]: case for case in cases}

@@ -9,11 +9,13 @@ from sqlalchemy.orm import Session
 from .accounts import identity
 from .coverage_model import explain_groups, skill_set
 from .db import db_session, row
+from .embeddings import embed_texts
 from .matching_intent import IntentInput, interpret
-from .matching_model import MAX_CANDIDATES, SEMANTIC_VERSION, match_query, semantic_scores
+from .matching_model import INDEX_VERSION, MAX_CANDIDATES, SEMANTIC_VERSION, match_query, semantic_scores
 from .model_gateway import model_key
 from .projects import Form, Short
 from .recruitment import ROLES_WITH_REMAINING, RecruitmentError
+from .recruitment_index import role_index_available
 from .team_access import team_access
 
 router = APIRouter()
@@ -67,11 +69,22 @@ def recommend_semantic(data: SemanticMatchInput, user=Depends(identity), db: Ses
     criteria = match_criteria(db, data, user["id"])
     key = model_key()
     query = match_query(criteria["skills"], criteria["directions"], data.interests)
-    items = rank_roles(db, **criteria, limit=MAX_CANDIDATES)
-    if not key or not query or not items:
-        return match_result(db, items, criteria["hours"])
+    if not key or not query:
+        return match_result(db, rank_roles(db, **criteria), criteria["hours"])
 
+    items = rank_roles(db, **criteria, limit=MAX_CANDIDATES)
+    if not items:
+        return match_result(db, [], criteria["hours"])
+    indexed = role_index_available(db)
     db.rollback()
+    if indexed:
+        vectors = embed_texts(key, user["id"], [query])
+        if vectors:
+            ranked = rank_roles(db, **criteria, query_vector=vectors[0])
+            if any(item["semantic_similarity"] is not None for item in ranked):
+                return match_result(db, ranked, criteria["hours"], INDEX_VERSION)
+        return match_result(db, rank_roles(db, **criteria), criteria["hours"])
+
     scores = semantic_scores(key, user["id"], query, items)
     current = rank_roles(db, **criteria, limit=MAX_CANDIDATES)
     if not scores:
@@ -109,17 +122,35 @@ def preview(data: MatchPreviewInput, db: Session = Depends(db_session)):
     return match_result(db, items, data.weekly_hours)
 
 
-def rank_roles(db, skills, directions, hours, beginners, limit_directions, *, user_id=None, limit=RESULT_LIMIT):
+def rank_roles(db, skills, directions, hours, beginners, limit_directions, *, user_id=None, limit=RESULT_LIMIT,
+               query_vector=None):
+    vector_join = ""
+    similarity = ""
+    score = ""
+    select_model = ""
+    order = "score DESC"
+    if query_vector is not None:
+        vector_join = """LEFT JOIN recruitment_role_vectors e ON e.role_id=r.id
+            AND e.project_id=p.id AND e.revision=p.recruitment_revision"""
+        similarity = """, CASE WHEN e.role_id IS NOT NULL THEN
+            greatest(0.0, least(1.0, 1.0 - (CAST(e.embedding AS vector(256))
+                <=> CAST(CAST(:query_vector AS real[]) AS vector(256))))) END AS semantic_similarity"""
+        score = ", CASE WHEN semantic_similarity IS NOT NULL THEN score*.65+semantic_similarity*.35 END AS semantic_score"
+        select_model = ", semantic_similarity, semantic_score"
+        order = "coalesce(semantic_score, score*.65) DESC, score DESC"
+
     matches = db.execute(text(f"""
         WITH candidates AS (
             SELECT p.id AS project_id,p.title,p.direction,p.deadline,p.recruitment_revision,p.goal,p.summary,
                 v.created_at AS terms_updated_at,r.id AS role_id,r.name AS role_name,
-                r.min_hours,r.accepts_beginners,r.remaining_capacity,r.prerequisites,r.responsibilities,
+                r.min_hours,r.accepts_beginners,r.remaining_capacity,r.prerequisites,r.responsibilities,r.required_skills,
                 tags.matched_skills,tags.missing_skills,tags.coverage,
                 CASE WHEN lower(trim(p.direction))=ANY(CAST(:directions AS text[]))
                 THEN 1.0/cardinality(CAST(:directions AS text[])) ELSE 0::numeric END AS direction_overlap
+                {similarity}
             FROM projects p JOIN {ROLES_WITH_REMAINING} r ON r.project_id=p.id
             LEFT JOIN recruitment_versions v ON v.project_id=p.id AND v.revision=p.recruitment_revision
+            {vector_join}
             CROSS JOIN LATERAL (
                 SELECT coalesce(array_agg(display ORDER BY normalized) FILTER (WHERE known),'{{}}') AS matched_skills,
                     coalesce(array_agg(display ORDER BY normalized) FILTER (WHERE NOT known),'{{}}') AS missing_skills,
@@ -145,18 +176,19 @@ def rank_roles(db, skills, directions, hours, beginners, limit_directions, *, us
                         (a.status='pending_review' OR
                          (a.status='awaiting_confirmation' AND i.expires_at>statement_timestamp()))
                 )
+        ), scores AS (
+            SELECT *,coverage*0.7+direction_overlap*0.3 AS score FROM candidates
         ), ranked AS (
-            SELECT *,coverage*0.7+direction_overlap*0.3 AS score,
-                row_number() OVER (PARTITION BY project_id
-                    ORDER BY coverage*0.7+direction_overlap*0.3 DESC, role_id) AS place
-            FROM candidates
+            SELECT *,row_number() OVER (PARTITION BY project_id ORDER BY {order},role_id) AS place
+            FROM (SELECT * {score} FROM scores) scored
         )
         SELECT project_id,title,direction,deadline,recruitment_revision,terms_updated_at,role_id,role_name,goal,summary,
-            min_hours,accepts_beginners,remaining_capacity,prerequisites,responsibilities,matched_skills,
-            missing_skills,coverage,direction_overlap,score FROM ranked WHERE place=1
-        ORDER BY score DESC,terms_updated_at DESC NULLS LAST,project_id ASC LIMIT :limit
+            min_hours,accepts_beginners,remaining_capacity,prerequisites,responsibilities,required_skills,matched_skills,
+            missing_skills,coverage,direction_overlap,score {select_model} FROM ranked WHERE place=1
+        ORDER BY {order},terms_updated_at DESC NULLS LAST,project_id ASC LIMIT :limit
     """), dict(directions=sorted(skill_set(directions)),skills=sorted(skill_set(skills)),hours=hours,
-               beginners=beginners,limit_directions=limit_directions,user=user_id,limit=limit)).mappings()
+               beginners=beginners,limit_directions=limit_directions,user=user_id,limit=limit,
+               query_vector=query_vector)).mappings()
     return [dict(match) for match in matches]
 
 
@@ -164,7 +196,8 @@ def match_result(db, items, hours, method=RANKING_VERSION):
     items = items[:RESULT_LIMIT]
     by_direction = preparation_articles(db,{item["direction"] for item in items}) if items else {}
     return {"method":method,"weekly_hours":hours,"items":[
-        dict({key: value for key, value in item.items() if key not in {"goal", "summary"}},
+        dict({key: value for key, value in item.items() if key not in {"goal", "summary", "required_skills"}
+              and (value is not None or key not in {"semantic_similarity", "semantic_score"})},
              preparation_articles=by_direction.get(item["direction"], []))
         for item in items
     ]}

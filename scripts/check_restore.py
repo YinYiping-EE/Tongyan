@@ -17,6 +17,11 @@ TABLE_KEYS = {
     "task_batches":["project_id","request_id"],
     "knowledge_chunks":["version_id","position"],
     "knowledge_index_jobs":"version_id",
+    "recruitment_role_vectors":"role_id", "recruitment_index_jobs":"role_id",
+}
+TABLE_INTRODUCTIONS = {
+    "task_batches": 9, "knowledge_chunks": 10, "knowledge_index_jobs": 10,
+    "recruitment_role_vectors": 11, "recruitment_index_jobs": 11,
 }
 
 
@@ -25,14 +30,11 @@ def snapshot(database):
     with psycopg.connect(dbname=database, connect_timeout=5) as conn:
         conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
         conn.execute("SET LOCAL TIME ZONE 'UTC'")
-        current_revision = conn.execute("SELECT version_num FROM alembic_version").fetchone()[0]
-        optional_tables = {
-            "task_batches": {"009_task_batches", "010_knowledge_index"},
-            "knowledge_chunks": {"010_knowledge_index"},
-            "knowledge_index_jobs": {"010_knowledge_index"},
-        }
+        revision = conn.execute("SELECT version_num FROM alembic_version").fetchone()[0]
+        prefix = revision.split("_", 1)[0]
+        migration = int(prefix) if prefix.isdecimal() else 0
         for table, columns in TABLE_KEYS.items():
-            if table in optional_tables and current_revision not in optional_tables[table]:
+            if migration < TABLE_INTRODUCTIONS.get(table, 0):
                 if conn.execute("SELECT to_regclass(%s) IS NULL", (table,)).fetchone()[0]:
                     continue
             names = [columns] if isinstance(columns, str) else columns

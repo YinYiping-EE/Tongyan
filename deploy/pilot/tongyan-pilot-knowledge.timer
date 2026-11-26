@@ -1,5 +1,5 @@
 [Unit]
-Description=Refresh the Tongyan public knowledge index every minute
+Description=Refresh the Tongyan public knowledge and recruitment indexes every minute
 
 [Timer]
 OnCalendar=*-*-* *:*:00
