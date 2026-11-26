@@ -27,7 +27,7 @@ function applicationCard(item) {
   return `<article class="work-row" id="application-${item.id}" tabindex="-1">
     <div class="row-content">
       <h3>${escape(basics.display_name)}</h3>
-      <span class="work-status ${item.status === 'joined' ? 'joined' : ''}">${applicationStatus(item.status)}</span>
+      <span class="work-status ${item.membership_active ? 'joined' : ''}">${applicationStatus(item.status, item.membership_active)}</span>
       <p>${escape(item.role_name)} · ${item.weekly_hours} ${t('小时 / 周', 'hours / week')}</p>
       <p>${t('技能', 'Skills')} · ${escape(basics.skills.join(' / '))}</p>
       ${basics.experience ? `<p>${escape(basics.experience)}</p>` : ''}

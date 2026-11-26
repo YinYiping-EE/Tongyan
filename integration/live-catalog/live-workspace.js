@@ -149,12 +149,11 @@ function myApplications() {
   </section>`
   const ordered = [...applications].sort((left, right) =>
     Number(right.status === 'awaiting_confirmation') - Number(left.status === 'awaiting_confirmation'))
-  const activeProjectIds = new Set(teams.map((item) => item.project_id))
   return `<section class="work-panel work-list">
-    ${ordered.map((entry) => `<article class="work-row">
+    ${ordered.map((entry) => `<article class="work-row" id="application-${entry.id}" tabindex="-1">
       <div class="row-content">
         <h3>${escape(entry.project_title ?? t('项目已下架', 'Project removed'))}</h3>
-        <span class="work-status ${entry.status === 'joined' ? 'joined' : ''}">${applicationStatus(entry.status)}</span>
+        <span class="work-status ${entry.membership_active ? 'joined' : ''}">${applicationStatus(entry.status, entry.membership_active)}</span>
         <p>${escape(entry.role_name)} · ${entry.weekly_hours} ${t('小时 / 周', 'hours / week')}</p>
         <p>${escape(entry.intent)}</p>
         ${entry.reason ? `<p>${escape(entry.reason)}</p>` : ''}
@@ -166,7 +165,7 @@ function myApplications() {
           data-withdraw="${entry.id}" ${saving ? 'disabled' : ''}>${t('撤回申请', 'Withdraw application')}</button>` : ''}
         ${entry.status === 'awaiting_confirmation' && entry.project_title
           ? pageLink('apply.html', t('查看邀请', 'Review invitation'), { invitation: entry.invitation_id }, 'primary-button') : ''}
-        ${entry.status === 'joined' && activeProjectIds.has(entry.project_id)
+        ${entry.membership_active
           ? pageLink('team.html', t('进入团队', 'Open team'), { project: entry.project_id }) : ''}
       </div>
     </article>`).join('')}
@@ -320,11 +319,7 @@ async function load() {
     if (await api.auth.restoreSession()) {
       if (tab === 'actions') actionItems = await api.actionItems()
       else if (tab === 'profile') profile = await api.profile.get()
-      else if (tab === 'applications') {
-        const [entries, activeTeams] = await Promise.all([api.applications.mine(), api.teams.mine()])
-        applications = entries.items
-        teams = activeTeams.items
-      }
+      else if (tab === 'applications') applications = (await api.applications.mine()).items
       else if (tab === 'teams') teams = (await api.teams.mine()).items
       else if (tab === 'manage') projects = await api.projects.mine()
       else favorites = (await api.favorites.list()).items
@@ -337,6 +332,11 @@ async function load() {
   } finally {
     ready = !loadFailed
     render(false)
+    if (tab === 'applications' && /^#application-\d+$/.test(location.hash)) {
+      const linkedApplication = document.getElementById(location.hash.slice(1))
+      linkedApplication?.focus({ preventScroll: true })
+      linkedApplication?.scrollIntoView({ block: 'center' })
+    }
   }
 }
 

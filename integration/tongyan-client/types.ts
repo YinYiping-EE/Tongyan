@@ -148,6 +148,7 @@ export interface Application extends ApplicationInput {
   invitation_expires_at: string | null
   invitation_recruitment_revision: number | null
   recruitment_changed: boolean
+  membership_active: boolean
 }
 export interface ApplicationState { id: number; status: ApplicationStatus }
 export interface Invitation {

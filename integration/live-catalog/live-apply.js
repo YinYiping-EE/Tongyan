@@ -1,4 +1,4 @@
-import { api, applicationStatus, beijingDate, drawPage, escape, isUnauthorized, pageLink, projectStatus, readId,
+import { api, applicationStatus, beijingDate, drawPage, escape, isUnauthorized, linkTo, pageLink, projectStatus, readId,
   readWeeklyHours, requestError, setupPage, signInLink, t } from './live-ui.js'
 
 const root = document.querySelector('#work-root')
@@ -20,8 +20,13 @@ let application
 let member
 let draft = { role_id: requestedRole }
 
-const workspace = () => pageLink('workspace.html', t('查看我的申请', 'My applications'), { tab: 'applications' })
-const teamLink = () => pageLink('team.html', t('进入团队', 'Open team'), { project: project.id }, 'primary-button')
+function workspace(label = t('查看我的申请', 'My applications')) {
+  const address = linkTo('workspace.html', { tab: 'applications' })
+  const anchor = application ? `#application-${application.id}` : ''
+  return `<a class="secondary-button" href="${escape(address + anchor)}">${label}</a>`
+}
+
+const teamLink = () => pageLink('team.html', t('进入团队', 'Open team'), { project: project?.id ?? application.project_id }, 'primary-button')
 
 function roleDetails(role) {
   return `<section class="work-panel">
@@ -85,18 +90,25 @@ function applyForm() {
 }
 
 function invitationForm() {
-  if (application.status === 'joined') return member ? teamLink()
-    : `<p class="work-note">${t('这次入队的成员关系已结束。', 'Your membership from this invitation has ended.')}</p>${workspace()}`
+  if (application.membership_active) return teamLink()
   if (application.status !== 'awaiting_confirmation') {
-    return `<p class="work-note">${applicationStatus(application.status)}</p>${workspace()}`
+    return `<p class="work-note">${applicationStatus(application.status, application.membership_active)}</p>${workspace()}`
   }
-  const role = project.roles.find((item) => item.id === application.role_id)
-  const changed = project.recruitment_revision !== application.invitation_recruitment_revision
+  const role = project?.roles.find((item) => item.id === application.role_id)
+  const changed = project && project.recruitment_revision !== application.invitation_recruitment_revision
+  const roleOpen = role && activeRoles().some((item) => item.id === role.id)
+  const hoursTooLow = roleOpen && application.weekly_hours < role.min_hours
   return `${changed && !notice?.termsReloaded ? `<p class="work-note">${t('邀请发出后招募条件有变化，请核对下方最新条件。',
     'The terms changed after this invitation was sent. Review the current terms below.')}</p>` : ''}
   ${role ? roleDetails(role) : ''}
+  <p class="work-note">${t('申请时承诺的每周投入', 'Weekly hours in your application')} · ${application.weekly_hours}
+    ${t('小时 / 周', 'hours / week')}</p>
   <p class="work-note">${t('邀请有效至（北京时间）', 'Invitation expires (China time)')} · ${beijingDate(application.invitation_expires_at)}</p>
-  ${role && activeRoles().some((item) => item.id === role.id) ? `<form class="work-panel work-form" method="post" data-action="accept">
+  ${hoursTooLow ? `<section class="work-panel">
+    <p>${t('这份申请的每周投入低于岗位当前要求。如果能满足新要求，可撤回后重新申请。',
+      'The hours in this application are below the current minimum. If you can meet the new requirement, withdraw and apply again.')}</p>
+    ${workspace(t('管理这份申请', 'Manage this application'))}
+  </section>` : roleOpen ? `<form class="work-panel work-form" method="post" data-action="accept">
     <fieldset ${pending ? 'disabled' : ''}>
       <label class="consent"><input name="consent" type="checkbox" required ${draft.consent ? 'checked' : ''}>
         ${t('我已核对目前的招募条件，确认加入团队。', 'I have reviewed the current requirements and agree to join the team.')}</label>
@@ -149,7 +161,9 @@ function draw() {
   if (!loading) {
     if (missing) body = `<p class="work-note">${t('项目或邀请不可访问。', 'This project or invitation is not available.')}</p>${workspace()}`
     else if (!api.auth.account()) body = signInLink()
-    else if (project) body = `<h2>${escape(project.title)}</h2>` + (isInvitation ? invitationForm() : applyForm())
+    else if (isInvitation && application) {
+      body = `<h2>${escape(project?.title ?? application.project_title ?? t('项目已下架', 'Project removed'))}</h2>` + invitationForm()
+    } else if (project) body = `<h2>${escape(project.title)}</h2>` + applyForm()
   }
   drawPage(root, title, body, notice)
 }
@@ -159,8 +173,10 @@ async function read() {
     if (!invitationId) { missing = true; return }
     application = (await api.applications.mine()).items.find((item) => item.invitation_id === invitationId)
     if (!application) { missing = true; return }
-    project = await api.projects.details(application.project_id)
-    member = application.status === 'joined' && (await api.teams.mine()).items.some((item) => item.project_id === project.id)
+    project = application.status === 'awaiting_confirmation' ? await api.projects.details(application.project_id).catch((error) => {
+      if (error.status !== 404) throw error
+      return null
+    }) : null
   } else {
     if (!projectId) { missing = true; return }
     const [details, basics, entries, teams] = await Promise.all([
@@ -205,8 +221,7 @@ async function submit(action) {
       notice = { text: t('申请已提交，等待负责人审核。', 'Application submitted for review.') }
     } else if (action === 'accept') {
       await api.applications.accept(invitationId, project.recruitment_revision)
-      application = { ...application, status: 'joined' }
-      member = true
+      application = { ...application, status: 'joined', membership_active: true }
       notice = { text: t('已加入团队。', 'You joined the team.') }
     } else {
       await api.applications.decline(invitationId, draft.reason.trim())
@@ -216,6 +231,7 @@ async function submit(action) {
     draft = {}
   } catch (error) {
     const termsChanged = action === 'accept' && error.code === 'RECRUITMENT_CHANGED'
+    const hoursChanged = action === 'accept' && error.code === 'HOURS_TOO_LOW'
     const availabilityChanged = action !== 'decline' &&
       ['RECRUITMENT_CLOSED', 'ROLE_CLOSED', 'ROLE_FULL', 'ROLE_NOT_FOUND'].includes(error.code)
     const invitationChanged = isInvitation && ['APPLICATION_STATE', 'INVITATION_EXPIRED', 'MEMBERSHIP_ENDED'].includes(error.code)
@@ -224,14 +240,15 @@ async function submit(action) {
       notice = { text: saved
         ? t('登录已过期。请重新登录后继续填写申请。', 'Your session expired. Sign in again to continue your application.')
         : t('登录已过期。请重新登录。', 'Your session expired. Sign in again.'), error: true }
-    } else if (termsChanged || availabilityChanged || invitationChanged) {
+    } else if (termsChanged || hoursChanged || availabilityChanged || invitationChanged) {
       draft.consent = false
       try {
         await read()
         let message = t('原岗位暂时无法申请或确认，已刷新当前招募状态。', 'The role is unavailable. Recruitment status has been refreshed.')
         if (termsChanged) message = t('招募条件已更新，请核对后重新确认。', 'The terms changed. Review them and confirm again.')
+        if (hoursChanged) message = t('岗位最低工时已更新，请核对最新要求。', 'The minimum hours changed. Review the current requirement.')
         if (invitationChanged) message = t('邀请状态已更新，请查看最新进展。', 'The invitation has changed. Check its current status.')
-        notice = { text: message, error: true, termsReloaded: termsChanged }
+        notice = { text: message, error: true, termsReloaded: termsChanged || hoursChanged }
       } catch (refreshError) {
         missing = refreshError.status === 404
         notice = { text: t('无法刷新招募状态，请重新打开页面。', 'Could not refresh recruitment. Reopen the page.'), error: true }

@@ -76,11 +76,11 @@ export function projectStatus(status) {
   }
 }
 
-export function applicationStatus(status) {
+export function applicationStatus(status, membershipActive = true) {
   switch (status) {
     case 'pending_review': return t('待审核', 'In review')
     case 'awaiting_confirmation': return t('等待确认', 'Awaiting confirmation')
-    case 'joined': return t('已加入', 'Joined')
+    case 'joined': return membershipActive ? t('已加入', 'Joined') : t('成员关系已结束', 'Membership ended')
     case 'withdrawn': return t('已撤回', 'Withdrawn')
     case 'expired': return t('邀请已过期', 'Invitation expired')
     default: return t('已拒绝', 'Declined')
