@@ -3,7 +3,7 @@ from uuid import uuid4
 
 from sqlalchemy import text
 
-from .embeddings import BATCH_SIZE, embed_texts, vector_installed
+from .embeddings import BATCH_SIZE, embed_texts
 from .matching_model import role_text
 
 
@@ -11,14 +11,6 @@ CURRENT_ROLE = """p.recruitment_revision=j.revision AND p.status='published'
     AND p.hidden_at IS NULL AND p.deadline>statement_timestamp() AND r.is_open"""
 JOB_SOURCE = """FROM recruitment_index_jobs j JOIN projects p ON p.id=j.project_id
     JOIN recruitment_roles r ON r.id=j.role_id AND r.project_id=p.id"""
-
-
-def role_index_available(db):
-    return vector_installed(db) and db.execute(text("""SELECT EXISTS (
-        SELECT 1 FROM recruitment_role_vectors e JOIN projects p ON p.id=e.project_id
-        WHERE p.recruitment_revision=e.revision AND p.status='published'
-            AND p.hidden_at IS NULL AND p.deadline>statement_timestamp()
-    )""")).scalar_one()
 
 
 def claim_batch(db, token):

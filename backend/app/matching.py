@@ -9,13 +9,12 @@ from sqlalchemy.orm import Session
 from .accounts import identity
 from .coverage_model import explain_groups, skill_set
 from .db import db_session, row
-from .embeddings import embed_texts
+from .embeddings import embed_texts, vector_installed
 from .matching_intent import IntentInput, interpret
 from .matching_model import INDEX_VERSION, MAX_CANDIDATES, SEMANTIC_VERSION, match_query, semantic_scores
 from .model_gateway import model_key
 from .projects import Form, Short
 from .recruitment import ROLES_WITH_REMAINING, RecruitmentError
-from .recruitment_index import role_index_available
 from .team_access import team_access
 
 router = APIRouter()
@@ -72,10 +71,10 @@ def recommend_semantic(data: SemanticMatchInput, user=Depends(identity), db: Ses
     if not key or not query:
         return match_result(db, rank_roles(db, **criteria), criteria["hours"])
 
-    items = rank_roles(db, **criteria, limit=MAX_CANDIDATES)
+    items = rank_roles(db, **criteria, limit=MAX_CANDIDATES, inspect_index=vector_installed(db))
     if not items:
         return match_result(db, [], criteria["hours"])
-    indexed = role_index_available(db)
+    indexed = items[0].get("has_indexed_candidates", False)
     db.rollback()
     if indexed:
         vectors = embed_texts(key, user["id"], [query])
@@ -123,15 +122,19 @@ def preview(data: MatchPreviewInput, db: Session = Depends(db_session)):
 
 
 def rank_roles(db, skills, directions, hours, beginners, limit_directions, *, user_id=None, limit=RESULT_LIMIT,
-               query_vector=None):
+               query_vector=None, inspect_index=False):
     vector_join = ""
     similarity = ""
     score = ""
     select_model = ""
     order = "score DESC"
-    if query_vector is not None:
+    if inspect_index or query_vector is not None:
         vector_join = """LEFT JOIN recruitment_role_vectors e ON e.role_id=r.id
             AND e.project_id=p.id AND e.revision=p.recruitment_revision"""
+    if inspect_index:
+        similarity = ", bool_or(e.role_id IS NOT NULL) OVER () AS has_indexed_candidates"
+        select_model = ", has_indexed_candidates"
+    if query_vector is not None:
         similarity = """, CASE WHEN e.role_id IS NOT NULL THEN
             greatest(0.0, least(1.0, 1.0 - (CAST(e.embedding AS vector(256))
                 <=> CAST(CAST(:query_vector AS real[]) AS vector(256))))) END AS semantic_similarity"""

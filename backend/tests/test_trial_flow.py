@@ -3,12 +3,9 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
 from uuid import uuid4
 
-from sqlalchemy.orm import Session
-
-from app import (coverage_model, knowledge_model, matching, matching_model, project_outline,
-                 recruitment_index, task_drafts, task_risks)
+from app import (coverage_model, knowledge_model, matching_model, project_outline, task_drafts, task_risks)
 from test_content_moderation import administrator, article_input, project_input
-from test_w2 import account, engine
+from test_w2 import account
 from test_w3 import invite, request, submit
 
 
@@ -49,11 +46,7 @@ def test_five_participant_trial_from_recommendation_to_task_review(monkeypatch):
     def embed(key, user, texts):
         return [second_vector if roles[1] in content else vector for content in texts]
 
-    for module in (matching, matching_model, recruitment_index):
-        monkeypatch.setattr(module, "embed_texts", embed)
-    with Session(engine) as db:
-        if recruitment_index.role_index_available(db):
-            recruitment_index.build_role_index(db, "local-test-key", 30)
+    monkeypatch.setattr(matching_model, "embed_texts", embed)
 
     applicants = []
     for index, student in enumerate(students):

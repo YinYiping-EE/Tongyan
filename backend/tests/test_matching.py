@@ -127,13 +127,19 @@ def test_semantic_matching_reranks_only_eligible_roles(monkeypatch):
     # Run against the in-process API so the provider substitute receives its requests.
     monkeypatch.delenv("TONGYAN_TEST_LIVE_HTTP", raising=False)
     monkeypatch.setenv("DASHSCOPE_API_KEY", "local-test-key")
-    monkeypatch.setattr(matching, "role_index_available", lambda db: False)
+    monkeypatch.setattr(matching, "vector_installed", lambda db: True)
     owner, student = account(), account()
     direction = "semantic-" + secrets.token_hex(5)
     for _ in range(3):
         project(owner, direction, ["Python"])
     semantic = project(owner, direction, ["Python", "Git"])
     unreachable = project(owner, direction, ["Python"], hours=12)
+    with engine.begin() as db:
+        db.execute(text("""INSERT INTO recruitment_role_vectors(role_id,project_id,revision,embedding)
+            VALUES (:role,:project,:revision,CAST(:embedding AS real[]))"""), {
+            "role": unreachable["roles"][0]["id"], "project": unreachable["id"],
+            "revision": unreachable["recruitment_revision"], "embedding": [1.] + [0.] * 255,
+        })
     query = {"skills": ["Python", "account@example.invalid"], "directions": [direction],
              "weekly_hours": 4, "limit_directions": True}
     base = request(student, "POST", "/recommendations/rules", json=query)
@@ -271,7 +277,8 @@ def test_pgvector_recalls_roles_outside_rule_shortlist_and_rechecks_capacity(mon
                                         beginners=False, limit_directions=True, limit=matching.MAX_CANDIDATES)
         assert target_id not in {item["project_id"] for item in shortlist}
         assert recruitment_index.build_role_index(db, "local-test-key", 30) >= len(shortlist) + 3
-        assert recruitment_index.role_index_available(db)
+        assert db.execute(text("SELECT EXISTS(SELECT 1 FROM recruitment_role_vectors WHERE role_id=:id)"),
+                          {"id": role_id}).scalar_one()
 
     calls = []
 

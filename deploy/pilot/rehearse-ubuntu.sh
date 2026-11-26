@@ -85,7 +85,7 @@ pg_start=("$pg_bin/pg_ctl" -D "$scratch/data" -l "$scratch/run/postgres.log" -o 
 runuser -u nobody --preserve-environment -- "${pg_start[@]}" >/dev/null
 pg_started=1
 
-export PGHOST="$scratch/socket" PGUSER=nobody PGPORT=5432 PGDATABASE=tongyan_validation_cloud
+export PGHOST="$scratch/socket" PGUSER=nobody PGPORT=5432 PGDATABASE=tongyan_validation_catalog_cloud
 runuser -u nobody --preserve-environment -- createdb "$PGDATABASE"
 export DATABASE_URL="postgresql+psycopg:///$PGDATABASE?host=$PGHOST"
 export PYTHONDONTWRITEBYTECODE=1
@@ -123,11 +123,18 @@ start_api() {
     return 1
 }
 
-start_api api-http
+start_api api-load
 printf 'Rehearsal health: '
 cat "$scratch/logs/ready.json"
 printf '\n'
 "$py" ../scripts/benchmark_catalog.py "$APP_ORIGIN"
+stop_api
+
+export PGDATABASE=tongyan_validation_cloud
+export DATABASE_URL="postgresql+psycopg:///$PGDATABASE?host=$PGHOST"
+runuser -u nobody --preserve-environment -- createdb "$PGDATABASE"
+runuser -u nobody --preserve-environment -- "$py" -m alembic upgrade head
+start_api api-http
 export TONGYAN_TEST_DB=1 TONGYAN_TEST_LIVE_HTTP=1
 runuser -u nobody --preserve-environment -- "$py" -m pytest -q -p no:cacheprovider --tb=short
 
