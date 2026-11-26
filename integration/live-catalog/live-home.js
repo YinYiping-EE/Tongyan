@@ -296,10 +296,12 @@ function modelExtracts(state) {
     return `<h3 data-model-heading tabindex="-1">${t('AI 摘录', 'AI-selected excerpts')}</h3>
       ${experienceExcerpts(state.modelItems)}`
   }
-  const message = state.modelItems
-    ? `<p>${t('暂时无法整理，请查看下方原文片段。', 'AI excerpts are unavailable. See the original excerpts below.')}</p>`
-    : ''
-  const label = state.modelController ? t('正在整理…', 'Selecting excerpts…') : t('用 AI 提取要点', 'Extract key points with AI')
+  const hasSources = state.result.items.length > 0
+  const message = state.modelItems ? `<p>${hasSources
+    ? t('暂时无法整理，请查看下方原文片段。', 'AI excerpts are unavailable. See the original excerpts below.')
+    : t('AI 暂时没有找到可引用的资料。', 'AI could not find an excerpt to cite.')}</p>` : ''
+  const label = state.modelController ? t('正在整理…', 'Selecting excerpts…')
+    : hasSources ? t('用 AI 提取要点', 'Extract key points with AI') : t('用 AI 检索经验库', 'Search the library with AI')
   return `${message}<button type="button" class="text-button" data-extract-experience
     aria-disabled="${Boolean(state.modelController)}">${label}</button>`
 }
@@ -335,8 +337,9 @@ function renderExperience() {
       <p>${t('以下片段来自已发布文章。', 'Excerpts from published articles.')}</p>
       ${experienceExcerpts(result.items)}${libraryLink}`
   } else if (result) {
-    content = `<p>${t('没有找到相关经验。试试补充项目方向或任务关键词。',
-      'No relevant articles found. Try a project topic or a specific task.')}</p>${libraryLink}
+    content = `${modelExtracts(experience)}
+      ${experience.modelItems !== undefined ? '' : `<p>${t('没有找到相关经验。试试补充项目方向或任务关键词。',
+      'No relevant articles found. Try a project topic or a specific task.')}</p>`}${libraryLink}
       ${pageLink('guide.html', t('查看试用指南', 'Read the pilot guide'), {}, 'text-button')}`
   }
   experienceOutput.setAttribute('aria-label', title)
@@ -353,7 +356,7 @@ async function extractExperience() {
   state.modelController = controller
   renderExperience()
   experienceOutput.querySelector('[data-extract-experience]')?.focus({ preventScroll: true })
-  const timeout = setTimeout(() => controller.abort(), 10000)
+  const timeout = setTimeout(() => controller.abort(), 14000)
   try {
     const { items } = await api.knowledge.answer(state.question, controller.signal)
     state.modelItems = items
