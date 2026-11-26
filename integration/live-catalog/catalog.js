@@ -1,6 +1,6 @@
 import { TongyanApiError } from './catalog-client.js'
 import { api, directions, escape, i18n, isUnauthorized, linkTo, pageLink, projectCategories,
-  projectStatus, reportLink, requestError, showMessage, t } from './live-ui.js'
+  projectStatus, readId, readWeeklyHours, reportLink, requestError, showMessage, t } from './live-ui.js'
 import { skillOptions } from './skill-tags.js'
 
 const root = document.querySelector('#work-root')
@@ -9,7 +9,8 @@ const direction = (value) => Object.hasOwn(directions, value) ? t(...directions[
 const hours = ['4', '6', '8', '12']
 const requestedHours = Number(params.get('max_hours'))
 const projectId = params.get('project')
-const requestedRole = params.get('role')
+const requestedRole = readId(params.get('role'))
+const availableHours = readWeeklyHours(params.get('available_hours'))
 const page = Number(params.get('page')) || 1
 const pageNumber = Number.isInteger(page) && page >= 1 && page <= 100000 ? page : 1
 const statusFilters = ['published', 'paused', 'ended', 'closed', 'full', 'all']
@@ -143,7 +144,7 @@ function renderDetail() {
   const project = result
   const status = project.recruitment_status ?? project.status
   const stillRecruiting = status === 'published' && project.roles.some((role) => role.is_open && role.remaining_capacity > 0)
-  const focused = project.roles.find((role) => String(role.id) === requestedRole)
+  const focused = project.roles.find((role) => role.id === requestedRole)
   const displayed = focused ? [focused, ...project.roles.filter((role) => role.id !== focused.id)] : project.roles
   return `<section class="work-panel">
     <header>
@@ -168,7 +169,8 @@ function renderDetail() {
     </section>`).join('')}
   </div><div class="work-shortcuts">
     ${stillRecruiting ? pageLink('apply.html', t('申请加入', 'Apply to join'),
-      focused?.is_open && focused.remaining_capacity > 0 ? { project: project.id, role: focused.id } : { project: project.id },
+      { project: project.id, ...(requestedRole && { role: requestedRole }),
+        ...(availableHours && { available_hours: availableHours }) },
       'primary-button') : ''}
     ${pageLink('index.html', t('查询招募信息', 'Ask about recruitment'), { mode: 'knowledge', about: project.id })}
     ${back}${favoriteAction(project)}${reportLink('project', project.id)}</div>`

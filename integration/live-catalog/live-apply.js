@@ -1,11 +1,15 @@
 import { api, applicationStatus, beijingDate, drawPage, escape, isUnauthorized, pageLink, projectStatus, readId,
-  requestError, setupPage, signInLink, t } from './live-ui.js'
+  readWeeklyHours, requestError, setupPage, signInLink, t } from './live-ui.js'
 
 const root = document.querySelector('#work-root')
 const params = new URLSearchParams(location.search)
 const isInvitation = params.has('invitation')
 const invitationId = readId(params.get('invitation'))
 const projectId = readId(params.get('project'))
+const requestedRole = readId(params.get('role'))
+const availableHours = readWeeklyHours(params.get('available_hours'))
+const draftKey = `tongyan:application:${location.pathname}:${projectId}`
+const draftLifetime = 30 * 60 * 1000
 let loading = true
 let pending = false
 let notice
@@ -14,7 +18,7 @@ let project
 let profile
 let application
 let member
-let draft = { role_id: readId(params.get('role')) }
+let draft = { role_id: requestedRole }
 
 const workspace = () => pageLink('workspace.html', t('查看我的申请', 'My applications'), { tab: 'applications' })
 const teamLink = () => pageLink('team.html', t('进入团队', 'Open team'), { project: project.id }, 'primary-button')
@@ -50,9 +54,10 @@ function applyForm() {
         tab: 'profile', return: location.pathname + location.search,
       }, 'primary-button')}`
   }
-  const wanted = readId(draft.role_id) ?? readId(params.get('role'))
+  const wanted = readId(draft.role_id) ?? requestedRole
   const changed = wanted && !roles.some((role) => role.id === wanted)
   const selected = changed ? null : roles.find((role) => role.id === wanted) ?? roles[0]
+  const showHoursSource = draft.weekly_hours == null && availableHours !== null && availableHours !== profile.weekly_hours
   return `<div class="work-split">
     <form class="work-panel work-form" method="post" data-action="apply">
       ${changed ? `<p class="work-note">${t('原选岗位已不可申请，请核对其他岗位。', 'The originally selected role is unavailable. Review the other roles.')}</p>` : ''}
@@ -62,14 +67,17 @@ function applyForm() {
             ${roles.map((role) => `<option value="${role.id}" ${role.id === selected?.id ? 'selected' : ''}>${escape(role.name)}</option>`).join('')}</select>
         </label>
         <label class="field">${t('每周可投入时间（小时）', 'Available hours per week')}
-          <input type="number" name="weekly_hours" min="0.5" max="40" step="any" required value="${escape(draft.weekly_hours ?? profile.weekly_hours)}">
+          <input type="number" name="weekly_hours" min="0.5" max="40" step="any" required value="${escape(draft.weekly_hours ?? availableHours ?? profile.weekly_hours)}">
+          ${showHoursSource ? `<small>${t('沿用本次匹配填写的时间，你可以在这里调整。', 'This is the time you entered for matching. You can adjust it here.')}</small>` : ''}
         </label>
         <label class="field">${t('申请意向', 'Application statement')}
           <textarea name="intent" minlength="20" maxlength="1000" required>${escape(draft.intent)}</textarea>
           <small>${t('写明为什么想参加，以及你可以从什么工作开始。至少 20 个字。', 'Describe why you want to join and what you can contribute. Use at least 20 characters.')}</small>
         </label>
         <div class="form-actions"><button type="submit" class="primary-button">${t('提交申请', 'Submit application')}</button>
-          ${pageLink('projects.html', t('返回项目详情', 'Back to project details'), { project: project.id, ...(selected && { role: selected.id }) })}</div>
+          ${pageLink('projects.html', t('返回项目详情', 'Back to project details'), {
+            project: project.id, ...(selected && { role: selected.id }), ...(availableHours && { available_hours: availableHours }),
+          })}</div>
       </fieldset>
     </form>
     <div data-role-details>${selected ? roleDetails(selected) : ''}</div>
@@ -112,6 +120,29 @@ function storeDraft() {
   }
 }
 
+function saveDraftForSignIn(username) {
+  try {
+    sessionStorage.setItem(draftKey, JSON.stringify({ username, expires: Date.now() + draftLifetime, ...draft }))
+    return true
+  } catch {
+    return false
+  }
+}
+
+function restoreDraftAfterSignIn(username) {
+  let saved
+  try {
+    saved = JSON.parse(sessionStorage.getItem(draftKey))
+    sessionStorage.removeItem(draftKey)
+  } catch {
+    return
+  }
+  if (saved?.username !== username || saved.expires <= Date.now() || !profile || application || member) return
+  draft = { role_id: readId(saved.role_id), weekly_hours: readWeeklyHours(saved.weekly_hours),
+    intent: typeof saved.intent === 'string' ? saved.intent.slice(0, 1000) : '' }
+  notice = { text: t('已恢复上次填写的申请，请核对后提交。', 'Your application draft was restored. Review it before submitting.') }
+}
+
 function draw() {
   const title = isInvitation ? t('确认团队邀请', 'Review team invitation') : t('申请加入', 'Apply to join')
   let body = `<p class="work-note" role="status">${t('正在加载…', 'Loading…')}</p>`
@@ -145,7 +176,11 @@ async function read() {
 
 async function load() {
   try {
-    if (await api.auth.restoreSession()) await read()
+    const account = await api.auth.restoreSession()
+    if (account) {
+      await read()
+      if (!isInvitation && projectId) restoreDraftAfterSignIn(account.username)
+    }
   } catch (error) {
     missing = !isUnauthorized(error)
     if (missing && error.status !== 404) notice = { text: t('加载失败，请刷新后重试。', 'Could not load. Reload and try again.'), error: true }
@@ -156,7 +191,8 @@ async function load() {
 }
 
 async function submit(action) {
-  if (pending || !api.auth.account()) return
+  const account = api.auth.account()
+  if (pending || !account) return
   storeDraft()
   pending = true
   notice = null
@@ -183,7 +219,12 @@ async function submit(action) {
     const availabilityChanged = action !== 'decline' &&
       ['RECRUITMENT_CLOSED', 'ROLE_CLOSED', 'ROLE_FULL', 'ROLE_NOT_FOUND'].includes(error.code)
     const invitationChanged = isInvitation && ['APPLICATION_STATE', 'INVITATION_EXPIRED', 'MEMBERSHIP_ENDED'].includes(error.code)
-    if (termsChanged || availabilityChanged || invitationChanged) {
+    if (action === 'apply' && isUnauthorized(error)) {
+      const saved = saveDraftForSignIn(account.username)
+      notice = { text: saved
+        ? t('登录已过期。请重新登录后继续填写申请。', 'Your session expired. Sign in again to continue your application.')
+        : t('登录已过期。请重新登录。', 'Your session expired. Sign in again.'), error: true }
+    } else if (termsChanged || availabilityChanged || invitationChanged) {
       draft.consent = false
       try {
         await read()

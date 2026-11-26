@@ -100,7 +100,7 @@ function matchCard(item, hours) {
         ${pageLink('library.html', escape(article.title), { id: article.id }, 'text-button')}
         <span class="work-note">${escape(article.stage)} · v${article.revision} · ${escape(article.source)}</span></li>`).join('')}</ul>` : ''}
     <div class="work-shortcuts">${pageLink('projects.html', t('核对岗位详情', 'Check role details'), {
-      project: item.project_id, role: item.role_id,
+      project: item.project_id, role: item.role_id, available_hours: hours,
     }, 'primary-button')}</div>
   </article>`
 }

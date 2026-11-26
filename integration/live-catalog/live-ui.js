@@ -44,6 +44,12 @@ export function readId(value) {
   return /^\d{1,15}$/.test(value ?? '') && Number(value) > 0 ? Number(value) : null
 }
 
+export function readWeeklyHours(value) {
+  if (!/^(?:\d+(?:\.\d+)?|\.\d+)$/.test(value ?? '')) return null
+  const hours = Number(value)
+  return hours >= 0.5 && hours <= 40 ? hours : null
+}
+
 export function pageLink(page, text, params = {}, style = 'secondary-button') {
   return `<a href="${escape(linkTo(page, params))}" class="${style}">${text}</a>`
 }
