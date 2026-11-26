@@ -1,6 +1,7 @@
 """Validated vector batches for the shared DashScope embedding model."""
 from math import hypot
 
+from fastapi import HTTPException
 from sqlalchemy import text
 
 from .model_gateway import ModelRun, request_model
@@ -18,12 +19,17 @@ def vector_installed(db) -> bool:
 def embed_texts(key: str, owner: int | ModelRun | None, texts: list[str]) -> list[list[float]]:
     if not 1 <= len(texts) <= BATCH_SIZE:
         return []
-    response = request_model(key, owner, "embeddings", {
-        "model": EMBEDDING_MODEL,
-        "dimensions": DIMENSIONS,
-        "encoding_format": "float",
-        "input": texts,
-    }, 128_000)
+    try:
+        response = request_model(key, owner, "embeddings", {
+            "model": EMBEDDING_MODEL,
+            "dimensions": DIMENSIONS,
+            "encoding_format": "float",
+            "input": texts,
+        }, 128_000)
+    except HTTPException as error:
+        if owner is not None or error.status_code not in {429, 504}:
+            raise
+        return []
     entries = response.get("data")
     size = len(texts)
     if not isinstance(entries, list) or len(entries) != size:

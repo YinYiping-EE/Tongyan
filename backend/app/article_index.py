@@ -127,16 +127,17 @@ def semantic_excerpts(db, vector, article_id=None):
         {"vector": vector, "max_distance": MAX_DISTANCE, "article_id": article_id}).mappings()]
 
 
-def main():
+def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--limit", type=int, default=4, choices=range(1, 21))
     parser.add_argument("--recruitment-batches", type=int, default=0, choices=range(0, 11))
-    limit = parser.parse_args().limit
+    args = parser.parse_args(argv)
     key = model_key()
+    if not key:
+        parser.exit(2, "Indexing requires DASHSCOPE_API_KEY.\n")
     with Session(engine) as db:
-        if not key or not vector_installed(db):
-            print("Knowledge indexing requires DASHSCOPE_API_KEY and the vector extension.")
-            return
+        if not vector_installed(db):
+            parser.exit(2, "Indexing requires the pgvector extension.\n")
         if args.recruitment_batches:
             print(f"Indexed recruitment roles: {build_role_index(db, key, args.recruitment_batches)}")
         print(f"Indexed article versions: {build_index(db, key, args.limit)}")

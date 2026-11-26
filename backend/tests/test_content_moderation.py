@@ -1,5 +1,6 @@
 from datetime import datetime, timezone
 
+import pytest
 from sqlalchemy import text
 
 from test_w2 import account, engine, scenario
@@ -293,9 +294,10 @@ def test_knowledge_answer_stream_sends_only_verified_excerpts(monkeypatch):
 
 
 def test_knowledge_index_retries_and_only_keeps_public_versions(monkeypatch):
+    from fastapi import HTTPException
     from sqlalchemy.orm import Session
 
-    from app import article_index, knowledge, knowledge_model
+    from app import article_index, embeddings, knowledge, knowledge_model
 
     monkeypatch.delenv("TONGYAN_TEST_LIVE_HTTP", raising=False)
     monkeypatch.setenv("DASHSCOPE_API_KEY", "local-test-key")
@@ -308,14 +310,16 @@ def test_knowledge_index_retries_and_only_keeps_public_versions(monkeypatch):
     draft = request(author, "POST", "/articles", 201, json=content)
     article_id, version_id = draft["article_id"], draft["id"]
     vector = [1., *([0.] * 255)]
-    fail = True
     hide = False
 
     def embed(key, user, inputs):
         assert all(email not in item and sender not in item for item in inputs)
         if hide:
             request(admin, "POST", f"/admin/articles/{article_id}/hide", 204)
-        return [] if fail else [vector for _ in inputs]
+        return [vector for _ in inputs]
+
+    def timeout(*args):
+        raise HTTPException(504)
 
     def publish(version):
         path = f"/article-versions/{version}"
@@ -326,7 +330,10 @@ def test_knowledge_index_retries_and_only_keeps_public_versions(monkeypatch):
             assert conn.execute(text("""UPDATE knowledge_index_jobs SET ready_at='2000-01-01'
                 WHERE version_id=:id"""), {"id": version}).rowcount == 1
 
-    monkeypatch.setattr(article_index, "embed_texts", embed)
+    monkeypatch.setattr(embeddings, "request_model", timeout)
+    with pytest.raises(HTTPException) as timeout_error:
+        embeddings.embed_texts("local-test-key", 1, ["体验样例"])
+    assert timeout_error.value.status_code == 504
     publish(version_id)
     with Session(engine) as db:
         assert article_index.build_index(db, "local-test-key", 1) == 0
@@ -335,7 +342,7 @@ def test_knowledge_index_retries_and_only_keeps_public_versions(monkeypatch):
         assert attempt == 1 and lease is None
         db.execute(text("UPDATE knowledge_index_jobs SET ready_at='2000-01-01' WHERE version_id=:id"), {"id":version_id})
         db.commit()
-        fail = False
+        monkeypatch.setattr(article_index, "embed_texts", embed)
         assert article_index.build_index(db, "local-test-key", 1) == 1
         if db.execute(text("SELECT EXISTS(SELECT 1 FROM pg_available_extensions WHERE name='vector')")).scalar_one():
             db.execute(text("CREATE EXTENSION IF NOT EXISTS vector"))
@@ -364,6 +371,41 @@ def test_knowledge_index_retries_and_only_keeps_public_versions(monkeypatch):
             EXISTS(SELECT 1 FROM knowledge_chunks WHERE version_id=:id),
             EXISTS(SELECT 1 FROM knowledge_index_jobs WHERE version_id=:id)
         """), {"id":changed["id"]}).one() == (False, False)
+
+
+def test_index_service_uses_configured_batches(monkeypatch, capsys):
+    from app import article_index
+
+    command = ["--recruitment-batches", "2", "--limit", "3"]
+    monkeypatch.delenv("DASHSCOPE_API_KEY", raising=False)
+    with pytest.raises(SystemExit) as missing:
+        article_index.main(command)
+    assert missing.value.code == 2 and "DASHSCOPE_API_KEY" in capsys.readouterr().err
+
+    monkeypatch.setenv("DASHSCOPE_API_KEY", "local-test-key")
+    monkeypatch.setattr(article_index, "vector_installed", lambda db: False)
+    with pytest.raises(SystemExit) as missing:
+        article_index.main(command)
+    assert missing.value.code == 2 and "pgvector" in capsys.readouterr().err
+
+    monkeypatch.setattr(article_index, "vector_installed", lambda db: True)
+    calls = []
+
+    def roles(db, key, batches):
+        assert key == "local-test-key"
+        calls.append(("roles", batches))
+        return 15
+
+    def articles(db, key, limit):
+        assert key == "local-test-key"
+        calls.append(("articles", limit))
+        return 3
+
+    monkeypatch.setattr(article_index, "build_role_index", roles)
+    monkeypatch.setattr(article_index, "build_index", articles)
+    article_index.main(command)
+    assert calls == [("roles", 2), ("articles", 3)]
+    assert capsys.readouterr().out.splitlines() == ["Indexed recruitment roles: 15", "Indexed article versions: 3"]
 
 
 def test_admin_project_takedown_and_signup_code():
