@@ -15,6 +15,7 @@ from .model_gateway import model_key, redact
 from .projects import Description, Form
 from .recruitment import RecruitmentError
 from .task_drafts import DraftRequest, MAX_MEMBERS, propose_tasks
+from .task_risks import choose_actions, risk_snapshot
 from .team_access import team_access
 
 router = APIRouter()
@@ -158,9 +159,31 @@ def list_tasks(project_id: int, user=Depends(identity), db: Session = Depends(db
     project, _ = team_access(db, project_id, user["id"])
     tasks = db.execute(text(TASK_SELECT + " WHERE t.project_id=:p ORDER BY t.id"), {"p":project_id}).mappings()
     result = {"items": [dict(task) for task in tasks]}
-    if project.owner_id == user["id"] and project.ends_at > datetime.now(timezone.utc) and model_key():
-        result["model_available"] = True
+    if project.owner_id == user["id"] and model_key():
+        result["risk_explanation_available"] = True
+        if project.ends_at > datetime.now(timezone.utc):
+            result["model_available"] = True
     return result
+
+
+@router.post("/tasks/{task_id}/risk-explanation")
+def explain_task_risk(task_id: int, user=Depends(identity), db: Session = Depends(db_session)):
+    _, _, task = task_access(db, task_id, user["id"], owner=True)
+    if task["status"] == "completed" or not (task["overdue"] or task["unfinished_prerequisite_ids"]):
+        raise RecruitmentError(409, "TASK_RISK_CHANGED", "任务状态已更新，请查看最新看板")
+    key = model_key()
+    if not key:
+        raise RecruitmentError(503, "TASK_MODEL_DISABLED", "AI 解读暂不可用，可继续查看进度提醒")
+    snapshot = risk_snapshot(db, task)
+    db.rollback()
+
+    recommendations = choose_actions(key, user["id"], snapshot)
+    _, _, current = task_access(db, task_id, user["id"], owner=True)
+    if risk_snapshot(db, current) != snapshot:
+        raise RecruitmentError(409, "TASK_RISK_CHANGED", "任务状态已更新，请查看最新看板")
+    if not recommendations:
+        raise RecruitmentError(502, "TASK_RISK_MODEL_UNAVAILABLE", "暂时无法生成解读，可继续查看进度提醒")
+    return {"task_id": task_id, "version": current["version"], "recommendations": recommendations}
 
 
 @router.post("/projects/{project_id}/tasks/suggest")

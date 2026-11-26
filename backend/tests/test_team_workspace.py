@@ -3,7 +3,7 @@ from io import BytesIO
 import json
 from uuid import uuid4
 
-from app import model_gateway
+from app import model_gateway, task_risks
 from test_w2 import account
 from test_w3 import invite, profile, project, request, submit
 
@@ -118,6 +118,69 @@ def test_ai_task_drafts_recheck_members_and_require_confirmation(monkeypatch):
                         dict(b, assignee_membership_id=owner_member, deadline=due)]
     saved = request(owner, "POST", board + "/batch", 201, json=payload)
     assert request(owner, "GET", board)["items"][1]["prerequisite_ids"] == saved["task_ids"][:1]
+
+
+def test_ai_task_risk_uses_current_task_evidence_and_never_writes(monkeypatch):
+    monkeypatch.delenv("TONGYAN_TEST_LIVE_HTTP", raising=False)
+    monkeypatch.delenv("DASHSCOPE_API_KEY", raising=False)
+    owner, student, outsider = account(), account(), account()
+    project_id, role_id = project(owner)
+    member = join(owner, student, project_id, role_id)
+    board = f"/projects/{project_id}/tasks"
+    first = request(owner, "POST", board, 201, json=task_input(member))
+    past = (datetime.now(timezone.utc) - timedelta(days=1)).isoformat()
+    task = request(owner, "POST", board, 201, json=task_input(
+        member, title="内部任务 test@example.invalid", deadline=past, prerequisite_ids=[first["id"]]))
+    path = f"/tasks/{task['id']}/risk-explanation"
+    dependency = f"/tasks/{first['id']}"
+    request(student, "POST", dependency + "/start", json={"version": 1})
+    request(student, "POST", dependency + "/submit", json={"version": 2, "output_url": "https://example.invalid/private"})
+    assert request(owner, "POST", path, 503)["code"] == "TASK_MODEL_DISABLED"
+    assert "risk_explanation_available" not in request(owner, "GET", board)
+    monkeypatch.setenv("DASHSCOPE_API_KEY", "local-test-key")
+    assert request(owner, "GET", board)["risk_explanation_available"]
+    assert "risk_explanation_available" not in request(student, "GET", board)
+    calls = 0
+
+    def choose(key, user_id, prompt, context, max_tokens):
+        nonlocal calls
+        calls += 1
+        assert context["overdue"] and context["unfinished_count"] == 1
+        assert set(context["options"]) == {"T0", "T1"}
+        assert context["options"]["T0"]["status"] == "todo"
+        assert context["options"]["T1"]["actions"] == ["review_prerequisite"]
+        assert "private" not in json.dumps(context) and "example.invalid" not in json.dumps(context)
+        assert all(set(item) == {"status", "deadline", "actions"} for item in context["options"].values())
+        if calls == 2:
+            return {"recommendations": [{"ref": "T8", "action": "review_prerequisite"}]}
+        if calls == 3:
+            return {"recommendations": [{"ref": "T1", "action": "split_deliverable"}]}
+        if calls == 4:
+            return {}
+        if calls == 5:
+            request(owner, "POST", dependency + "/review",
+                    json={"version": 3, "decision": "approve", "note": "结果已核对"})
+        return {"recommendations": [{"ref": "T1", "action": "review_prerequisite"},
+                                    {"ref": "T0", "action": "confirm_progress"}]}
+
+    monkeypatch.setattr(task_risks, "structured_chat", choose)
+    request(student, "POST", path, 403)
+    request(outsider, "POST", path, 404)
+    request(owner, "POST", path, 403, headers={"x-csrf-token": ""})
+    assert calls == 0
+    before = request(owner, "GET", board)
+    assert request(owner, "POST", path) == {
+        "task_id": task["id"], "version": task["version"],
+        "recommendations": [{"task_id": first["id"], "action": "review_prerequisite"},
+                            {"task_id": task["id"], "action": "confirm_progress"}],
+    }
+    for _ in range(3):
+        assert request(owner, "POST", path, 502)["code"] == "TASK_RISK_MODEL_UNAVAILABLE"
+    assert request(owner, "GET", board) == before
+    assert [item["action"] for item in request(owner, "GET", f"/tasks/{task['id']}/history")["items"]] == ["created"]
+    assert request(owner, "POST", path, 409)["code"] == "TASK_RISK_CHANGED"
+    assert request(owner, "POST", dependency + "/risk-explanation", 409)["code"] == "TASK_RISK_CHANGED"
+    assert calls == 5
 
 
 def test_contact_is_private_unless_shared_with_current_teammates():
