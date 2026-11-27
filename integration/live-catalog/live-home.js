@@ -10,7 +10,7 @@ const coverImages = {
 }
 const icon = (name) => `<span data-icon="${name}" aria-hidden="true"></span>`
 let favorites = new Set()
-let activeFavorite = null
+const pendingFavorites = new Set()
 let toastTimer
 let projectGroups = []
 const homeDay = Math.floor((Date.now() + 8 * 3600000) / 86400000)
@@ -18,10 +18,17 @@ const requestedBatch = Number(new URLSearchParams(location.search).get('batch'))
 let batch = Number.isInteger(requestedBatch) && requestedBatch >= 0 && requestedBatch <= 100000 ? requestedBatch : 0
 
 function favoriteButton(project) {
-  const saved = favorites.has(project.id)
-  const action = saved ? t('取消收藏', 'Remove saved project') : t('收藏', 'Save project')
-  return `<button class="bookmark" type="button" data-home-favorite="${project.id}" aria-pressed="${saved}"
-    aria-label="${action} · ${escape(project.title)}" ${activeFavorite === project.id ? 'disabled' : ''}>${icon('bookmark')}</button>`
+  return `<button class="bookmark" type="button" data-home-favorite="${project.id}"
+    aria-pressed="${favorites.has(project.id)}" aria-disabled="${pendingFavorites.has(project.id)}"
+    aria-label="${t('收藏项目', 'Save project')} · ${escape(project.title)}">${icon('bookmark')}</button>`
+}
+
+function syncFavoriteButtons() {
+  for (const button of document.querySelectorAll('[data-home-favorite]')) {
+    const id = Number(button.dataset.homeFavorite)
+    button.setAttribute('aria-pressed', String(favorites.has(id)))
+    button.setAttribute('aria-disabled', String(pendingFavorites.has(id)))
+  }
 }
 
 function projectCard(project) {
@@ -321,18 +328,14 @@ const accountReady = (async () => {
   if (!await api.auth.restoreSession()) return false
   const { items } = await api.favorites.list()
   favorites = new Set(items.map((item) => item.project_id))
-  const projects = sections.projects.items
-  if (projects) render('projects')
+  syncFavoriteButtons()
   return true
 })().catch((error) => isUnauthorized(error) ? false : null)
 
 async function toggleFavorite(id) {
-  if (activeFavorite !== null) return
-  activeFavorite = id
-  const selector = `[data-home-favorite="${id}"]`
-  const initialButton = document.querySelector(selector)
-  if (initialButton) initialButton.disabled = true
-  let changed = false
+  if (pendingFavorites.has(id)) return
+  pendingFavorites.add(id)
+  syncFavoriteButtons()
   try {
     const signedIn = await accountReady
     if (signedIn === null) throw new Error('Could not read favorites')
@@ -346,21 +349,12 @@ async function toggleFavorite(id) {
       favorites.add(id)
       notify(t('已收藏，可在工作台查看。', 'Saved. You can find it in your workspace.'))
     }
-    changed = true
   } catch (error) {
     if (isUnauthorized(error)) goToSignIn()
     else notify(t('暂时无法更新收藏，请刷新后重试。', 'Could not update saved projects. Reload and try again.'))
   } finally {
-    activeFavorite = null
-    const current = document.querySelector(selector)
-    const project = sections.projects.items?.find((item) => item.id === id)
-    if (current && project && changed) {
-      const focused = document.activeElement === current
-      const title = current.parentElement
-      current.outerHTML = favoriteButton(project)
-      document.dispatchEvent(new CustomEvent('tongyan:home-render', { detail: title }))
-      if (focused) title.querySelector(selector)?.focus({ preventScroll: true })
-    } else if (current) current.disabled = false
+    pendingFavorites.delete(id)
+    syncFavoriteButtons()
   }
 }
 
