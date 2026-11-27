@@ -186,8 +186,15 @@ fi
 # The same recovery database must be reusable after the failed transaction.
 "${restore[@]}" --expected-schema "$schema"
 runuser -u nobody --preserve-environment -- "$py" ../scripts/check_restore.py "$PGDATABASE" "$restored"
-export PGDATABASE="$restored"
 export DATABASE_URL="postgresql+psycopg:///$restored?host=$PGHOST"
+recovered_backup=$(runuser -u nobody --preserve-environment -- "$py" ../deploy/backup.py \
+    "$scratch/backup" --use-database-url)
+recovered_contents=$(runuser -u nobody --preserve-environment -- pg_restore --list "$recovered_backup")
+if ! grep -Eq "^;[[:space:]]*dbname: $restored$" <<< "$recovered_contents"; then
+    printf 'Backup did not follow the API to the recovery database.\n' >&2
+    exit 1
+fi
+export PGDATABASE="$restored"
 # Keep the rehearsal signing key to verify that recovery alone invalidates the old session.
 export APP_ORIGIN=https://127.0.0.1:18443
 start_api api-https

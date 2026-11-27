@@ -6,8 +6,9 @@ After=postgresql.service
 Type=oneshot
 User=tongyan-pilot
 Group=tongyan-pilot
-Environment=PGDATABASE=tongyan_pilot
-ExecStart=/usr/bin/python3 /opt/tongyan-pilot/current/deploy/backup.py /var/backups/tongyan-pilot --keep 7
+EnvironmentFile=/etc/tongyan-pilot/api.env
+UnsetEnvironment=JWT_SECRET DASHSCOPE_API_KEY TONGYAN_REUSABLE_INVITE_SHA256
+ExecStart=/opt/tongyan-pilot/current/backend/.venv/bin/python /opt/tongyan-pilot/ops/backup.py /var/backups/tongyan-pilot --keep 7 --use-database-url
 NoNewPrivileges=yes
 ProtectSystem=strict
 ProtectHome=yes
