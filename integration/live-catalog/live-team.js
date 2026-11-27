@@ -253,7 +253,9 @@ async function updateTeam(action, data) {
       team = null
       project = null
     }
-    if (error.code === 'VERSION_CONFLICT' || error.code === 'TASK_RISK_CHANGED') {
+    if (error.code === 'TASK_BATCH_UNCONFIRMED') {
+      notice = null
+    } else if (error.code === 'VERSION_CONFLICT' || error.code === 'TASK_RISK_CHANGED') {
       try {
         await collaboration.load()
         notice = explaining ? { text: t('任务状态已更新，请查看进度提醒。', 'Task status changed. Check the latest task risks.') }
@@ -272,7 +274,7 @@ async function updateTeam(action, data) {
   } finally {
     saving = false
     draw()
-    const focus = notice ? root.querySelector('[data-feedback]') : root.querySelector('[data-task-risk-result]')
+    const focus = notice ? root.querySelector('[data-feedback]') : root.querySelector('[data-batch-recovery], [data-task-risk-result]')
     focus?.focus()
   }
 }

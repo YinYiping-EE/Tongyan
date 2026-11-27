@@ -1,4 +1,5 @@
 import { api, beijingDate, escape, pageLink, readId, reportLink, t } from './live-ui.js'
+import { TongyanApiError } from './catalog-client.js'
 
 const taskStates = {
   todo: ['待办', 'To do'],
@@ -33,6 +34,11 @@ const starterTasks = [
   ['复核并归档成果', 'Review and archive the result'],
 ]
 
+const batchValidationErrors = new Set([
+  'HTTP_422', 'DUPLICATE_TASK_DRAFT', 'INVALID_DRAFT_PREREQUISITE', 'INVALID_PREREQUISITE',
+  'TASK_CYCLE', 'TASK_AFTER_PROJECT_END', 'INVALID_ASSIGNEE',
+])
+
 const chinaMinute = (date) => date ? new Date(Date.parse(date) + 8 * 3600000).toISOString().slice(0, 16) : ''
 
 function form(label, action, fields, saving, version, canSubmit = true) {
@@ -65,7 +71,8 @@ export function createCollaboration(projectId, view, params) {
   let tasksById = new Map()
   let resources = []
   let history = []
-  let batchRequestId
+  let pendingBatch = null
+  let batchStorageKey
   let aiAvailable = false
   let aiDrafts
   let riskExplanationAvailable = false
@@ -76,6 +83,14 @@ export function createCollaboration(projectId, view, params) {
 
   async function load() {
     if (view === 'tasks') {
+      const username = api.auth.account()?.username
+      if (username && !batchStorageKey) {
+        batchStorageKey = JSON.stringify(['tongyan-task-batch', location.pathname, username, projectId])
+        try {
+          const saved = JSON.parse(sessionStorage.getItem(batchStorageKey))
+          if (typeof saved?.id === 'string' && Array.isArray(saved.tasks) && saved.tasks.length) pendingBatch = saved
+        } catch { /* Pending requests can still be retried without leaving the page. */ }
+      }
       const board = await listTasks()
       tasks = board.items
       aiAvailable = Boolean(board.model_available)
@@ -85,6 +100,15 @@ export function createCollaboration(projectId, view, params) {
       riskExplanation = null
     }
     if (view === 'resources') resources = (await api.resources.list(projectId)).items
+  }
+
+  function storeBatch(batch) {
+    pendingBatch = batch
+    if (!batchStorageKey) return
+    try {
+      if (batch) sessionStorage.setItem(batchStorageKey, JSON.stringify(batch))
+      else sessionStorage.removeItem(batchStorageKey)
+    } catch { /* Keep the in-memory request if storage is unavailable. */ }
   }
 
   function saveDraft(root) {
@@ -172,8 +196,9 @@ export function createCollaboration(projectId, view, params) {
 
   function board(owner, saving) {
     return `<div class="work-shortcuts">${owner ? link(t('新建任务', 'New task'), { task: 'new' }, 'primary-button')
-      + link(t('批量新建', 'Create tasks in bulk'), { task: 'batch' })
-      + (aiAvailable ? link(t('AI 任务草稿', 'AI task drafts'), { task: 'ai' }) : '') : ''}</div>
+      + (pendingBatch ? link(t('核对上次批量保存', 'Review last batch'), { task: 'batch' })
+        : link(t('批量新建', 'Create tasks in bulk'), { task: 'batch' })
+          + (aiAvailable ? link(t('AI 任务草稿', 'AI task drafts'), { task: 'ai' }) : '')) : ''}</div>
       ${taskRisks(owner, saving)}
       <div class="task-board" style="grid-template-columns:repeat(auto-fit,minmax(min(100%, 13rem),1fr))">
         ${Object.entries(taskStates).map(([state, label]) => {
@@ -188,7 +213,28 @@ export function createCollaboration(projectId, view, params) {
       </div>`
   }
 
+  function batchRecovery(team, saving) {
+    const items = pendingBatch.tasks.map((task) => {
+      const member = team.members.find(({ id }) => id === task.assignee_membership_id)
+      return `<li><strong>${escape(task.title)}</strong>
+        <p class="work-note">${escape(member?.display_name ?? t('责任人已离队', 'Assignee no longer on team'))}
+          · ${beijingDate(task.deadline)}</p></li>`
+    }).join('')
+    return `<section class="work-panel" tabindex="-1" aria-labelledby="batch-recovery-title" data-batch-recovery>
+      <h2 id="batch-recovery-title">${t('核对上次批量保存', 'Review last batch')}</h2>
+      <p class="work-note">${t('暂时无法确认这批任务是否已保存。重试会沿用原批次，已保存的任务不会重复创建。',
+        'The save result is unknown. Retrying uses the original batch and will not duplicate tasks already saved.')}</p>
+      <ul>${items}</ul>
+      <form data-collab="retry-batch" method="post" class="work-shortcuts">
+        <button class="primary-button" type="submit" ${saving ? 'disabled' : ''}>
+          ${saving ? t('正在核对…', 'Checking…') : t('重试原批次', 'Retry original batch')}</button>
+        ${link(t('返回看板', 'Back to task board'))}
+      </form>
+    </section>`
+  }
+
   function taskBatch(team, saving) {
+    if (pendingBatch) return batchRecovery(team, saving)
     const stored = draft.get('batch')
     const draftLabel = (id) => t(`草稿 ${id}`, `Draft ${id}`)
     const suggestions = aiDrafts ?? starterTasks.map((label, index) => ({ draft_id: index + 1, title: t(...label) }))
@@ -227,7 +273,7 @@ export function createCollaboration(projectId, view, params) {
   }
 
   function taskPlanning(team, saving) {
-    if (aiDrafts) return taskBatch(team, saving)
+    if (aiDrafts || pendingBatch) return taskBatch(team, saving)
     return `<section class="work-panel">
       <h2>${t('AI 任务草稿', 'AI task drafts')}</h2>
       ${aiAvailable ? form(t('生成任务草稿', 'Generate drafts'), 'suggest-tasks', `<label class="field wide">
@@ -342,17 +388,51 @@ export function createCollaboration(projectId, view, params) {
       aiDrafts = (await api.tasks.suggest(projectId, value('stage_goal'), AbortSignal.timeout(10000))).items
       draft.delete('batch')
       return null
-    } else if (action === 'batch') {
-      const selected = data.getAll('included').map(Number)
-      if (!selected.length) throw new Error(t('请至少选择一项任务。', 'Select at least one task.'))
-      const payload = selected.map((id) => ({
-        draft_id: id,
-        title: value(`title-${id}`), deliverable: value(`deliverable-${id}`), criteria: value(`criteria-${id}`),
-        deadline: value(`deadline-${id}`) + ':00+08:00', assignee_membership_id: Number(data.get(`assignee-${id}`)),
-        draft_prerequisites: data.getAll(`depends-${id}`).map(Number),
-      }))
-      batchRequestId ??= crypto.randomUUID()
-      await api.tasks.createBatch(projectId, batchRequestId, payload)
+    } else if (action === 'batch' || action === 'retry-batch') {
+      if (!pendingBatch) {
+        const selected = data.getAll('included').map(Number)
+        if (!selected.length) throw new Error(t('请至少选择一项任务。', 'Select at least one task.'))
+        const tasks = selected.map((id) => ({
+          draft_id: id,
+          title: value(`title-${id}`), deliverable: value(`deliverable-${id}`), criteria: value(`criteria-${id}`),
+          deadline: value(`deadline-${id}`) + ':00+08:00', assignee_membership_id: Number(data.get(`assignee-${id}`)),
+          draft_prerequisites: data.getAll(`depends-${id}`).map(Number),
+        }))
+        storeBatch({ id: crypto.randomUUID(), tasks })
+      }
+      const batch = pendingBatch
+      try {
+        const receipt = await api.tasks.createBatch(projectId, batch.id, batch.tasks)
+        if (!Array.isArray(receipt?.task_ids) || receipt.task_ids.length !== batch.tasks.length ||
+            !receipt.task_ids.every((id) => Number.isSafeInteger(id) && id > 0)) {
+          throw new Error('Invalid task batch receipt')
+        }
+      } catch (error) {
+        if (error instanceof TongyanApiError && error.code === 'TASK_BATCH_ALREADY_SAVED') {
+          storeBatch(null)
+          return {}
+        }
+        // Validation errors confirm that this payload was rejected. Timeouts and gateway errors do not.
+        if (error instanceof TongyanApiError && error.requestId &&
+            batchValidationErrors.has(error.code)) {
+          if (!draft.has('batch')) {
+            aiDrafts = batch.tasks
+            const values = new URLSearchParams()
+            for (const task of batch.tasks) {
+              values.append('included', String(task.draft_id))
+              for (const prerequisite of task.draft_prerequisites) {
+                values.append(`depends-${task.draft_id}`, String(prerequisite))
+              }
+            }
+            draft.set('batch', values)
+          }
+          storeBatch(null)
+          throw error
+        }
+        if (error.status === 401 || ['OWNER_REQUIRED', 'TEAM_NOT_FOUND'].includes(error.code)) throw error
+        throw new TongyanApiError(503, 'TASK_BATCH_UNCONFIRMED', 'Task batch receipt unavailable', null)
+      }
+      storeBatch(null)
       return {}
     } else if (action === 'task') {
       const previous = tasksById.get(taskId)
