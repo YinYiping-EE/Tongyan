@@ -38,8 +38,13 @@ def check_site(client):
         response = client.get(f"{SITE}/{name}")
         assert response.status_code == 200 and "javascript" in response.headers["content-type"], name
     assert client.get(SITE+"/missing-script.js").status_code == 404
-    missing_api = client.get(API+"/missing-endpoint")
-    assert missing_api.status_code == 404 and "application/json" in missing_api.headers["content-type"]
+
+
+def check_shared_routes(client):
+    for path in SHARED_ROUTES:
+        response = client.get(path)
+        if response.status_code != 200:
+            raise RuntimeError(f"{path}: shared route returned {response.status_code}")
 
 
 def call(client, method, path, status=200, **options):
@@ -74,11 +79,10 @@ def check_release_files(client, archive):
 def check_deployment(options, expected_schema=None, site_archive=None, check_shared=False):
     with httpx.Client(**options) as client:
         if check_shared:
-            for path in SHARED_ROUTES:
-                response = client.get(path)
-                if response.status_code != 200:
-                    raise RuntimeError(f"{path}: shared route returned {response.status_code}")
+            check_shared_routes(client)
         check_site(client)
+        missing_api = call(client, "GET", "/missing-endpoint", 404)
+        assert "application/json" in missing_api.headers["content-type"]
         signup_page = client.get(SITE+"/workspace.html", params={"mode": "register"})
         if signup_page.status_code != 200 or "www-authenticate" in signup_page.headers:
             raise RuntimeError("The registration page is not available without a browser login.")
@@ -97,6 +101,23 @@ def check_deployment(options, expected_schema=None, site_archive=None, check_sha
                 raise RuntimeError(f"{path}: expected the application to reject an anonymous session.")
         count = check_release_files(client, site_archive) if site_archive else None
     return health["schema"], count
+
+
+def check_maintenance(options, site_archive, check_shared):
+    with httpx.Client(**options) as client:
+        if check_shared:
+            check_shared_routes(client)
+        check_site(client)
+        # POST to an unregistered endpoint to check the gate without attempting a business mutation.
+        for method, path in (("GET", "/health"), ("POST", "/missing-endpoint")):
+            response = call(client, method, path, 503)
+            payload = response.json()
+            if (not isinstance(payload, dict) or payload.get("code") != "PILOT_MAINTENANCE"
+                    or not response.headers.get("retry-after", "").isdigit()
+                    or "no-store" not in response.headers.get("cache-control", "")
+                    or "application/json" not in response.headers.get("content-type", "")):
+                raise RuntimeError(f"{method} {path}: incomplete maintenance response")
+        return check_release_files(client, site_archive) if site_archive else None
 
 
 def signup(client, code, name):
@@ -173,7 +194,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("origin",help="HTTPS origin for the pilot")
     parser.add_argument("--ca",help="Optional CA certificate file for a local TLS rehearsal")
-    parser.add_argument("--read-only", action="store_true", help="Use only GET requests and skip the two-account test")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--read-only", action="store_true", help="Use only GET requests and skip the two-account test")
+    mode.add_argument("--maintenance", action="store_true", help="Check that the API is paused while static pages remain usable")
     parser.add_argument("--expected-schema", help="Expected Alembic migration at the HTTPS endpoint")
     parser.add_argument("--site-archive", type=Path, help="Compare served files to this trusted live-catalog archive")
     parser.add_argument("--check-shared-routes", action="store_true", help="Also check the shared host's existing public routes")
@@ -184,13 +207,21 @@ def main():
             or address.username is not None or address.password is not None):
         parser.error("Provide an HTTPS origin without a path.")
     ca = ssl.create_default_context(cafile=args.ca) if args.ca else True
-    variables = [] if args.read_only else ["TONGYAN_SMOKE_OWNER_CODE", "TONGYAN_SMOKE_STUDENT_CODE"]
+    if args.maintenance and args.expected_schema:
+        parser.error("Verify the database schema at the loopback API while public maintenance is active.")
+    variables = [] if args.read_only or args.maintenance else ["TONGYAN_SMOKE_OWNER_CODE", "TONGYAN_SMOKE_STUDENT_CODE"]
     missing = [name for name in variables if not os.environ.get(name)]
     if missing:
         parser.error("Missing environment variables: " + ", ".join(missing))
     options = {"base_url":origin,"verify":ca,"trust_env":False,"timeout":10,
                "headers":{"Origin":origin}}
     try:
+        if args.maintenance:
+            count = check_maintenance(options, args.site_archive, args.check_shared_routes)
+            assets = f", {count} release file digests" if count is not None else ""
+            shared = ", existing public routes" if args.check_shared_routes else ""
+            print(f"PASS: pilot API maintenance, static pages available{assets}{shared}")
+            return
         schema, count = check_deployment(options, args.expected_schema, args.site_archive, args.check_shared_routes)
         assets = f", {count} release file digests" if count is not None else ""
         shared = ", existing public routes" if args.check_shared_routes else ""

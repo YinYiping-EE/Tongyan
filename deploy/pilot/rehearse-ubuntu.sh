@@ -219,6 +219,7 @@ openssl "${tls_args[@]}" 2>"$scratch/logs/tls.log"
 chmod 0600 "$scratch/proxy/test-key.pem"
 
 route_edits=(-e "s#/opt/websites/tongyan-pilot/current/public#$scratch/site/public#"
+             -e "s#/opt/tongyan-pilot/\.maintenance#$scratch/proxy/maintenance#"
              -e 's#127.0.0.1:8014#127.0.0.1:18114#')
 sed "${route_edits[@]}" ../deploy/pilot/nginx-api.conf >"$scratch/proxy/route.conf"
 
@@ -254,5 +255,8 @@ nginx_pid=$!
 export TONGYAN_SMOKE_OWNER_CODE TONGYAN_SMOKE_STUDENT_CODE
 TONGYAN_SMOKE_OWNER_CODE=$(runuser -u nobody --preserve-environment -- "$py" -m app.invites)
 TONGYAN_SMOKE_STUDENT_CODE=$(runuser -u nobody --preserve-environment -- "$py" -m app.invites)
+touch "$scratch/proxy/maintenance"
+"$py" ../scripts/check_pilot_proxy.py "$APP_ORIGIN" --ca "$scratch/proxy/test-cert.pem" --maintenance
+rm -- "$scratch/proxy/maintenance"
 "$py" ../scripts/check_pilot_proxy.py "$APP_ORIGIN" --ca "$scratch/proxy/test-cert.pem"
 printf 'Recovery to verified HTTPS flow: %s seconds\n' "$((SECONDS-recovery_started))"
