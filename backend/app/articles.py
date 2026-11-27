@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 
 from .accounts import identity
 from .db import db_session, row
+from .model_gateway import redact
 from .moderation_access import admin_identity, log_moderation
 from .projects import Description, Form, Short
 from .recruitment import RecruitmentError
@@ -72,7 +73,9 @@ def search_patterns(question: str) -> tuple[list[str], str]:
     return patterns, focus
 
 
-def relevant_excerpt(body: str, patterns: list[str]) -> str:
+def relevant_excerpt(body: str, patterns: list[str], *, for_model=False) -> str:
+    if for_model:
+        body = redact(body)
     paragraphs = [" ".join(paragraph.split()) for paragraph in body.splitlines() if paragraph.strip()]
     matchers = [re.compile(pattern, re.IGNORECASE) for pattern in patterns]
     paragraph = max(paragraphs, key=lambda value: sum(bool(pattern.search(value)) for pattern in matchers), default="")
@@ -106,7 +109,7 @@ def search(data: ExperienceQuestion, db: Session = Depends(db_session)):
     return {"items": search_published_excerpts(db, data.question)}
 
 
-def search_published_excerpts(db: Session, question: str):
+def search_published_excerpts(db: Session, question: str, *, for_model=False):
     patterns, focus = search_patterns(question)
     if not patterns:
         return []
@@ -124,7 +127,7 @@ def search_published_excerpts(db: Session, question: str):
     results = []
     for article in articles:
         result = dict(article)
-        result["excerpt"] = relevant_excerpt(result.pop("body"), patterns)
+        result["excerpt"] = relevant_excerpt(result.pop("body"), patterns, for_model=for_model)
         results.append(result)
     return results
 

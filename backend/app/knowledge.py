@@ -83,9 +83,9 @@ class AnswerContext:
     key: str = field(repr=False)
 
 
-def article_results(db, question, article_id):
+def article_results(db, question, article_id, *, for_model=False):
     if article_id is None:
-        items = search_published_excerpts(db, question)
+        items = search_published_excerpts(db, question, for_model=for_model)
         result = {"kind": "articles", "items": items}
     else:
         article = row(db, f"""SELECT {PUBLIC_FIELDS},v.body {PUBLIC_SOURCE}
@@ -94,7 +94,7 @@ def article_results(db, question, article_id):
             return {"kind": "unavailable", "article_context_unavailable": True}
         item = dict(article)
         patterns, _ = search_patterns(question)
-        item["excerpt"] = relevant_excerpt(item.pop("body"), patterns)
+        item["excerpt"] = relevant_excerpt(item.pop("body"), patterns, for_model=for_model)
         items = [item]
         result = {"kind": "articles", "items": items,
                   "article_context": {"id": item["id"], "title": item["title"], "revision": item["revision"]}}
@@ -112,8 +112,12 @@ def mentioned_roles(project, question, quoted_name=None):
 
 @router.post("/knowledge/search")
 def search(data: KnowledgeQuestion, db: Session = Depends(db_session)):
+    return resolve_question(data, db)
+
+
+def resolve_question(data: KnowledgeQuestion, db: Session, *, for_model=False):
     if data.context_article_id is not None and data.project_id is None:
-        return article_results(db, data.question, data.context_article_id)
+        return article_results(db, data.question, data.context_article_id, for_model=for_model)
     match = QUOTED_NAME.search(data.question)
     name = next((group.strip() for group in match.groups() if group), "") if match else data.question
     projects = public_recruitment_facts(db, data.question, name, data.project_id)
@@ -144,7 +148,7 @@ def search(data: KnowledgeQuestion, db: Session = Depends(db_session)):
         return {"kind": "projects", "items": [{"id": p["id"], "title": p["title"]} for p in projects]}
     if data.project_id is not None or follow_up or recruitment:
         return {"kind": "unavailable"}
-    return article_results(db, data.question, None)
+    return article_results(db, data.question, None, for_model=for_model)
 
 
 def answer_model_run():
@@ -160,7 +164,7 @@ def answer(data: ArticleQuestion, request: Request, user=Depends(identity), db: 
            run: ModelRun = Depends(answer_model_run)):
     streaming = "text/event-stream" in request.headers.get("accept", "")
     key = model_key()
-    result = search(KnowledgeQuestion(**data.model_dump()), db) if key else None
+    result = resolve_question(KnowledgeQuestion(**data.model_dump()), db, for_model=True) if key else None
     articles = result is not None and result["kind"] == "articles"
     sources = result["items"] if articles else []
     indexed = articles and indexed_content_available(db, data.context_article_id)

@@ -17,7 +17,18 @@ RECENT_RUNS: deque[tuple[float, int]] = deque()
 MODEL_TIMEOUT = 30
 CHAT_MODEL = "qwen3.7-flash"
 REDACTION = "[…]"
-CONTACT = re.compile(r"https?://\S+|[\w.+-]+@[\w.-]+\.[a-z]{2,}|(?<!\d)\d{8,}(?!\d)", re.I)
+PHONE_SEPARATOR = r"[\t \u00a0\u202f\u3000\-–—－]"
+CONTACT = re.compile(rf"""
+    https?://\S+
+    | (?<![\w.．+＋-])[\w.．+＋-]+[@＠][\w.．-]+[.．][a-zａ-ｚ]{{2,}}
+    | (?<!\d)(?:(?:[+＋]|[0０]{{2}})?[8８][6６]{PHONE_SEPARATOR}*)?
+        [1１][3-9３-９]\d{PHONE_SEPARATOR}*\d{{4}}{PHONE_SEPARATOR}*\d{{4}}(?!\d)
+    | (?<!\d)(?:[（(][0０]\d{{2,3}}[）)]|[0０]\d{{2,3}}{PHONE_SEPARATOR}+)
+        {PHONE_SEPARATOR}*\d{{3,4}}{PHONE_SEPARATOR}*\d{{4}}(?!\d)
+    | (?<![a-z])(?:微信(?:号)?|wechat(?:[ \t]+id)?|qq(?:号)?)
+        [ \t\u3000]*[:：=][ \t\u3000]*[a-zａ-ｚ0-9０-９][a-zａ-ｚ0-9０-９_.-]{{3,31}}
+    | (?<!\d)\d{{8,}}(?!\d)
+""", re.IGNORECASE | re.VERBOSE)
 
 
 def model_key() -> str:

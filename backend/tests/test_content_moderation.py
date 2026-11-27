@@ -168,9 +168,13 @@ def test_knowledge_model_uses_verified_public_excerpts(monkeypatch):
     admin, author = administrator(), account()
     quote = "显微图像需要先复核边缘标注与样本编号。"
     email = "example@tests.invalid"
-    question = "显微图像边缘标注怎么复核？" + email
+    mobile = "+86 138-0013-8000"
+    question = f"显微图像边缘标注怎么复核？{email} {mobile}"
+    prefix = f"{quote} 联系方式 {email}，微信号：sample_contact。"
+    # The public excerpt ends within this phone number. Model text must redact before slicing.
+    body = prefix.ljust(202, "核") + "＋８６　１３８－００１３－８０００。" + "补充复核记录。" * 10
     article = dict(article_input("显微图像边缘标注复核流程"),
-                   body=(quote + " 联系方式 " + email + "。") * 5)
+                   body=body)
     draft = request(author, "POST", "/articles", 201, json=article)
     version = f"/article-versions/{draft['id']}"
     request(author, "POST", version + "/submit")
@@ -220,7 +224,9 @@ def test_knowledge_model_uses_verified_public_excerpts(monkeypatch):
     assert calls[0]["response_format"] == {"type": "json_object"}
     context = json.loads(calls[0]["messages"][1]["content"])
     assert context["question"] == "显微图像边缘标注怎么复核?"
-    assert quote in context["excerpts"]["S1"] and email not in json.dumps(context)
+    excerpt = context["excerpts"]["S1"]
+    assert quote in excerpt and excerpt.count(model_gateway.REDACTION) == 3
+    assert not any(value in excerpt for value in (email, "sample_contact", "＋８６", "１３８"))
     selections[0]["quote"] = "来源中没有出现过的虚构文本。"
     assert request(author, "POST", answer, json=query) == {"items": []}
     selections[0]["quote"] = quote
@@ -304,16 +310,17 @@ def test_knowledge_index_retries_and_only_keeps_public_versions(monkeypatch):
     admin, author = administrator(), account()
     excerpt = "将观测记录按采样点编号整理成册。"
     email = "contact@example.invalid"
+    landline = "（0591）1234 5678"
     sender = "participant@query.orbit"
     content = dict(article_input("湿地鸟类观测手册"), direction="生态调查",
-                   body=(f"{excerpt} 联系人 {email}。") * 18)
+                   body=(f"{excerpt} 联系人 {email}，电话 {landline}。") * 18)
     draft = request(author, "POST", "/articles", 201, json=content)
     article_id, version_id = draft["article_id"], draft["id"]
     vector = [1., *([0.] * 255)]
     hide = False
 
     def embed(key, user, inputs):
-        assert all(email not in item and sender not in item for item in inputs)
+        assert all(not any(value in item for value in (email, sender, "0591", "1234 5678")) for item in inputs)
         if hide:
             request(admin, "POST", f"/admin/articles/{article_id}/hide", 204)
         return [vector for _ in inputs]
