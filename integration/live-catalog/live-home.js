@@ -190,9 +190,24 @@ const focusTerms = {
   hardware: /硬件|嵌入式|单片机|传感器|\b(?:hardware|embedded|stm32|esp32)\b/i,
 }
 
+const recruitmentQuestions = [
+  /(?:每周|一周)(?:至少|最低|需要|要|投入|工作|\s)*(?:多少|几)(?:个)?(?:小时|时间)/,
+  /(?:还有|还剩|剩余)\s*(?:多少|几)(?:个|名)?(?:名额|空位)|(?:名额|空位)(?:还剩|还有|剩余)?(?:多少|几个)/,
+  /(?:什么时候|何时|哪天)(?:停止招募|结束报名|截止)|截止(?:时间|日期)?(?:是)?(?:什么时候|何时|哪天)/,
+  /\bhow many\s+(?:hours|slots|places|spots|openings|vacancies)\b/i,
+  /\bwhen\s+(?:is\s+(?:the\s+|its\s+)?(?:(?:application|recruitment)\s+)?deadline|does\s+(?:recruitment|registration)\s+close)\b/i,
+  /\bwhat(?:\s+is|'s)\s+(?:the\s+|its\s+)?(?:(?:application|recruitment)\s+)?deadline\b/i,
+]
+
 document.addEventListener('tongyan:find-projects', (event) => {
   event.preventDefault()
+  if (askButton.disabled) return
   const question = event.detail.normalize('NFKC')
+  if (recruitmentQuestions.some((pattern) => pattern.test(question))) {
+    document.querySelector('[data-mode="knowledge"]').click()
+    searchExperience(event.detail, null, true)
+    return
+  }
   const criteria = {}
   const hours = question.match(/(?:\d+(?:\.\d+)?\s*[-–~至到]\s*)?(-?\d+(?:\.\d+)?)\s*(?:个)?\s*(?:小时|hours?\b|hrs?\b|h\b)/i)
   if (hours) {
@@ -206,8 +221,8 @@ document.addEventListener('tongyan:find-projects', (event) => {
   }
   const focuses = Object.keys(focusTerms).filter((focus) => focusTerms[focus].test(question))
   if (focuses.length === 1) criteria.direction = focuses[0]
-  if (/新手|零基础|\bbeginner\b|\bno experience\b/i.test(question)
-    && !/不是新手|不限新手|不接收新手|\bnot a beginner\b/i.test(question)) criteria.beginners = '1'
+  if (/新手|零基础|\bbeginners?\b|\bno experience\b/i.test(question)
+    && !/不是新手|不限新手|不接收新手|\b(?:not a beginner|no beginners)\b/i.test(question)) criteria.beginners = '1'
   if (!Object.keys(criteria).length) criteria.q = question.slice(0, 100)
   location.assign(linkTo('projects.html', criteria))
 })
@@ -296,7 +311,7 @@ function renderExperience() {
   document.dispatchEvent(new CustomEvent('tongyan:home-render', { detail: experienceOutput }))
 }
 
-async function searchExperience(question, projectId = null) {
+async function searchExperience(question, projectId = null, recruitmentOnly = false) {
   if (askButton.disabled) return
   experience = { question }
   askButton.disabled = true
@@ -307,7 +322,8 @@ async function searchExperience(question, projectId = null) {
   const controller = new AbortController()
   const timeout = setTimeout(() => controller.abort(), 8000)
   try {
-    experience.result = await api.knowledge.search(question, projectId, controller.signal)
+    const result = await api.knowledge.search(question, projectId, controller.signal)
+    experience.result = recruitmentOnly && result.kind === 'articles' ? { kind: 'unavailable' } : result
   } catch {
     experience.failed = true
   } finally {
