@@ -143,7 +143,11 @@ function renderList(draft, expanded) {
   </nav>` : ''
   const content = items.length
     ? `<div class="project-grid">${items.map(listCard).join('')}</div>`
-    : `<section class="work-panel work-empty"><h2>${t('没有符合条件的项目', 'No matching projects')}</h2></section>`
+    : `<section class="work-panel work-empty"><h2>${t('没有符合条件的项目', 'No matching projects')}</h2>
+      ${filter.q ? `<p>${t('可缩短搜索关键词。要查询岗位工时、名额或截止日期，请到「问经验」输入项目全名。',
+        'Try a shorter keyword. For hours, openings, or deadlines, enter the full project name in Ask Experience.')}</p>
+        ${pageLink('index.html', t('问经验', 'Ask Experience'), { mode: 'knowledge' }, 'text-button')}` : ''}
+    </section>`
   return filters + content + pagination
 }
 

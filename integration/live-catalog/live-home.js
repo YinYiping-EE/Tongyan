@@ -226,9 +226,25 @@ function weeklyHours(description) {
   return high >= low && high <= 40 ? low : undefined
 }
 
+const recruitmentQuestions = [
+  /(?:每周|一周)(?:至少|最低|需要|要|投入|工作|\s)*(?:多少|几)(?:个)?(?:小时|时间)/,
+  /(?:还有|还剩|剩余)\s*(?:多少|几)(?:个|名)?(?:名额|空位)|(?:名额|空位)(?:还剩|还有|剩余)?(?:多少|几个)/,
+  /(?:什么时候|何时|哪天)(?:停止招募|结束报名|截止)|截止(?:时间|日期)?(?:是)?(?:什么时候|何时|哪天)/,
+  /\bhow many\s+(?:hours|slots|places|spots|openings|vacancies)\b/i,
+  /\bwhen\s+(?:is\s+(?:the\s+|its\s+)?(?:(?:application|recruitment)\s+)?deadline|does\s+(?:recruitment|registration)\s+close)\b/i,
+  /\bwhat(?:\s+is|'s)\s+(?:the\s+|its\s+)?(?:(?:application|recruitment)\s+)?deadline\b/i,
+]
+
 document.addEventListener('tongyan:find-projects', (event) => {
   event.preventDefault()
+  if (askButton.disabled) return
   const question = event.detail.normalize('NFKC')
+  if (recruitmentQuestions.some((pattern) => pattern.test(question))) {
+    document.querySelector('[data-mode="knowledge"]').click()
+    if (currentContext?.kind === 'article') clearExperienceContext()
+    searchExperience(event.detail, null, true)
+    return
+  }
   const criteria = {}
   const skills = mentionedSkills(question)
   const hours = weeklyHours(question)
@@ -242,8 +258,8 @@ document.addEventListener('tongyan:find-projects', (event) => {
   }
   const focuses = Object.keys(focusTerms).filter((focus) => focusTerms[focus].test(question))
   if (focuses.length === 1) criteria.direction = focuses[0]
-  if (/新手|零基础|\bbeginner\b|\bno experience\b/i.test(question)
-    && !/不是新手|不限新手|不接收新手|\bnot a beginner\b/i.test(question)) criteria.beginners = '1'
+  if (/新手|零基础|\bbeginners?\b|\bno experience\b/i.test(question)
+    && !/不是新手|不限新手|不接收新手|\b(?:not a beginner|no beginners)\b/i.test(question)) criteria.beginners = '1'
   const personal = /我(?:会|用过|做过|想|希望|对|学过)|想(?:参加|找|做)|\bI\s+(?:know|used|want|can|have|am)\b/i.test(question)
   if (skills.length || weeklyPeriod.test(question) || otherPeriod.test(question) || personal) {
     const input = new URLSearchParams({ skills: skills.join(','), directions: focuses.join(',') })
@@ -328,7 +344,7 @@ function recruitmentFacts(project, question, roleIds = []) {
   const available = project.recruitment_status === 'published'
     ? relevantRoles.filter((role) => role.is_open && role.remaining_capacity > 0) : []
   const totalPlaces = available.reduce((count, role) => count + role.remaining_capacity, 0)
-  const capacity = /名额|空位|\b(?:places|spots|vacancies)\b/i.test(question)
+  const capacity = /名额|空位|\b(?:slots|places|spots|openings|vacancies)\b/i.test(question)
     ? `<p>${t(`当前可申请名额 ${totalPlaces} 个`, `${totalPlaces} available places`)}</p>` : ''
   const beginner = /新手|\bbeginners?\b/i.test(question)
     ? `<p>${available.some((role) => role.accepts_beginners)
@@ -489,12 +505,12 @@ async function extractExperience() {
   }
 }
 
-async function searchExperience(question, projectId = null) {
+async function searchExperience(question, projectId = null, recruitmentOnly = false) {
   if (askButton.disabled) return
   experience?.modelController?.abort()
   const articleId = currentContext?.kind === 'article' ? currentContext.id : undefined
   const previousRevision = articleId ? currentContext.revision : undefined
-  experience = { question, articleId, projectId }
+  experience = { question, articleId, projectId, recruitmentOnly }
   askButton.disabled = true
   askButton.setAttribute('aria-busy', 'true')
   renderContext()
@@ -506,7 +522,7 @@ async function searchExperience(question, projectId = null) {
   try {
     const previousProject = currentContext?.kind === 'project' ? currentContext.id : undefined
     const result = await api.knowledge.search(question, projectId, controller.signal, previousProject, articleId, currentContext?.role?.id)
-    experience.result = result
+    experience.result = recruitmentOnly && result.kind === 'articles' ? { kind: 'unavailable' } : result
     if (result.kind === 'recruitment') {
       const role = result.role_ids?.length === 1
         ? result.project.roles.find((item) => item.id === result.role_ids[0]) : undefined
@@ -536,7 +552,7 @@ experienceOutput.addEventListener('click', (event) => {
   if (event.target.closest('[data-retry-experience]') && experience?.failed) {
     experienceInput.value = experience.question
     experienceInput.focus()
-    searchExperience(experience.question, experience.projectId)
+    searchExperience(experience.question, experience.projectId, experience.recruitmentOnly)
     return
   }
   if (event.target.closest('[data-extract-experience]')) extractExperience()
@@ -553,8 +569,7 @@ experienceOutput.addEventListener('click', (event) => {
   experienceInput.select()
 })
 
-contextRow.addEventListener('click', (event) => {
-  if (!event.target.closest('[data-clear-context]')) return
+function clearExperienceContext() {
   experience?.modelController?.abort()
   currentContext = null
   const url = new URL(location.href)
@@ -564,7 +579,13 @@ contextRow.addEventListener('click', (event) => {
   history.replaceState(history.state, '', url)
   renderContext()
   experienceOutput.hidden = true
-  experienceInput.focus()
+}
+
+contextRow.addEventListener('click', (event) => {
+  if (event.target.closest('[data-clear-context]')) {
+    clearExperienceContext()
+    experienceInput.focus()
+  }
 })
 
 const accountReady = (async () => {
