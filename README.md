@@ -8,6 +8,12 @@ Vue 3、FastAPI 和 PostgreSQL 的全栈开发入口见 [W2 本地启动与双�
 
 本地提交、验收结果及剩余交付见[开发进度](docs/开发进度.md)。
 
+## 试用版协作与验收
+
+- 前端共同作者为 Wu Yiyun，相关提交说明记有 `coauthor by Wu Yiyun`。
+- 后端共同作者为 linblackchen-code，相关提交使用 GitHub 的 `Co-authored-by` 署名。
+- 测试人员为 **Wang Yizhen**。回归、浏览器走查和部署结果见[试用部署与验收记录](docs/W6-试用部署与验收.md)。
+
 页面包含：渐变标题、大尺寸 AI 对话框、完整项目卡片、推荐社团与经验内容。
 
 使用 `python -m http.server 8876` 在本地预览，无需安装前端依赖。AI 找项目与经验问答都位于首页；旧的 `?view=knowledge` 链接仍会进入首页问答模式。建议通过 HTTP 预览，以便各页面共享浏览器存储。
