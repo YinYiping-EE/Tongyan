@@ -357,6 +357,16 @@ function profileInput(values) {
   }
 }
 
+function loginFailure(error) {
+  if (error instanceof TypeError) {
+    return t('未能连接登录服务。请检查网络后重试。', 'Could not connect to the sign-in service. Check your connection and try again.')
+  }
+  if (isUnauthorized(error)) {
+    return t('登录未通过。请核对用户名和密码，或稍后重试。', 'Sign-in was denied. Check your username and password, or try again later.')
+  }
+  return requestError(error, t('暂时无法登录，请稍后重试。', 'Sign-in is temporarily unavailable. Try again later.'))
+}
+
 async function submit(form) {
   if (saving) return
   const values = Object.fromEntries(new FormData(form))
@@ -402,9 +412,9 @@ async function submit(form) {
       keepDraft = false
       notice = { text: t('登录已失效，请重新登录。', 'Your session ended. Sign in again.'), error: true }
     } else {
-      const fallback = kind === 'login' ? t('登录失败，请检查用户名和密码后重试。', 'Sign-in failed. Check your username and password.')
-        : t('提交失败，请核对输入后重试。', 'Could not submit. Check your entries and try again.')
-      notice = { text: requestError(error, fallback), error: true }
+      const text = kind === 'login' ? loginFailure(error) : requestError(error,
+        t('提交失败，请核对输入后重试。', 'Could not submit. Check your entries and try again.'))
+      notice = { text, error: true }
     }
   } finally {
     saving = false
