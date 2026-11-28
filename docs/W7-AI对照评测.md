@@ -20,7 +20,7 @@ python scripts/evaluate_ai.py collect --output dist/ai-evaluation/run-1
 
 ## 独立评审
 
-把同一份 `review-template.json` 分别交给两名评审。每人填写各自的 `reviewer`，并把每项的 `accepted` 填为 `true` 或 `false`。模板内隐藏生成方式。评审依据如下。
+把采集生成的 `review-template.csv` 分别交给两名评审。每人用 Excel 打开独立副本，在「评审人」列任意一行写姓名，在每行「认可」列填「是」或「否」，保存为 UTF-8 CSV 并保留条目编号。也可用 `review-template.json`，填写 `reviewer` 并将每项的 `accepted` 设为 `true` 或 `false`。两种格式均隐藏生成方式，评审依据相同。
 
 - 推荐候选的实际岗位、技能和投入与题目目标相关时，标记为认可。
 - 问答摘录确实支持该题给出的关键事实，而且出处和版本对应时，标记为认可。
@@ -30,7 +30,7 @@ python scripts/evaluate_ai.py collect --output dist/ai-evaluation/run-1
 汇总保留模型组的整体认可率，同时分别给出实际语义排序和规则回退场次的认可率。可结合各场次的分母判断改进幅度。
 
 ```powershell
-python scripts/evaluate_ai.py grade --run dist/ai-evaluation/run-1/run.json --review reviewer-a.json reviewer-b.json --output dist/ai-evaluation/run-1/comparison.json
+python scripts/evaluate_ai.py grade --run dist/ai-evaluation/run-1/run.json --review reviewer-a.csv reviewer-b.csv --output dist/ai-evaluation/run-1/comparison.json
 ```
 
 ## 页面试用记录

@@ -1,6 +1,7 @@
 """Collect reproducible Tongyan AI comparisons and combine independent reviews."""
 import argparse
 from collections import Counter
+import csv
 from datetime import datetime, timedelta, timezone
 from hashlib import sha256
 import json
@@ -21,12 +22,41 @@ ROOT = Path(__file__).resolve().parents[1]
 ORIGIN = "http://testserver"
 PREFIX = "/tongyan/api/v1"
 SOURCE = "同研 AI 评测自编合成资料"
+REVIEW_COLUMNS = ("评审人", "认可", "题号", "题目", "查询条件", "参考出处", "参考事实", "待评结果", "条目编号")
+DIRECTIONS = {"ai": "人工智能", "web": "软件与 Web", "hardware": "嵌入式与硬件"}
 
 
 def write_json(path, data):
     with path.open("x", encoding="utf-8") as output:
         json.dump(data, output, indent=2, ensure_ascii=False, allow_nan=False)
         output.write("\n")
+
+
+def write_review_csv(path, rows):
+    with path.open("x", encoding="utf-8-sig", newline="") as output:
+        writer = csv.writer(output)
+        writer.writerow(REVIEW_COLUMNS)
+        for row in rows:
+            item = row["item"]
+            query = row["input"]
+            if row["task"] == "recommendation":
+                skills = "、".join(query["skills"]) or "不限"
+                directions = "、".join(DIRECTIONS[value] for value in query["directions"])
+                time = query["weekly_hours"]
+                requirement = "须接收新手" if query["beginners"] else "不限新手条件"
+                beginner_policy = "接收新手" if item["accepts_beginners"] else "要求相关基础"
+                filters = f"{directions}，已有技能 {skills}，每周可投入 {time} 小时，{requirement}"
+                result = (f"{item['title']} · {item['role_name']} · {DIRECTIONS[item['direction']]}。"
+                          f"每周最低 {item['min_hours']} 小时，剩余 {item['remaining_capacity']} 个名额，{beginner_policy}。"
+                          f"所需基础为{item['prerequisites']}。"
+                          f"岗位职责为{item['responsibilities']}。")
+            else:
+                filters = ""
+                result = f"{item['title']} · v{item['revision']} · {item['source']}\n{item['excerpt']}"
+            writer.writerow([
+                "", "", row["case"], row["goal"], filters, row.get("reference_title"),
+                row.get("reference_fact"), result, row["review_id"],
+            ])
 
 
 def post(client, path, body=None):
@@ -97,7 +127,7 @@ def collect_case(client, case, mode, projects, articles, provider):
     items = payload.get("items", []) if response.is_success else []
     if recommendation:
         items = items[:3]
-        display_fields = ("project_id", "role_id", "title", "role_name", "min_hours", "accepts_beginners",
+        display_fields = ("project_id", "role_id", "title", "role_name", "direction", "min_hours", "accepts_beginners",
                           "remaining_capacity", "deadline", "prerequisites", "responsibilities",
                           "matched_skills", "missing_skills")
         target = projects[case["topic"]]
@@ -234,11 +264,32 @@ def collect(output, real_model, *, simulated_provider=False):
                          "reference_title": case.get("reference_title"), "item": item["display"], "accepted": None})
     rows.sort(key=lambda item: (item["case"], item["review_id"]))
     write_json(output / "review-template.json", {"reviewer": "", "items": rows})
+    write_review_csv(output / "review-template.csv", rows)
     print(json.dumps(summary, ensure_ascii=False, indent=2))
 
 
+def read_review_csv(path):
+    with path.open(encoding="utf-8-sig", newline="") as source:
+        reader = csv.DictReader(source)
+        if not {"评审人", "认可", "条目编号"}.issubset(reader.fieldnames or []):
+            raise ValueError(f"{path.name} is missing required review columns.")
+        names, items = set(), []
+        decisions = {"是": True, "否": False, "true": True, "false": False}
+        for row in reader:
+            if None in row:
+                raise ValueError(f"{path.name} contains a row with extra columns.")
+            name = (row["评审人"] or "").strip()
+            if name:
+                names.add(name)
+            items.append({
+                "review_id": (row["条目编号"] or "").strip(),
+                "accepted": decisions.get((row["认可"] or "").strip().casefold()),
+            })
+        return {"reviewer": next(iter(names)) if len(names) == 1 else "", "items": items}
+
+
 def read_review(path, expected_ids):
-    data = json.loads(path.read_text(encoding="utf-8"))
+    data = read_review_csv(path) if path.suffix.lower() == ".csv" else json.loads(path.read_text(encoding="utf-8"))
     reviewer = data.get("reviewer")
     rows = data["items"]
     accepted = {row["review_id"]: row["accepted"] for row in rows}
@@ -301,7 +352,7 @@ def main():
             collect(args.output, args.model)
         else:
             grade(args.run, args.review, args.output)
-    except (KeyError, ValueError, OSError, RuntimeError, subprocess.SubprocessError) as error:
+    except (csv.Error, KeyError, ValueError, OSError, RuntimeError, subprocess.SubprocessError) as error:
         parser.exit(1, f"Evaluation failed: {error}\n")
 
 
