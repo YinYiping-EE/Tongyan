@@ -17,7 +17,13 @@ RECENT_RUNS: deque[tuple[float, int]] = deque()
 MODEL_TIMEOUT = 30
 CHAT_MODEL = "qwen3.7-flash"
 REDACTION = "[…]"
-PHONE_SEPARATOR = r"[\t \u00a0\u202f\u3000\-–—－]"
+INLINE_SPACE = r"[\t \u00a0\u202f\u3000]"
+PHONE_SEPARATOR = rf"(?:{INLINE_SPACE}|[-–—－])"
+WECHAT = r"(?:wechat|ｗｅｃｈａｔ)"
+QQ = r"[qｑ]{2}"
+SOCIAL_BRAND = rf"(?:微信|{WECHAT}|{QQ})"
+SOCIAL_ID_LABEL = rf"(?:微信{INLINE_SPACE}*号|{WECHAT}{INLINE_SPACE}+(?:id|ｉｄ)|{QQ}{INLINE_SPACE}*(?:号|群(?:号)?))"
+ACCOUNT_CHARACTER = r"[a-zａ-ｚ0-9０-９_.＿-]"
 CONTACT = re.compile(rf"""
     https?://\S+
     | (?<![\w.．+＋-])[\w.．+＋-]+[@＠][\w.．-]+[.．][a-zａ-ｚ]{{2,}}
@@ -25,8 +31,12 @@ CONTACT = re.compile(rf"""
         [1１][3-9３-９]\d{PHONE_SEPARATOR}*\d{{4}}{PHONE_SEPARATOR}*\d{{4}}(?!\d)
     | (?<!\d)(?:[（(][0０]\d{{2,3}}[）)]|[0０]\d{{2,3}}{PHONE_SEPARATOR}+)
         {PHONE_SEPARATOR}*\d{{3,4}}{PHONE_SEPARATOR}*\d{{4}}(?!\d)
-    | (?<![a-z])(?:微信(?:号)?|wechat(?:[ \t]+id)?|qq(?:号)?)
-        [ \t\u3000]*[:：=][ \t\u3000]*[a-zａ-ｚ0-9０-９][a-zａ-ｚ0-9０-９_.-]{{3,31}}
+    | (?<![a-zａ-ｚ])(?:
+          (?:{SOCIAL_ID_LABEL}|{SOCIAL_BRAND}){INLINE_SPACE}*[:：=＝]{INLINE_SPACE}*(?:\r?\n{INLINE_SPACE}*)?
+        | (?:{SOCIAL_ID_LABEL}|(?:联系(?:我)?|添加|加我){INLINE_SPACE}*{SOCIAL_BRAND}){INLINE_SPACE}+
+        | {SOCIAL_BRAND}{INLINE_SPACE}+(?={ACCOUNT_CHARACTER}{{0,31}}[0-9０-９_＿])
+      )
+      [@＠]?[a-zａ-ｚ0-9０-９]{ACCOUNT_CHARACTER}{{3,31}}
     | (?<!\d)\d{{8,}}(?!\d)
 """, re.IGNORECASE | re.VERBOSE)
 

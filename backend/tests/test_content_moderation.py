@@ -169,8 +169,10 @@ def test_knowledge_model_uses_verified_public_excerpts(monkeypatch):
     quote = "显微图像需要先复核边缘标注与样本编号。"
     email = "example@tests.invalid"
     mobile = "+86 138-0013-8000"
-    question = f"显微图像边缘标注怎么复核？{email} {mobile}"
-    prefix = f"{quote} 联系方式 {email}，微信号：sample_contact。"
+    question = f"显微图像边缘标注怎么复核？{email} {mobile} 微信号：\nquestionteam"
+    prefix = (f"{quote} 联系方式 {email}，微信号 sample_contact，QQ 7243916，"
+              "ＷｅＣｈａｔ　ＩＤ＝\nreview_team。请加我微信 sourcealias。"
+              "也可用微信小程序和 WeChat SDK 核对记录。")
     # The public excerpt ends within this phone number. Model text must redact before slicing.
     body = prefix.ljust(202, "核") + "＋８６　１３８－００１３－８０００。" + "补充复核记录。" * 10
     article = dict(article_input("显微图像边缘标注复核流程"),
@@ -225,8 +227,11 @@ def test_knowledge_model_uses_verified_public_excerpts(monkeypatch):
     context = json.loads(calls[0]["messages"][1]["content"])
     assert context["question"] == "显微图像边缘标注怎么复核?"
     excerpt = context["excerpts"]["S1"]
-    assert quote in excerpt and excerpt.count(model_gateway.REDACTION) == 3
-    assert not any(value in excerpt for value in (email, "sample_contact", "＋８６", "１３８"))
+    assert quote in excerpt and excerpt.count(model_gateway.REDACTION) == 6
+    assert "微信小程序和 WeChat SDK" in excerpt
+    assert not any(value in excerpt for value in (
+        email, "sample_contact", "7243916", "review_team", "sourcealias", "＋８６", "１３８",
+    ))
     selections[0]["quote"] = "来源中没有出现过的虚构文本。"
     assert request(author, "POST", answer, json=query) == {"items": []}
     selections[0]["quote"] = quote
