@@ -48,11 +48,14 @@ function date(value) {
   }).format(new Date(value)))
 }
 
-function roleSummary(role) {
+function roleSummary(role, status) {
   const admission = role.accepts_beginners ? t('接收新手', 'Beginners welcome') : t('要求相关基础', 'Prior knowledge required')
-  const availability = role.is_open
-    ? t(`剩余 ${role.remaining_capacity} 个名额`, `${role.remaining_capacity} ${role.remaining_capacity === 1 ? 'place' : 'places'} left`)
-    : t('岗位已关闭', 'Role closed')
+  let availability = t('当前不可申请', 'Applications closed')
+  if (status === 'published' || status === 'full') {
+    availability = role.is_open
+      ? t(`剩余 ${role.remaining_capacity} 个名额`, `${role.remaining_capacity} ${role.remaining_capacity === 1 ? 'place' : 'places'} left`)
+      : t('岗位已关闭', 'Role closed')
+  }
   return `${role.min_hours} ${t('小时 / 周', 'hours / week')} · ${admission} · ${availability}`
 }
 
@@ -67,12 +70,13 @@ function matchesRoleFilters(role) {
 
 function listCard(project) {
   const category = Object.hasOwn(projectCategories, project.category) ? t(...projectCategories[project.category]) : project.category
+  const status = project.recruitment_status ?? project.status
   return `<article class="project-card catalog-project-card"><div class="catalog-project-content">
-    <p class="project-category">${escape(direction(project.direction))} · ${escape(category)} · ${projectStatus(project.recruitment_status ?? project.status)}</p>
+    <p class="project-category">${escape(direction(project.direction))} · ${escape(category)} · ${projectStatus(status)}</p>
     <h2>${escape(project.title)}</h2>
     <p class="project-description">${escape(project.goal)}</p>
     <ul class="plain-list">${project.roles.map((role) => `<li><strong>${escape(role.name)}</strong>
-      <span class="work-note"> · ${roleSummary(role)}</span></li>`).join('')}</ul>
+      <span class="work-note"> · ${roleSummary(role, status)}</span></li>`).join('')}</ul>
     <p class="work-muted">${t('招募截止', 'Application deadline')} · ${date(project.deadline)}</p></div>
     <div class="form-actions catalog-project-actions"><a class="primary-button" href="${directoryLink({ project: project.id })}"
       aria-label="${t('查看项目详情', 'View project details')} · ${escape(project.title)}">${t('查看项目详情', 'View project details')}</a>
@@ -183,7 +187,7 @@ function renderDetail() {
         <h3 id="role-${role.id}">${escape(role.name)}</h3>
         ${role === focused ? `<span class="work-status">${t('所选岗位', 'Selected role')}</span>` : ''}
         ${filtered.has(role.id) ? `<span class="work-status published">${t('符合筛选条件', 'Matches your filters')}</span>` : ''}
-        <p class="work-note">${roleSummary(role)}</p>
+        <p class="work-note">${roleSummary(role, status)}</p>
         <p><strong>${t('所需基础', 'Prerequisites')}</strong> · ${escape(role.prerequisites)}</p>
         <p><strong>${t('岗位职责', 'Responsibilities')}</strong> · ${escape(role.responsibilities)}</p>
         ${role.required_skills.length ? `<p><strong>${t('技能', 'Skills')}</strong> · ${escape(role.required_skills.join(' / '))}</p>` : ''}
