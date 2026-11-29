@@ -1,6 +1,6 @@
 """Test the W3 workflows against migrated PostgreSQL."""
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from secrets import token_hex
 from threading import Barrier
 
@@ -143,6 +143,28 @@ def test_last_place_concurrent():
     partial = next(item for item in all_statuses["items"] if item["id"] == project_id)
     assert partial["recruitment_status"] == "published"
     assert [role["remaining_capacity"] for role in partial["roles"]] == [0]
+
+
+def test_invitation_confirmation_deadline_follows_recruitment():
+    owner, student = account(), account()
+    project_id, role_id = project(owner, first_role_only=True)
+    profile(student)
+    application = submit(student, project_id, role_id)
+    assert application["confirmation_deadline"] is None
+
+    for days in (1, 7):
+        deadline = datetime.now(timezone.utc).replace(microsecond=0) + timedelta(days=days)
+        with engine.begin() as connection:
+            connection.execute(text("UPDATE projects SET deadline=:deadline WHERE id=:id"),
+                               {"id": project_id, "deadline": deadline})
+        invitation = invite(owner, application)
+        expires_at = datetime.fromisoformat(invitation["expires_at"])
+        expected = min(deadline, expires_at)
+        in_workspace, = request(student, "GET", "/me/action-items")["invitations"]
+        listed, = request(student, "GET", "/me/applications")["items"]
+        assert datetime.fromisoformat(invitation["confirmation_deadline"]) == expected
+        assert datetime.fromisoformat(in_workspace["confirmation_deadline"]) == expected
+        assert datetime.fromisoformat(listed["confirmation_deadline"]) == expected
 
 
 def test_project_status_matches_directory_detail_and_bookmark():

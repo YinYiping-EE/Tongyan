@@ -1,5 +1,5 @@
-import { api, applicationStatus, beijingDate, drawPage, escape, isUnauthorized, linkTo, pageLink, projectStatus, readId,
-  readWeeklyHours, requestError, setupPage, signInLink, t } from './live-ui.js'
+import { api, applicationStatus, beijingDate, drawPage, escape, invitationTiming, isUnauthorized,
+  linkTo, pageLink, projectStatus, readId, readWeeklyHours, requestError, setupPage, signInLink, t } from './live-ui.js'
 
 const root = document.querySelector('#work-root')
 const params = new URLSearchParams(location.search)
@@ -98,12 +98,17 @@ function invitationForm() {
   const changed = project && project.recruitment_revision !== application.invitation_recruitment_revision
   const roleOpen = role && activeRoles().some((item) => item.id === role.id)
   const hoursTooLow = roleOpen && application.weekly_hours < role.min_hours
+  const expiresAt = application.invitation_expires_at
+  let confirmationDeadline = application.confirmation_deadline
+  if (project) {
+    confirmationDeadline = Date.parse(project.deadline) < Date.parse(expiresAt) ? project.deadline : expiresAt
+  }
   return `${changed && !notice?.termsReloaded ? `<p class="work-note">${t('邀请发出后招募条件有变化，请核对下方最新条件。',
     'The terms changed after this invitation was sent. Review the current terms below.')}</p>` : ''}
   ${role ? roleDetails(role) : ''}
   <p class="work-note">${t('申请时承诺的每周投入', 'Weekly hours in your application')} · ${application.weekly_hours}
     ${t('小时 / 周', 'hours / week')}</p>
-  <p class="work-note">${t('邀请有效至（北京时间）', 'Invitation expires (China time)')} · ${beijingDate(application.invitation_expires_at)}</p>
+  <p class="work-note">${invitationTiming(expiresAt, confirmationDeadline)}</p>
   ${hoursTooLow ? `<section class="work-panel">
     <p>${t('这份申请的每周投入低于岗位当前要求。如果能满足新要求，可撤回后重新申请。',
       'The hours in this application are below the current minimum. If you can meet the new requirement, withdraw and apply again.')}</p>

@@ -7,7 +7,7 @@ export interface Account {
 }
 
 export interface ActionItems {
-  invitations: { id:number; title:string; role_name:string; expires_at:string }[]
+  invitations: { id:number; title:string; role_name:string; expires_at:string; confirmation_deadline?:string }[]
   reviews: { project_id:number; title:string; pending_count:number; first_application_id:number }[]
   tasks: { id:number; project_id:number; title:string; project_title:string|null; deadline:string;
     action:'work' | 'review' | 'assign' }[]
@@ -147,6 +147,7 @@ export interface Application extends ApplicationInput {
   current_recruitment_revision: number
   invitation_id: number | null
   invitation_expires_at: string | null
+  confirmation_deadline?: string | null
   invitation_recruitment_revision: number | null
   recruitment_changed: boolean
   membership_active: boolean
@@ -159,6 +160,7 @@ export interface Invitation {
   recruitment_revision: number
   created_at: string
   expires_at: string
+  confirmation_deadline?: string
   responded_at: string | null
   status: 'awaiting_confirmation'
 }

@@ -29,6 +29,7 @@ class AcceptInvitation(Form):
 APPLICATION_VIEW = """
     SELECT a.*, CASE WHEN p.hidden_at IS NULL THEN p.title END AS project_title, r.name AS role_name,
            i.id AS invitation_id, i.expires_at AS invitation_expires_at,
+           CASE WHEN i.id IS NOT NULL AND p.hidden_at IS NULL THEN LEAST(i.expires_at, p.deadline) END AS confirmation_deadline,
            i.recruitment_revision AS invitation_recruitment_revision,
            p.recruitment_revision AS current_recruitment_revision,
            (m.id IS NOT NULL AND m.left_at IS NULL) AS membership_active,
@@ -161,7 +162,8 @@ def invite(app_id: int, user=Depends(identity), db: Session = Depends(db_session
     if app.status == "awaiting_confirmation":
         existing = row(db, "SELECT * FROM invitations WHERE application_id=:a", a=app.id)
         if existing.expires_at > now:
-            return dict(existing, status="awaiting_confirmation")
+            return dict(existing, status="awaiting_confirmation",
+                        confirmation_deadline=min(existing.expires_at, project.deadline))
         raise RecruitmentError(409, "INVITATION_EXPIRED", "邀请已过期")
     if app.status != "pending_review":
         raise RecruitmentError(409, "APPLICATION_STATE", "当前申请不能发出邀请")
@@ -172,7 +174,8 @@ def invite(app_id: int, user=Depends(identity), db: Session = Depends(db_session
                      a=app.id, u=user["id"], revision=project.recruitment_revision)
     update_status(db, app, user["id"], "awaiting_confirmation")
     db.commit()
-    return dict(invitation, status="awaiting_confirmation")
+    return dict(invitation, status="awaiting_confirmation",
+                confirmation_deadline=min(invitation.expires_at, project.deadline))
 
 
 def locked_invitation(db, invitation_id, user_id):

@@ -1,4 +1,4 @@
-import { api, applicationStatus, beijingDate, drawPage, escape, isUnauthorized, linkTo, pageLink, readId,
+import { api, applicationStatus, drawPage, escape, invitationTiming, isUnauthorized, linkTo, pageLink, readId,
   requestError, setupPage, signInLink, t } from './live-ui.js'
 import { createCollaboration } from './team-collaboration.js'
 import { renderCoverage } from './team-coverage.js'
@@ -34,7 +34,7 @@ function applicationCard(item) {
       <p>${escape(item.intent)}</p>
       ${item.reason ? `<p>${escape(item.reason)}</p>` : ''}
       ${item.status === 'awaiting_confirmation' && item.invitation_expires_at
-        ? `<p>${t('邀请有效至（北京时间）', 'Invitation expires (China time)')} · ${beijingDate(item.invitation_expires_at)}</p>` : ''}
+        ? `<p>${invitationTiming(item.invitation_expires_at, item.confirmation_deadline)}</p>` : ''}
       ${item.recruitment_changed ? `<p>${t('提交申请后招募条件有更新。', 'The recruitment terms have changed.')}</p>` : ''}
     </div>
     ${item.status === 'pending_review' ? `<div class="row-actions">
@@ -190,6 +190,7 @@ async function review(id, accept) {
       const invitation = await api.applications.invite(id)
       applications = applications.map((item) => item.id === id ? {
         ...item, status: invitation.status, invitation_id: invitation.id, invitation_expires_at: invitation.expires_at,
+        confirmation_deadline: invitation.confirmation_deadline,
       } : item)
       notice = { text: t('已发送邀请。学生确认后才会加入团队。', 'Invitation sent. The student joins after accepting.') }
     } else {

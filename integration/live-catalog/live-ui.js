@@ -93,6 +93,14 @@ export function beijingDate(value) {
   }).format(new Date(value))
 }
 
+export function invitationTiming(expiresAt, confirmationDeadline) {
+  const deadline = beijingDate(confirmationDeadline ?? expiresAt)
+  return confirmationDeadline
+    ? t(`最晚确认时间（北京时间） · ${deadline}`, `Confirm by ${deadline} (China time)`)
+    : t(`邀请有效至 ${deadline}（北京时间）。请在招募截止前确认。`,
+      `Invitation expires on ${deadline} (China time). Confirm before recruitment closes.`)
+}
+
 export function setupPage(root, draw) {
   i18n.init()
   root.style.overflowWrap = 'anywhere'

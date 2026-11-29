@@ -51,12 +51,13 @@ def save_profile(data: Profile, user=Depends(identity), db: Session = Depends(db
 @router.get("/action-items")
 def action_items(user=Depends(identity), db: Session = Depends(db_session)):
     actor = {"user_id": user["id"]}
-    invitations = db.execute(text("""SELECT i.id,p.title,r.name AS role_name,i.expires_at
+    invitations = db.execute(text("""SELECT i.id,p.title,r.name AS role_name,i.expires_at,
+        LEAST(i.expires_at,p.deadline) AS confirmation_deadline
         FROM invitations i JOIN applications a ON a.id=i.application_id
         JOIN projects p ON p.id=a.project_id JOIN recruitment_roles r ON r.id=a.role_id
         WHERE a.applicant_id=:user_id AND a.status='awaiting_confirmation'
             AND i.expires_at>now() AND p.hidden_at IS NULL
-        ORDER BY i.expires_at,i.id LIMIT 10"""), actor).mappings().all()
+        ORDER BY confirmation_deadline,i.id LIMIT 10"""), actor).mappings().all()
     reviews = db.execute(text("""SELECT p.id AS project_id,p.title,count(*) AS pending_count,
         min(a.id) AS first_application_id
         FROM applications a JOIN projects p ON p.id=a.project_id

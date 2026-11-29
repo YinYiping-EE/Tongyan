@@ -1,4 +1,4 @@
-import { api, applicationStatus, beijingDate, directions, escape, i18n, isUnauthorized, linkTo, pageLink,
+import { api, applicationStatus, beijingDate, directions, escape, i18n, invitationTiming, isUnauthorized, linkTo, pageLink,
   projectStatus, requestError, showMessage, t } from './live-ui.js'
 import { bindSkillFields, skillField, skillTags } from './skill-tags.js'
 
@@ -157,8 +157,8 @@ function myApplications() {
         <p>${escape(entry.role_name)} · ${entry.weekly_hours} ${t('小时 / 周', 'hours / week')}</p>
         <p>${escape(entry.intent)}</p>
         ${entry.reason ? `<p>${escape(entry.reason)}</p>` : ''}
-        ${entry.status === 'awaiting_confirmation' && entry.invitation_expires_at
-          ? `<p>${t('邀请有效至（北京时间）', 'Invitation expires (China time)')} · ${beijingDate(entry.invitation_expires_at)}</p>` : ''}
+        ${entry.status === 'awaiting_confirmation' && entry.invitation_expires_at && entry.project_title
+          ? `<p>${invitationTiming(entry.invitation_expires_at, entry.confirmation_deadline)}</p>` : ''}
       </div>
       <div class="row-actions">
         ${['pending_review', 'awaiting_confirmation'].includes(entry.status) ? `<button type="button" class="text-button"
@@ -231,7 +231,7 @@ function myActionItems() {
   </section>` : ''
   const inviteRows = invitations.map((item) => `<article class="work-row">
     <div class="row-content"><h3>${escape(item.title)}</h3>
-      <p>${escape(item.role_name)} · ${t('邀请有效至', 'Invitation expires')} ${beijingDate(item.expires_at)}</p></div>
+      <p>${escape(item.role_name)} · ${invitationTiming(item.expires_at, item.confirmation_deadline)}</p></div>
     <div class="row-actions">${pageLink('apply.html', t('查看邀请', 'Review invitation'), { invitation: item.id })}</div>
   </article>`)
   const reviewRows = reviews.map((item) => {
