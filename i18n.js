@@ -3,6 +3,10 @@
 (() => {
   'use strict';
   const en = {
+    '首页':'Home','项目库':'Projects','浏览项目库':'Browse projects','推荐项目':'Recommended projects','工作台':'Workspace','我的工作台':'My workspace',
+    '已收藏，可在工作台继续查看。':'Saved. You can find it in your workspace.','已取消收藏。':'Removed from saved projects.',
+    '浏览器无法保存，请允许网站存储后重试。':'Unable to save. Allow browser storage and try again.',
+
     '嵌入式 · 机器视觉 · AI 边缘部署':'Embedded systems · Computer vision · Edge AI',
     '基础培训 · 设备场地 · 学长学姐答疑':'Training · Lab facilities · Student mentoring',
     '车队围绕智能汽车与电子设计竞赛开展实践，提供基础培训、实验设备与学长学姐答疑。':'The team works on smart-car and electronic-design competitions, with foundational training, lab equipment and mentoring from experienced students.',
@@ -41,6 +45,11 @@
     '同研 AI':'Tongyan AI', '说说你的兴趣、已有基础和每周可投入时间…':'Share your interests, skills and available hours per week…',
     '对话类型':'Conversation mode', '找项目':'Find projects', '问经验':'Ask a question', '开始探索':'Start exploring', '提问同研':'Ask Tongyan',
     '试试这样问':'Try a question', '示例数据 · 本地交互演示，输入不会发送至 AI 服务':'Sample data · Local demo. Your input is not sent to an AI service.',
+    '按方向、可投入时间和新手条件筛选项目库':'Filter the project catalog by focus, weekly hours and beginner options.',
+    '输入项目名称或经验问题':'Enter a project name or a question', '查询项目招募和经验出处':'Look up recruitment details and published advice.',
+    '数据项目怎么开始？':'Where do I start with a data project?', '第一次做数据类科研，应该怎么开始？':'How do I start my first data research project?',
+    'Web 新手做什么？':'What can beginners do on a web project?', '第一次加入 Web 项目，可以先做什么？':'What should I do first on a web project?',
+    '嵌入式项目怎么准备？':'How do I prepare for an embedded project?', '第一次参加嵌入式项目，要提前准备什么？':'How do I prepare for my first embedded project?',
     '同研 AI 回答':'Tongyan AI response', '从一个适合你的机会开始':'Start with an opportunity that fits', '发现你的第一个项目':'Discover your first project',
     '招募要求清晰，加入前心中有数':'Clear requirements. Know what to expect.', '项目筛选':'Project filters', '接收新手':'Beginner-friendly',
     '项目方向':'Project area', '全部方向':'All areas', '人工智能':'Artificial intelligence', '软件与 Web':'Software & Web', '嵌入式与硬件':'Embedded & hardware',
@@ -207,7 +216,7 @@
     toggle.setAttribute('aria-label',language==='en'?'切换为中文':'Switch to English');
     document.querySelectorAll('a[href]').forEach(link=>{
       const url=new URL(link.getAttribute('href'),location.href);
-      if(/\/(?:index|clubs|library)\.html$/.test(url.pathname)){url.searchParams.set('lang',language);link.href=url.href;}
+      if(/\/(?:index|clubs|library|projects|profile|workspace|apply|publish|team)\.html$/.test(url.pathname)){url.searchParams.set('lang',language);link.href=url.href;}
     });
     document.dispatchEvent(new Event('tongyan:languagechange'));
   }

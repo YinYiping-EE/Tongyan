@@ -1,0 +1,286 @@
+import asyncio
+import json
+import logging
+import re
+from contextlib import suppress
+from dataclasses import dataclass, field
+from typing import NotRequired, TypedDict
+from unicodedata import normalize
+
+from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.encoders import jsonable_encoder
+from fastapi.responses import StreamingResponse
+from langgraph.graph import END, START, StateGraph
+from langgraph.runtime import Runtime
+from langsmith import tracing_context
+from pydantic import Field
+from sqlalchemy import text
+from sqlalchemy.orm import Session
+
+from .accounts import identity
+from .article_index import indexed_content_available, semantic_excerpts
+from .articles import (ExperienceQuestion, PUBLIC_ARTICLE, PUBLIC_FIELDS, PUBLIC_SOURCE,
+                       relevant_excerpt, search_patterns, search_published_excerpts)
+from .db import db_session, engine, row
+from .embeddings import embed_texts
+from .knowledge_model import select_excerpts
+from .model_gateway import MODEL_TIMEOUT, REDACTION, ModelRun, model_key, redact
+from .projects import public_recruitment_facts
+
+
+router = APIRouter()
+logger = logging.getLogger(__name__)
+ANSWER_TIMEOUT = MODEL_TIMEOUT
+QUOTED_NAME = re.compile(r'“([^”]{3,60})”|「([^」]{3,60})」|"([^"\r\n]{3,60})"')
+RECRUITMENT_QUESTION = re.compile(
+    r"名额|空位|招募截止|报名截止|是否还在招|还在招募|还招人|还剩.*(?:人|个)|"
+    r"\b(?:remaining places|open spots|vacancies|still recruiting|application deadline)\b", re.I
+)
+ROLE_QUESTION = re.compile(
+    r"截止|所需基础|基础要求|需要(?:哪些|什么)(?:技能|基础)|每周|接收新手|"
+    r"\b(?:deadline|prerequisites|hours per week|beginners welcome)\b", re.I,
+)
+PROJECT_REFERENCE = re.compile(r"(?:这个|该|本|整个)(?:项目|团队)|\b(?:this|the current|the whole) project\b", re.I)
+ROLE_REFERENCE = re.compile(r"(?:这个|该|本)(?:岗位|角色)|\b(?:this|the current) role\b", re.I)
+FOLLOW_UP = re.compile(
+    r"(?:(?:那(?:么)?|请问)[，,\s]*)?(?:"
+    r"(?:还(?:剩|有))?(?:多少|几个|几名)?(?:个)?(?:名额|空位|岗位)|(?:名额|空位)(?:还)?(?:剩|有)多少|"
+    r"(?:还)?(?:接收|接受|收)新手|新手能(?:参加|申请)|"
+    r"(?:什么时候|哪天)截止|截止(?:日期|时间)?(?:是什么时候)?|"
+    r"每周(?:至少|需要|要)?(?:投入)?(?:多少|几个|几)?(?:个)?(?:小时|时间)|"
+    r"需要(?:什么|哪些)(?:技能|基础)|最低要求是什么|还招人|还在招募|项目目标是什么|"
+    r"how many (?:places|spots)(?: are (?:left|available))?|(?:are there )?any (?:places|spots) left|"
+    r"are beginners welcome|can beginners (?:join|apply)|does it accept beginners|"
+    r"what(?: is|'s) the (?:application )?deadline|when (?:is the deadline|does recruitment close)|"
+    r"how many hours per week|what (?:skills|experience)(?: do i need| (?:are|is) required)|"
+    r"is it still recruiting)[\s？?。呢吗么呀!！]*", re.I
+)
+OTHER_PROJECT = re.compile(r"另一个|另外的|其他项目|别的项目|\b(?:another|other|different) project\b", re.I)
+
+
+class ArticleQuestion(ExperienceQuestion):
+    context_article_id: int | None = Field(default=None, ge=1, le=9223372036854775807)
+
+
+class KnowledgeQuestion(ArticleQuestion):
+    project_id: int | None = Field(default=None, ge=1, le=9223372036854775807)
+    context_project_id: int | None = Field(default=None, ge=1, le=9223372036854775807)
+    context_role_id: int | None = Field(default=None, ge=1, le=9223372036854775807)
+
+
+class AnswerState(TypedDict):
+    question: str
+    article_id: int | None
+    query: str
+    sources: list[dict]
+    selections: NotRequired[list[dict]]
+    items: list[dict]
+
+
+@dataclass(frozen=True)
+class AnswerContext:
+    run: ModelRun = field(repr=False)
+    key: str = field(repr=False)
+
+
+def article_results(db, question, article_id, *, for_model=False):
+    if article_id is None:
+        items = search_published_excerpts(db, question, for_model=for_model)
+        result = {"kind": "articles", "items": items}
+    else:
+        article = row(db, f"""SELECT {PUBLIC_FIELDS},v.body {PUBLIC_SOURCE}
+            WHERE a.id=:id AND {PUBLIC_ARTICLE}""", id=article_id)
+        if not article:
+            return {"kind": "unavailable", "article_context_unavailable": True}
+        item = dict(article)
+        patterns, _ = search_patterns(question)
+        item["excerpt"] = relevant_excerpt(item.pop("body"), patterns, for_model=for_model)
+        items = [item]
+        result = {"kind": "articles", "items": items,
+                  "article_context": {"id": item["id"], "title": item["title"], "revision": item["revision"]}}
+    if model_key() and (items or indexed_content_available(db, article_id)):
+        result["model_available"] = True
+    return result
+
+
+def mentioned_roles(project, question, quoted_name=None):
+    if quoted_name is not None:
+        return [role["id"] for role in project["roles"] if role["name"].casefold() == quoted_name.casefold()]
+    folded = question.casefold()
+    return [role["id"] for role in project["roles"] if role["name"].casefold() in folded]
+
+
+@router.post("/knowledge/search")
+def search(data: KnowledgeQuestion, db: Session = Depends(db_session)):
+    return resolve_question(data, db)
+
+
+def resolve_question(data: KnowledgeQuestion, db: Session, *, for_model=False):
+    if data.context_article_id is not None and data.project_id is None:
+        return article_results(db, data.question, data.context_article_id, for_model=for_model)
+    match = QUOTED_NAME.search(data.question)
+    name = next((group.strip() for group in match.groups() if group), "") if match else data.question
+    projects = public_recruitment_facts(db, data.question, name, data.project_id)
+    project_reference = PROJECT_REFERENCE.search(data.question)
+    role_follow_up = FOLLOW_UP.fullmatch(data.question) or ROLE_REFERENCE.search(data.question)
+    follow_up = project_reference or role_follow_up
+    recruitment = RECRUITMENT_QUESTION.search(data.question)
+    if (not projects and data.project_id is None and data.context_project_id is not None
+            and (follow_up or recruitment or ROLE_QUESTION.search(data.question))
+            and not OTHER_PROJECT.search(data.question)):
+        context = public_recruitment_facts(db, data.question, name, data.context_project_id)
+        if context:
+            if (follow_up and not match) or mentioned_roles(context[0], data.question, name if match else None):
+                projects = context
+        elif follow_up and not match:
+            return {"kind": "unavailable", "context_unavailable": True}
+    if len(projects) == 1:
+        project = projects[0]
+        del project["exact"]
+        role_ids = mentioned_roles(project, data.question, name) if match else []
+        if not role_ids:
+            role_ids = mentioned_roles(project, data.question)
+        if (not role_ids and not match and role_follow_up and not project_reference
+                and data.context_project_id == project["id"]):
+            role_ids = [role["id"] for role in project["roles"] if role["id"] == data.context_role_id]
+        return {"kind": "recruitment", "project": project, **({"role_ids": role_ids} if role_ids else {})}
+    if projects:
+        return {"kind": "projects", "items": [{"id": p["id"], "title": p["title"]} for p in projects]}
+    if data.project_id is not None or follow_up or recruitment:
+        return {"kind": "unavailable"}
+    return article_results(db, data.question, None, for_model=for_model)
+
+
+def answer_model_run():
+    run = ModelRun()
+    try:
+        yield run
+    finally:
+        run.close()
+
+
+@router.post("/knowledge/answer", responses={200: {"content": {"text/event-stream": {}}}})
+def answer(data: ArticleQuestion, request: Request, user=Depends(identity), db: Session = Depends(db_session),
+           run: ModelRun = Depends(answer_model_run)):
+    streaming = "text/event-stream" in request.headers.get("accept", "")
+    key = model_key()
+    result = resolve_question(KnowledgeQuestion(**data.model_dump()), db, for_model=True) if key else None
+    articles = result is not None and result["kind"] == "articles"
+    sources = result["items"] if articles else []
+    indexed = articles and indexed_content_available(db, data.context_article_id)
+    db.rollback()
+    question = redact(normalize("NFKC", data.question)).replace(REDACTION, " ").strip()
+    query = question if indexed else ""
+    state: AnswerState = {"question": question, "article_id": data.context_article_id,
+                          "query": query, "sources": sources, "items": []}
+    if sources or query:
+        run.start(user["id"], timeout=ANSWER_TIMEOUT)
+    context = AnswerContext(run, key)
+    if streaming:
+        return StreamingResponse(answer_events(state, context),
+                                 media_type="text/event-stream",
+                                 headers={"X-Accel-Buffering": "no", "Vary": "Accept"})
+    with tracing_context(enabled=False):
+        result = answer_graph.invoke(state, context=context)
+    return {"items": result["items"]}
+
+
+def retrieve_sources(state: AnswerState, runtime: Runtime[AnswerContext]):
+    runtime.stream_writer("searching")
+    sources = state["sources"]
+    vectors = embed_texts(runtime.context.key, runtime.context.run, [state["query"]])
+    with Session(engine) as db:
+        if vectors:
+            semantic = semantic_excerpts(db, vectors[0], state["article_id"])
+            if state["article_id"] is None:
+                seen = {item["id"] for item in semantic}
+                sources = semantic + [item for item in sources if item["id"] not in seen]
+            else:
+                seen = {item["excerpt"] for item in semantic}
+                sources = semantic + [item for item in sources if item["excerpt"] not in seen]
+        return {"sources": visible_excerpts(db, sources)[:3]}
+
+
+def extract_quotes(state: AnswerState, runtime: Runtime[AnswerContext]):
+    runtime.stream_writer("extracting")
+    return {"selections": select_excerpts(runtime.context.key, runtime.context.run, state["sources"], state["question"])}
+
+
+def verify_sources(state: AnswerState):
+    with Session(engine) as db:
+        return {"items": visible_excerpts(db, state["selections"])}
+
+
+def visible_excerpts(db, excerpts):
+    if not excerpts:
+        return []
+    revisions = set(db.execute(text(f"""SELECT a.id,v.revision {PUBLIC_SOURCE}
+        WHERE a.id=ANY(:ids) AND {PUBLIC_ARTICLE}"""), {"ids":[item["id"] for item in excerpts]}).tuples())
+    return [item for item in excerpts if (item["id"], item["revision"]) in revisions]
+
+
+def after_retrieval(state: AnswerState):
+    return "extract" if state["sources"] else END
+
+
+def first_step(state: AnswerState):
+    return "retrieve" if state["query"] else after_retrieval(state)
+
+
+answer_graph = (
+    StateGraph(AnswerState, context_schema=AnswerContext)
+    .add_node("retrieve", retrieve_sources)
+    .add_node("extract", extract_quotes)
+    .add_node("verify", verify_sources)
+    .add_conditional_edges(START, first_step, ["retrieve", "extract", END])
+    .add_conditional_edges("retrieve", after_retrieval, ["extract", END])
+    .add_edge("extract", "verify")
+    .add_edge("verify", END)
+    .compile()
+)
+
+
+def answer_event(name, data):
+    return f"event: {name}\ndata: {json.dumps(jsonable_encoder(data), ensure_ascii=False)}\n\n"
+
+
+async def answer_events(state: AnswerState, context: AnswerContext):
+    updates = asyncio.Queue()
+
+    async def produce():
+        try:
+            with tracing_context(enabled=False):
+                async with asyncio.timeout(context.run.remaining() if state["sources"] or state["query"] else ANSWER_TIMEOUT):
+                    async for mode, update in answer_graph.astream(state, context=context,
+                                                                  stream_mode=["custom", "updates"]):
+                        if mode == "custom":
+                            updates.put_nowait(("progress", {"stage": update}))
+                        elif "verify" in update:
+                            for item in update["verify"]["items"]:
+                                updates.put_nowait(("source", {k: v for k, v in item.items() if k != "excerpt"}))
+                                updates.put_nowait(("delta", {"excerpt": item["excerpt"]}))
+            updates.put_nowait(("done", {}))
+        except TimeoutError:
+            updates.put_nowait(("error", {"code": "ANSWER_TIMEOUT"}))
+        except HTTPException as error:
+            code = "ANSWER_TIMEOUT" if error.status_code == 504 else f"HTTP_{error.status_code}"
+            updates.put_nowait(("error", {"code": code}))
+        except Exception:
+            logger.exception("Unable to stream a knowledge answer")
+            updates.put_nowait(("error", {"code": "ANSWER_FAILED"}))
+
+    worker = asyncio.create_task(produce())
+    try:
+        while True:
+            try:
+                name, data = await asyncio.wait_for(updates.get(), timeout=5)
+            except TimeoutError:
+                yield ": keep-alive\n\n"
+                continue
+            yield answer_event(name, data)
+            if name in {"done", "error"}:
+                return
+    finally:
+        worker.cancel()
+        with suppress(asyncio.CancelledError):
+            await worker

@@ -1,0 +1,72 @@
+export const guideTopics = [
+  {
+    id: 'account',
+    title: ['注册与登录', 'Register and sign in'],
+    steps: [
+      [/注册|邀请码|登录|账号怎么|\b(?:register|sign[- ]?up|sign[- ]?in|log[- ]?in|invitation code|create an account)\b/i,
+        '在工作台选择“使用邀请码注册”，填写用户名、密码和团队发放的邀请码。注册完成后，用自己的同研账号登录。',
+        'In the workspace, choose “Register with an invitation.” Enter a username, password and the invitation code issued by the team. Then sign in with your Tongyan account.'],
+      [/个人资料|填写资料|保存资料|联系方式|联系信息|\b(?:my profile|complete (?:my|your) profile|contact details|contact information)\b/i,
+        '在“个人资料”填写技能、感兴趣的方向和每周可投入时间。联系方式默认仅自己可见。',
+        'In “My profile,” add your skills, focus and available hours per week. Your contact details are private by default.'],
+    ],
+    links: [
+      ['workspace.html', '使用邀请码注册', 'Register with an invitation', { mode: 'register' }],
+      ['profile.html', '填写个人资料', 'Complete my profile'],
+    ],
+  },
+  {
+    id: 'apply',
+    title: ['找项目并申请', 'Find and apply to a project'],
+    steps: [
+      [/怎么找|如何找|项目库|怎么筛选|如何筛选|\b(?:find a project|browse projects|project catalog|filter projects)\b/i,
+        '打开项目库，按是否接收新手、每周投入、类别或技能筛选，进入详情核对所需基础、职责、名额和截止时间。',
+        'Open the project catalog. Filter by beginner eligibility, weekly hours, category or skill. Check prerequisites, responsibilities, places and the deadline in the details.'],
+      [/怎么申请|如何申请|申请流程|提交申请|审核进度|申请状态|撤回申请|\b(?:how (?:do i|to) apply|submit an application|application status|withdraw (?:my|an) application)\b/i,
+        '选择一个岗位并提交加入意向。回到工作台的“我的申请”可查看审核进度，也可在确认加入前撤回申请。',
+        'Select a role and submit your application. Open “My applications” to check its status or withdraw it before confirming your place.'],
+      [/收到邀请|接受邀请|确认邀请|确认加入|入队后|怎么入队|如何入队|\b(?:accept (?:my|the|an) invitation|confirm (?:and join|my place)|received an invitation)\b/i,
+        '收到邀请后，从工作台的“待处理”或“我的申请”打开邀请。核对岗位条件后点“确认加入”，再从“我的团队”进入团队。',
+        'Open the invitation from “To do” or “My applications.” Review the role requirements and choose “Confirm and join.” Then open the team from “My teams.”'],
+    ],
+    links: [
+      ['projects.html', '浏览项目库', 'Browse projects'],
+      ['workspace.html', '查看我的申请', 'My applications', { tab: 'applications' }],
+    ],
+  },
+  {
+    id: 'recruit',
+    title: ['发起项目并组队', 'Publish a project and build a team'],
+    steps: [
+      [/怎么发起|如何发起|怎么发布|如何发布|发布项目|发布招募|创建招募|\b(?:publish|create|start) (?:a |my )?project\b/i,
+        '从“我发起的项目”进入招募管理，填写简介、目标、预期成果和时间。逐个设置岗位的基础要求、人数与周投入。',
+        'Open recruitment from “My projects.” Fill in the summary, goal, expected outcome and dates. For each role, set its prerequisites, capacity and weekly hours.'],
+      [/发送邀请|发出邀请|邀请申请人|审核申请|\b(?:review applications|invite an applicant|send (?:an |the )?invitation)\b/i,
+        '先保存草稿，检查后再确认发布。到“审核与团队”处理申请并发送邀请。学生确认后，成员和剩余名额会同步更新。',
+        'Save a draft, review it, then publish. Go to “Review and team” to handle applications and send invitations. Membership and available places update after the student confirms.'],
+      [/修改招募|编辑招募|暂停招募|结束招募|招募版本|\b(?:edit|pause|end) recruitment\b/i,
+        '可在招募管理页编辑岗位条件、暂停或结束招募，也可以查看已保存的版本和操作记录。',
+        'Use the recruitment page to edit role requirements, pause or end recruitment, or view saved versions and activity.'],
+    ],
+    links: [
+      ['publish.html', '发布招募', 'Create a project'],
+      ['workspace.html', '我发起的项目', 'My projects', { tab: 'manage' }],
+    ],
+  },
+  {
+    id: 'team',
+    title: ['分任务与共享资料', 'Assign tasks and share resources'],
+    steps: [
+      [/分配任务|指派任务|建立任务|创建任务|任务看板|\b(?:assign|create) (?:a |the )?task\b|\btask board\b/i,
+        '从“我的团队”打开任务看板。负责人可设置交付成果、责任人、截止时间、前置任务和验收标准。',
+        'Open the task board from “My teams.” Owners can set the deliverable, assignee, deadline, prerequisites and acceptance criteria.'],
+      [/开始任务|提交成果|提交任务|任务验收|验收任务|退回任务|\b(?:start|submit|review) (?:my |a |the )?(?:task|deliverable|work)\b/i,
+        '责任人开始任务并提交成果链接。负责人验收，也可以填写意见后退回修改。',
+        'The assignee starts the task and submits a link to the output. The owner reviews it and can request changes with a note.'],
+      [/共享资料|分享链接|资料链接|链接失效|链接打不开|\b(?:shared resources|resource link|broken link)\b/i,
+        '在“我的团队”打开“共享资料”保存链接。发现链接打不开时，点击资料旁的“反馈问题”。资料提交者或负责人可核对状态并替换地址。',
+        'Open “Shared resources” from “My teams” to save links. If one does not open, use “Report an issue” beside it. The contributor or owner can review its status and replace the address.'],
+    ],
+    links: [['workspace.html', '查看我的团队', 'My teams', { tab: 'teams' }]],
+  },
+]
