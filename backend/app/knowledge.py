@@ -95,10 +95,10 @@ def article_results(db, question, article_id, *, for_model=False):
         item = dict(article)
         patterns, _ = search_patterns(question)
         item["excerpt"] = relevant_excerpt(item.pop("body"), patterns, for_model=for_model)
-        items = [item]
+        items = [item] if for_model or any(re.search(pattern, item["excerpt"], re.I) for pattern in patterns) else []
         result = {"kind": "articles", "items": items,
                   "article_context": {"id": item["id"], "title": item["title"], "revision": item["revision"]}}
-    if model_key() and (items or indexed_content_available(db, article_id)):
+    if model_key() and (items or article_id is not None or indexed_content_available(db, article_id)):
         result["model_available"] = True
     return result
 

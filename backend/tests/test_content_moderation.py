@@ -104,6 +104,11 @@ def test_article_review_revision_and_hidden_search():
     scoped = request(reader, "POST", "/knowledge/search", json=followup)
     assert scoped["article_context"] == {"id": draft["article_id"], "title": original["title"], "revision": 1}
     assert [(item["id"], item["revision"]) for item in scoped["items"]] == [(draft["article_id"], 1)]
+    unrelated = request(reader, "POST", "/knowledge/search", json={
+        "question": "学校大创申报的官方截止是哪天？", "context_article_id": draft["article_id"],
+    })
+    assert unrelated["article_context"] == scoped["article_context"]
+    assert unrelated["items"] == []
 
     revision = request(author,"POST",article_path+"/versions",201,
                        json=article_input("校内图像标注流程修订版"))
