@@ -123,6 +123,28 @@ def test_rule_matching_reproducible_and_excludes_unavailable_roles():
     assert public[1]["matched_skills"] == [learned] and public[1]["missing_skills"] == [missing]
 
 
+def test_flexible_matching_shows_low_scoring_roles_with_time_and_direction_gaps():
+    owner, student = account(), account()
+    token = secrets.token_hex(5)
+    direction, skill = f"flex-{token}", f"skill-{token}"
+    related = project(owner, direction, [skill], hours=4)
+    nearby = project(owner, f"other-{token}", [skill], hours=1)
+    paused = project(owner, direction, [skill], hours=1)
+    request(owner, "POST", f"/projects/{paused['id']}/recruitment-status", json={"status": "paused"})
+    query = {"flexible": True, "directions": [direction], "skills": [skill], "weekly_hours": .5}
+    for path in ("/recommendations/preview", "/recommendations/rules"):
+        result = request(student, "POST", path, json=query)
+        assert result["method"] == "recommendation-points-v1" and result["low_confidence"]
+        items = result["items"]
+        assert [item["project_id"] for item in items[:2]] == [related["id"], nearby["id"]]
+        assert items[0]["time_points"] == -17.5 and items[0]["direction_points"] == 20
+        assert items[1]["time_points"] == -2.5 and items[1]["direction_points"] == 0
+        assert paused["id"] not in {item["project_id"] for item in items}
+        assert items[0]["ranking_score"] == pytest.approx(32.5 / 75)
+        strict = request(student, "POST", path, json={**query, "limit_hours": True})
+        assert all(item["min_hours"] <= .5 for item in strict["items"])
+
+
 def test_semantic_matching_reranks_only_eligible_roles(monkeypatch):
     # Run against the in-process API so the provider substitute receives its requests.
     monkeypatch.delenv("TONGYAN_TEST_LIVE_HTTP", raising=False)
@@ -300,6 +322,10 @@ def test_pgvector_recalls_roles_outside_rule_shortlist_and_rechecks_capacity(mon
     refreshed = request(student, "POST", path, json=query)
     assert role_id not in {item["role_id"] for item in refreshed["items"]}
     assert len(calls) == 2
+    flexible = request(student, "POST", path, json=dict(query, flexible=True, weekly_hours=1))
+    assert flexible["method"] == "recommendation-points-v1-semantic" and flexible["low_confidence"]
+    assert flexible["items"] and all(item["time_points"] < 0 for item in flexible["items"])
+    assert role_id not in {item["role_id"] for item in flexible["items"]}
 
 
 def test_ai_match_intent_extracts_grounded_editable_criteria(monkeypatch):
