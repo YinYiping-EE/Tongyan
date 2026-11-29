@@ -10,15 +10,23 @@
 
 成员可从工作台或项目库打开试用指南，了解注册、申请、发布、任务与资料的操作步骤。团队验收结果见 [非 AI 试用验收报告](../../docs/同研非AI试用验收报告.md)。
 
-先按 [W2 本地启动说明](../../docs/W2-运行与验收.md) 准备后端虚拟环境、已迁移的独立开发数据库、`DATABASE_URL` 和 `JWT_SECRET`。在仓库根目录安装前端编译依赖并打包。
+准备 Python 3.11 或 3.12、Node.js 22.12 或以上版本，以及一个空的独立 PostgreSQL 数据库。在同一个 PowerShell 窗口中，让 `DATABASE_URL` 指向该库，并设置本地 `JWT_SECRET`。数据库可以沿用 [W2 的 Compose 启动方法](../../docs/W2-运行与验收.md#启动)。
 
 ```powershell
+py -3.11 -m venv backend/.venv
+.\backend\.venv\Scripts\python -m pip install --require-hashes --only-binary=:all: -r backend/requirements.lock
 npm --prefix frontend ci
+Push-Location backend
+.\.venv\Scripts\python -m alembic upgrade head
+.\.venv\Scripts\python -m app.invites
+Pop-Location
 .\backend\.venv\Scripts\python scripts/package.py --live-catalog
 .\backend\.venv\Scripts\python scripts/serve_live_catalog.py
 ```
 
-打开 [本地项目库](http://127.0.0.1:8877/tongyan/projects.html)。本地联调脚本只监听回环地址，将静态页面和 API 放在同一来源。若编译器已安装在另一个工作树，可用 `--tsc` 指定其 `typescript/bin/tsc` 路径。
+使用 Python 3.12 时，将首行的 `-3.11` 改为 `-3.12`。浏览器打开 [本地试用入口](http://127.0.0.1:8877/tongyan/)，从工作台用生成的一次性邀请码注册。项目库初始为空，账号登录后可保存草稿和发布首个项目。本地服务在 `127.0.0.1:8877` 提供同源页面和 API。
+
+2026 年 11 月 29 日从干净检出以 Python 3.11、Node.js 24 和独立 PostgreSQL 16 复跑上述启动流程。五个浏览器会话通过了注册、登录、发布、申请、确认加入、成果提交及负责人验收。
 
 带 `--live-catalog` 的打包命令生成 `dist/tongyan-live-catalog.zip`。默认命令仍生成 `dist/tongyan-static.zip`。联调包中，首页公开列表、项目库、工作台、招募发布、申请、团队协作、社团目录与经验库使用真实接口。首页“找项目”识别常见的方向、周投入时间和新手条件，打开带筛选条件的项目库。“问经验”在已发布文章中按关键词检索，在首页显示相关原文、出处、版本及更新时间。访问全文时，若文章已有新版，页面会标明当前版本。缺少相关内容时可补充关键词，或转到经验库浏览。静态原型继续使用原有示例。
 
