@@ -29,10 +29,9 @@ old_schema=008_resource_link_status
 origin=https://47.117.170.115
 stage_env=
 rollback_dir=
-maintenance=0
+marker_token=
 api_stopped=0
 config_switched=0
-opened=0
 
 exec 9>/run/lock/tongyan-pilot-rollout.lock
 flock -n 9
@@ -106,7 +105,7 @@ restore_environment() {
 finish() {
     local status=$?
     trap - EXIT
-    if (( maintenance && ! opened )); then
+    if [[ -n "$marker_token" && "$marker" -ef "$marker_token" ]]; then
         if (( api_stopped )); then
             if systemctl stop "$api_unit" &&
                switch_link "$api_root/current" "$old_api" &&
@@ -126,9 +125,13 @@ finish() {
     if [[ -n "$stage_env" ]]; then
         rm -f -- "$stage_env"
     fi
+    if [[ -n "$marker_token" ]]; then
+        rm -f -- "$marker_token"
+    fi
     exit "$status"
 }
 trap finish EXIT
+trap 'exit 129' HUP
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
@@ -139,8 +142,8 @@ stage_env=$("${prepare[@]}")
 [[ "$stage_env" =~ ^/etc/tongyan-pilot/\.api-011-[a-zA-Z0-9_]+\.env$ ]]
 cmp -s -- "$api_env" "$rollback_dir/api.env"
 
-(set -C; : >"$marker")
-maintenance=1
+marker_token=$(mktemp "$api_root/.maintenance-011.XXXXXXXX")
+ln -T -- "$marker_token" "$marker"
 probe=( "$python" "$api/scripts/check_pilot_proxy.py" "$origin" --check-shared-routes )
 "${probe[@]}" --maintenance
 api_stopped=1
@@ -178,8 +181,8 @@ print(f"Preserved {len(source_tables)} existing business tables.")
 PY
 
 cmp -s -- "$api_env" "$rollback_dir/api.env"
-mv -f -- "$stage_env" "$api_env"
 config_switched=1
+mv -f -- "$stage_env" "$api_env"
 stage_env=
 switch_link "$api_root/current" "$api"
 systemctl start "$api_unit"
@@ -187,6 +190,5 @@ require_schema "$target_schema"
 switch_link "$site_root/current" "$site"
 "${probe[@]}" --maintenance --site-archive "$archive"
 rm -f -- "$marker"
-opened=1
 "${probe[@]}" --read-only --expected-schema "$target_schema" --site-archive "$archive"
 printf 'Pilot API and frontend are serving schema 011. Previous database and rollback configuration retained.\n'
