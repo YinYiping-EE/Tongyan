@@ -392,9 +392,10 @@ function guideAnswer(question) {
     </li>`).join('')}</ul>`
 }
 
-function experienceExcerpts(items, canFollowUp = true) {
+function experienceExcerpts(items, canFollowUp = true, verified = false) {
   return `<ul class="experience-results">${items.map((item) => `<li>
-    <h3>${pageLink('library.html', escape(item.title), { id: item.id, revision: item.revision }, 'experience-title')}</h3>
+    <h3><a class="experience-title" href="${escape(linkTo('library.html', { id: item.id, revision: item.revision })
+      + (verified ? '#' + new URLSearchParams({ quote: item.excerpt }) : ''))}">${escape(item.title)}</a></h3>
     <p>${escape(item.excerpt)}</p>
     <p class="article-meta">${escape(item.source)} · v${item.revision} · ${beijingDate(item.updated_at)}</p>
     ${canFollowUp && !(currentContext?.kind === 'article' && currentContext.id === item.id)
@@ -406,24 +407,30 @@ function experienceExcerpts(items, canFollowUp = true) {
 
 function modelExtracts(state) {
   if (!state.result.model_available || !api.auth.account()) return ''
-  const itemList = (items, canFollowUp) => `<h3 data-model-heading tabindex="-1">${t('AI 摘录', 'AI-selected excerpts')}</h3>
-      ${experienceExcerpts(items, canFollowUp)}`
+  const itemList = (items, canFollowUp) => `<h3 data-model-heading tabindex="-1">${t('已核对的原文引文', 'Verified excerpts')}</h3>
+      ${experienceExcerpts(items, canFollowUp, true)}`
   if (state.modelItems?.length) {
     return itemList(state.modelItems)
   }
   const hasSources = state.result.items.length > 0
-  const empty = hasSources
-    ? t('暂时无法整理，请查看下方原文片段。', 'AI excerpts are unavailable. See the original excerpts below.')
-    : t('AI 暂时没有找到可引用的资料。', 'AI could not find an excerpt to cite.')
+  const official = /报名|截止|官方通知|registrat|deadline/i.test(state.question)
+  const empty = state.articleId
+    ? t('这篇文章中没有找到能回答此问题的原文。可结束追问后搜索全部经验。',
+      'No passage in this article answers the question. Clear the article scope to search the library.')
+    : t('经验库中没有找到能回答此问题的原文。可补充具体任务，或查看相关资料。',
+      'No passage in the library answers the question. Add a specific task or browse related articles.')
   const status = state.modelError === 'HTTP_429'
     ? t('AI 请求较多，请稍后重试。', 'AI is busy. Please try again shortly.')
     : state.modelError ? t('回答未完成，可以重试。', 'The answer was interrupted. You can try again.')
       : state.modelItems ? empty : ''
   const busy = state.modelStage === 'extracting' ? t('正在核验引用…', 'Verifying excerpts…')
     : t('正在检索经验库…', 'Searching the library…')
-  const action = hasSources ? t('用 AI 提取要点', 'Extract key points with AI')
+  const action = hasSources || state.articleId ? t('用 AI 查找原文依据', 'Find supporting passages with AI')
     : t('用 AI 检索经验库', 'Search the library with AI')
-  return `${status ? `<p role="status">${status}</p>` : ''}<button type="button" class="text-button" data-extract-experience
+  return `${status ? `<p role="status">${status}</p>` : ''}
+    ${state.modelItems && official ? `<p>${t('校内报名和截止时间以学校发布的正式通知为准。',
+      'Check official university notices for registration and deadlines.')}</p>` : ''}
+    <button type="button" class="text-button" data-extract-experience
     aria-disabled="${Boolean(state.modelController)}">${state.modelController ? busy : action}</button>
     ${state.modelPending?.length ? itemList(state.modelPending, false) : ''}`
 }
@@ -458,12 +465,14 @@ function renderExperience() {
   } else if (guide) {
     content = ''
   } else if (result?.items.length) {
-    content = `${modelExtracts(experience)}
-      <p>${t('以下片段来自已发布文章。', 'Excerpts from published articles.')}</p>
-      ${experienceExcerpts(result.items, !experience.modelController)}${libraryLink}`
+    const keywords = experienceExcerpts(result.items, !experience.modelController)
+    const label = t('关键词检索片段', 'Keyword search excerpts')
+    const candidates = experience.modelItems !== undefined
+      ? `<details><summary>${label}</summary>${keywords}</details>` : `<p>${label}</p>${keywords}`
+    content = `${modelExtracts(experience)}${candidates}${libraryLink}`
   } else if (result) {
     content = `${modelExtracts(experience)}
-      ${experience.modelItems !== undefined || experience.modelError ? '' : `<p>${t('没有找到相关经验。试试补充项目方向或任务关键词。',
+      ${experience.modelItems !== undefined || experience.modelError || experience.modelController ? '' : `<p>${t('没有找到相关片段。试试补充项目方向或任务关键词。',
       'No relevant articles found. Try a project topic or a specific task.')}</p>`}${libraryLink}
       ${pageLink('guide.html', t('查看试用指南', 'Read the pilot guide'), {}, 'text-button')}`
   }
@@ -474,7 +483,7 @@ function renderExperience() {
   document.dispatchEvent(new CustomEvent('tongyan:home-render', { detail: experienceOutput }))
 }
 
-async function extractExperience() {
+async function extractExperience(focusButton = false) {
   const state = experience
   if (state.modelController) return
   const controller = new AbortController()
@@ -484,7 +493,7 @@ async function extractExperience() {
   state.modelStage = undefined
   state.modelPending = []
   renderExperience()
-  experienceOutput.querySelector('[data-extract-experience]')?.focus({ preventScroll: true })
+  if (focusButton) experienceOutput.querySelector('[data-extract-experience]')?.focus({ preventScroll: true })
   const timeout = setTimeout(() => controller.abort(), 32000)
   try {
     const { items } = await api.knowledge.streamAnswer(state.question, (update) => {
@@ -497,7 +506,7 @@ async function extractExperience() {
     }, controller.signal, state.articleId)
     state.modelItems = items
   } catch (error) {
-    if (isUnauthorized(error) && experience === state && !experienceOutput.hidden) goToSignIn()
+    if (focusButton && isUnauthorized(error) && experience === state && !experienceOutput.hidden) goToSignIn()
     else state.modelError = error?.code || 'ANSWER_INCOMPLETE'
   } finally {
     clearTimeout(timeout)
@@ -549,6 +558,12 @@ async function searchExperience(question, projectId = null, recruitmentOnly = fa
     renderContext()
     renderExperience()
   }
+  const state = experience
+  if (!projectId && !recruitmentOnly && state.result?.kind === 'articles' && state.result.model_available
+      && (articleId || !guideAnswer(question))) {
+    if ((api.auth.account() || await accountReady) && experience === state && !experienceOutput.hidden
+        && state.modelItems === undefined && !state.modelError) extractExperience()
+  }
 }
 
 document.addEventListener('tongyan:search-experience', (event) => {
@@ -563,7 +578,7 @@ experienceOutput.addEventListener('click', (event) => {
     searchExperience(experience.question, experience.projectId, experience.recruitmentOnly)
     return
   }
-  if (event.target.closest('[data-extract-experience]')) extractExperience()
+  if (event.target.closest('[data-extract-experience]')) extractExperience(true)
   if (event.target.closest('[data-action="dismiss-response"]')) experience?.modelController?.abort()
   const followUp = event.target.closest('[data-followup-article]')
   if (!followUp || askButton.disabled || experience?.modelController || experience?.result?.kind !== 'articles') return

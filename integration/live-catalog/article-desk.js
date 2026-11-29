@@ -17,8 +17,17 @@ export function articleSource(article) {
   </dl>`
 }
 
-export function plainBody(text) {
-  return `<div style="white-space:pre-wrap;overflow-wrap:anywhere">${escape(text)}</div>`
+export function plainBody(text, quote = '') {
+  let content = escape(text)
+  if (quote) {
+    const terms = quote.trim().split(/\s+/u).map((term) => term.replace(/[.*+?^$\x7b\x7d()|[\]\\]/g, '\\$&'))
+    const match = new RegExp(terms.join('\\s+'), 'u').exec(text)
+    if (match?.[0]) {
+      const end = match.index + match[0].length
+      content = `${escape(text.slice(0, match.index))}<mark data-cited-passage tabindex="-1">${escape(match[0])}</mark>${escape(text.slice(end))}`
+    }
+  }
+  return `<div style="white-space:pre-wrap;overflow-wrap:anywhere">${content}</div>`
 }
 
 function versionLabel(item) {

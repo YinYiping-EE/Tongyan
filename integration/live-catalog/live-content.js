@@ -120,13 +120,15 @@ function clubDetail(club) {
 
 function detail() {
   const item = response
+  const quote = citedRevision === item.revision
+    ? (new URLSearchParams(location.hash.slice(1)).get('quote') ?? '').trim() : ''
   const revised = citedRevision && item.revision !== citedRevision
     ? `<p class="work-note" role="status">${t('引用后文章已更新。以下为当前公开版本。', 'This article was updated after it was cited. The current version is shown below.')}</p>`
     : ''
   const body = clubDirectory ? clubDetail(item) : `<article class="article-reader">
     ${revised}
     <p class="article-topic">${escape(directionLabel(item.direction))} · ${escape(item.stage)}</p>
-    ${byline(item)}${articleSource(item)}${plainBody(item.body)}
+    ${byline(item)}${articleSource(item)}${plainBody(item.body, quote.length <= 180 ? quote : '')}
     <div class="work-shortcuts">${pageLink('index.html', t('就这篇文章提问', 'Ask about this article'),
       { mode: 'knowledge', about_article: item.id, about_revision: item.revision }, 'primary-button')}</div>
   </article>`
@@ -188,7 +190,15 @@ async function load() {
   } finally {
     loading = false
     draw()
+    showCitedPassage()
   }
+}
+
+function showCitedPassage() {
+  const passage = root.querySelector('[data-cited-passage]')
+  if (!passage) return
+  passage.focus({ preventScroll: true })
+  passage.scrollIntoView({ block: 'center' })
 }
 
 async function save(action, form) {
@@ -218,6 +228,9 @@ async function save(action, form) {
 
 document.querySelector(`[data-nav="${document.body.dataset.page}"]`)?.setAttribute('aria-current', 'page')
 setupPage(root, () => { store(); draw() })
+if (!clubDirectory && !desk && id) {
+  window.addEventListener('hashchange', () => { draw(); showCitedPassage() })
+}
 root.addEventListener('input', (event) => desk?.update(root, event.target.form))
 root.addEventListener('click', (event) => {
   if (event.target.closest('[data-submit-version]')) save('submit')
