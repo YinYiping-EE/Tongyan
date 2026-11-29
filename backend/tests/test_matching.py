@@ -1,0 +1,143 @@
+from datetime import datetime, timedelta, timezone
+import secrets
+
+from sqlalchemy import text
+
+from test_w2 import account, engine
+from test_w3 import invite, request, submit
+from test_team_workspace import join
+from test_content_moderation import administrator, article_input
+from app import matching
+
+
+def save_profile(client, skills, interest, hours=4):
+    request(client,"PUT","/me/profile",json={"display_name":"规则匹配联调学生","skills":skills,
+            "interest":interest,"weekly_hours":hours})
+
+
+def project(owner, direction, skills, *, hours=4, beginner=True, capacity=1, second=False):
+    now = datetime.now(timezone.utc)
+    role = {"name":"规则联调岗位","capacity":capacity,"min_hours":hours,"accepts_beginners":beginner,
+            "prerequisites":"理解岗位的基本工作方法","responsibilities":"完成本轮资料记录","required_skills":skills}
+    roles = [role,dict(role,name="备选岗位")] if second else [role]
+    draft = request(owner,"POST","/projects",201,json={
+        "title":"规则匹配联调项目","category":"课程项目","direction":direction,"goal":"验证规则结果",
+        "expected_output":"复核记录","starts_at":(now+timedelta(days=3)).isoformat(),
+        "ends_at":(now+timedelta(days=40)).isoformat(),"deadline":(now+timedelta(days=2)).isoformat(),
+        "roles":roles,
+    })
+    request(owner,"POST",f"/projects/{draft['id']}/publish")
+    return draft
+
+
+def test_coverage_finds_a_group_missed_by_the_first_greedy_candidates():
+    needed = set("abcdef")
+    candidates = [
+        {"application_id": i, "user_id": i, "role_id": 1, "skill_set": set("abcd")}
+        for i in range(1, 9)
+    ] + [
+        {"application_id": 9, "user_id": 9, "role_id": 1, "skill_set": set("abe")},
+        {"application_id": 10, "user_id": 10, "role_id": 2, "skill_set": set("cdf")},
+    ]
+    slots = {1: 1, 2: 1}
+    assert all(unseen for _, unseen in matching.greedy_groups(candidates, needed, slots).values())
+    groups, limited = matching.build_groups(candidates, needed, slots)
+    assert not limited and groups == matching.build_groups(list(reversed(candidates)), needed, slots)[0]
+    assert groups[0]["feasible"] and len(groups) <= 3
+    assert {c["application_id"] for c in groups[0]["candidates"]} == {9, 10}
+
+
+def test_coverage_keeps_constraints_and_discloses_search_limits(monkeypatch):
+    needed = {"sql", "git"}
+    candidates = [
+        {"application_id": 1, "user_id": 25, "role_id": 1, "skill_set": {"sql"}},
+        {"application_id": 2, "user_id": 25, "role_id": 2, "skill_set": {"git"}},
+    ]
+    groups, limited = matching.build_groups(candidates, needed, {1: 1, 2: 1})
+    assert not limited and groups and all(not group["feasible"] for group in groups)
+    assert all(len(group["candidates"]) == 1 for group in groups)
+    monkeypatch.setattr(matching, "GROUP_SEARCH_LIMIT", 1)
+    assert matching.build_groups(candidates, needed, {1: 1, 2: 1}) == (groups, True)
+
+
+def test_rule_matching_reproducible_and_excludes_unavailable_roles():
+    owner, student, stranger = account(), account(), account()
+    token = secrets.token_hex(5)
+    direction, learned, missing = f"dir-{token}", f"skill-{token}", f"gap-{token}"
+    save_profile(student,[learned.upper()],direction)
+    almost = project(owner,direction,[learned,missing,learned.upper()],second=True)
+    ideal = project(owner,direction,[learned])
+    expensive = project(owner,direction,[learned],hours=6)
+    experienced = project(owner,direction,[learned],beginner=False)
+    paused = project(owner,direction,[learned])
+    request(owner,"POST",f"/projects/{paused['id']}/recruitment-status",json={"status":"paused"})
+    expired = project(owner,direction,[learned])
+    removed = project(owner,direction,[learned])
+    with engine.begin() as conn:
+        conn.execute(text("UPDATE projects SET deadline=now()-interval '1 second' WHERE id=:p"),{"p":expired["id"]})
+        conn.execute(text("UPDATE projects SET hidden_at=now() WHERE id=:p"),{"p":removed["id"]})
+    full = project(owner,direction,[learned])
+    join(owner,stranger,full["id"],full["roles"][0]["id"])
+
+    assert request(owner,"POST","/recommendations/rules",422,json={})["code"] == "AVAILABILITY_REQUIRED"
+    query = {"beginners":True,"directions":[direction,direction.upper()]}
+    result = request(student,"POST","/recommendations/rules",json=query)
+    assert result == request(student,"POST","/recommendations/rules",json=query)
+    items = result["items"]
+    first, second = items[:2]
+    assert [first["project_id"],second["project_id"]] == [ideal["id"],almost["id"]]
+    assert second["role_id"] == almost["roles"][0]["id"]
+    assert second["matched_skills"] == [learned] and second["missing_skills"] == [missing]
+    assert float(first["score"]) == 1 and float(second["score"]) == .65
+    blocked = {role["id"] for role in [expensive,experienced,paused,expired,removed,full]}
+    assert not blocked.intersection(item["project_id"] for item in items)
+
+    admin = administrator()
+    draft = request(owner,"POST","/articles",201,json=dict(article_input("规则匹配入门经验"),direction=direction))
+    assert request(student,"POST","/recommendations/rules",json=query)["items"][0]["preparation_articles"] == []
+    version_path = f"/article-versions/{draft['id']}"
+    request(owner,"POST",version_path+"/submit")
+    request(admin,"POST",version_path+"/review",json={"decision":"publish","note":"已核对作者授权"})
+    guides = request(student,"POST","/recommendations/rules",json=query)["items"][0]["preparation_articles"]
+    assert [guide["id"] for guide in guides] == [draft["article_id"]]
+    request(admin,"POST",f"/admin/articles/{draft['article_id']}/hide",204)
+    assert request(student,"POST","/recommendations/rules",json=query)["items"][0]["preparation_articles"] == []
+
+    submit(student,ideal["id"],ideal["roles"][0]["id"])
+    remaining = request(student,"POST","/recommendations/rules",json=query)["items"]
+    assert ideal["id"] not in {item["project_id"] for item in remaining}
+
+
+def test_coverage_uses_project_scoped_candidates_and_role_capacity():
+    owner, a, b, mid, outsider = [account() for _ in range(5)]
+    save_profile(owner,["Python"],"ai")
+    target = project(owner,"ai",["Python","SQL","Review"],capacity=1)
+    path = f"/projects/{target['id']}/coverage"
+    role = target["roles"][0]["id"]
+    other = project(owner,"ai",["Review"])
+    save_profile(outsider,["Review"],"ai")
+    submit(outsider,other["id"],other["roles"][0]["id"])
+    save_profile(a,["SQL"],"ai")
+    a_app = submit(a,target["id"],role)
+    save_profile(b,["Review"],"ai")
+    b_app = submit(b,target["id"],role)
+    request(a,"GET",path,404)
+    partial = request(owner,"GET",path)
+    assert partial["covered_skills"] == ["python"]
+    assert partial["missing_skills"] == ["review","sql"]
+    assert all(not group["feasible"] and len(group["candidates"])==1 for group in partial["groups"])
+    assert {c["application_id"] for group in partial["groups"] for c in group["candidates"]} == {a_app["id"],b_app["id"]}
+    save_profile(mid,["Review","SQL"],"ai")
+    middle = submit(mid,target["id"],role)
+    suggested = request(owner,"GET",path)["groups"][0]
+    assert suggested["feasible"] and [c["application_id"] for c in suggested["candidates"]] == [middle["id"]]
+    proposal = invite(owner,middle)
+    with engine.begin() as conn:
+        conn.execute(text("UPDATE invitations SET expires_at=now()-interval '1 second' WHERE id=:id"),
+                     {"id":proposal["id"]})
+    assert all(not group["feasible"] for group in request(owner,"GET",path)["groups"])
+    chosen = invite(owner,a_app)
+    request(a,"POST",f"/invitations/{chosen['id']}/accept")
+    final = request(owner,"GET",path)
+    assert final["covered_skills"] == ["python","sql"] and final["missing_skills"] == ["review"]
+    assert final["roles"][0]["remaining_capacity"] == 0 and final["groups"] == []

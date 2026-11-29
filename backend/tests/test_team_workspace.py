@@ -1,0 +1,201 @@
+from datetime import datetime, timedelta, timezone
+
+from test_w2 import account
+from test_w3 import invite, profile, project, request, submit
+
+
+def join(owner, student, project_id, role_id):
+    profile(student)
+    invitation = invite(owner, submit(student, project_id, role_id))
+    return request(student, "POST", f"/invitations/{invitation['id']}/accept")["membership"]["id"]
+
+
+def task_input(assignee, **overrides):
+    return dict({
+        "title": "标注首批样本",
+        "deliverable": "提供带样本编号的标注表",
+        "criteria": "全表无重复编号，逐项完成复核",
+        "deadline": (datetime.now(timezone.utc) + timedelta(days=3)).isoformat(),
+        "assignee_membership_id": assignee,
+    }, **overrides)
+
+
+def test_contact_is_private_unless_shared_with_current_teammates():
+    owner, student, outsider = account(), account(), account()
+    project_id, role_id = project(owner)
+    path = f"/projects/{project_id}"
+    team = path+"/team"
+    details = {"display_name": "联调学生", "skills": ["Python"], "interest": "ai", "weekly_hours": 4}
+    contact = "student@example.com"
+    saved = request(student, "PUT", "/me/profile", json=dict(details, contact=contact))
+    assert saved["contact"] == contact and not saved["share_contact"]
+
+    application = submit(student, project_id, role_id)
+    invitation = invite(owner, application)
+    request(student, "GET", team, 404)
+    request(student, "POST", f"/invitations/{invitation['id']}/accept")
+
+    def teammate_contact():
+        return request(owner, "GET", team)["members"][1]["contact"]
+
+    assert teammate_contact() is None
+    request(student, "PUT", "/me/profile", json=dict(details, share_contact=True))
+    saved = request(student, "PUT", "/me/profile", json=details)
+    assert saved["share_contact"] and teammate_contact() == contact
+    request(outsider, "GET", team, 404)
+    assert contact not in str(request(outsider, "GET", path))
+    assert "contact" not in request(owner, "GET", path+"/applications")["items"][0]["profile_snapshot"]
+
+    request(student, "PUT", "/me/profile", json=dict(details, share_contact=False))
+    assert teammate_contact() is None
+    assert request(student, "GET", "/me/profile")["contact"] == contact
+    saved = request(student, "PUT", "/me/profile", json=dict(details, contact="  ", share_contact=True))
+    assert saved["contact"] is None and not saved["share_contact"]
+    request(student, "PUT", "/me/profile", json=dict(details, contact=contact, share_contact=True))
+    request(student, "POST", team+"/leave")
+    request(student, "GET", team, 404)
+    assert len(request(owner, "GET", team)["members"]) == 1
+
+
+def test_resource_link_report_and_review_follow_the_current_link_version():
+    owner, student, outsider = account(), account(), account()
+    project_id, role_id = project(owner)
+    join(owner, student, project_id, role_id)
+    listing = f"/projects/{project_id}/resources"
+    original = {"name": "团队资料", "url": "https://example.com/original", "description": "样本核对说明"}
+    entry = request(owner, "POST", listing, 201, json=original)
+    target = f"/resources/{entry['id']}"
+    review = target + "/link-status"
+    feedback = {"target_type": "resource", "target_id": entry["id"], "category": "broken_link",
+                "description": "打开链接后无法看到对应文档", "resource_version": entry["version"]}
+    assert entry["link_status"] == "unchecked"
+    request(outsider, "POST", "/feedback", 404, json=feedback)
+    request(outsider, "PUT", review, 404, json={"version": 1, "status": "broken"})
+    request(student, "PUT", review, 403, json={"version": 1, "status": "broken"})
+
+    report = request(student, "POST", "/feedback", 201, json=feedback)
+    updated = request(student, "GET", listing)["items"][0]
+    assert updated["link_status"] == "reported" and updated["version"] == 2
+    assert set(updated) == set(entry) and updated["author_id"] == entry["author_id"] != report["author_id"]
+    assert request(owner, "PUT", review, 409, json={"version": 1, "status": "broken"})["code"] == "VERSION_CONFLICT"
+    broken = request(owner, "PUT", review, json={"version": 2, "status": "broken"})
+    same_link = request(owner, "PUT", target, json=dict(original, name="新标题", version=broken["version"]))
+    assert same_link["link_status"] == "broken"
+    replacement = request(owner, "PUT", target, json=dict(original, url="https://example.com/new", version=same_link["version"]))
+    assert replacement["link_status"] == "unchecked"
+    request(student, "POST", "/feedback", 409, json=dict(feedback, resource_version=broken["version"]))
+    assert request(student, "GET", listing)["items"][0]["link_status"] == "unchecked"
+    working = request(owner, "PUT", review, json={"version": replacement["version"], "status": "working"})
+    assert working["link_status"] == "working"
+    assert [item["id"] for item in request(student, "GET", "/me/feedback")["items"]] == [report["id"]]
+    request(student, "POST", f"/projects/{project_id}/team/leave")
+    request(student, "POST", "/feedback", 404, json=dict(feedback, resource_version=working["version"]))
+
+
+def test_task_assignment_dependencies_and_review():
+    owner, student, outsider = account(), account(), account()
+    project_id, role_id = project(owner)
+    member_id = join(owner, student, project_id, role_id)
+    board = f"/projects/{project_id}/tasks"
+    other_id, _ = project(owner)
+    other_owner = request(owner, "GET", f"/projects/{other_id}/team")["members"][0]["id"]
+    other_task = request(owner, "POST", f"/projects/{other_id}/tasks", 201, json=task_input(other_owner))
+    request(outsider, "GET", board, 404)
+    request(student, "POST", board, 403, json=task_input(member_id))
+    assert request(owner, "POST", board, 422, json=task_input(other_owner))["code"] == "INVALID_ASSIGNEE"
+    assert request(owner, "POST", board, 422, json=task_input(member_id,
+        prerequisite_ids=[other_task["id"]]))["code"] == "INVALID_PREREQUISITE"
+    assert request(owner, "POST", board, 422, json=task_input(member_id,
+        deadline="2099-01-01T00:00:00Z"))["code"] == "TASK_AFTER_PROJECT_END"
+
+    first = request(owner, "POST", board, 201, json=task_input(member_id))
+    second = request(owner, "POST", board, 201, json=task_input(member_id,
+        prerequisite_ids=[first["id"]]))
+    assert second["unfinished_prerequisite_ids"] == [first["id"]]
+    path = f"/tasks/{first['id']}"
+    assert request(owner, "PUT", path, 409, json=task_input(member_id, version=1,
+        prerequisite_ids=[second["id"]]))["code"] == "TASK_CYCLE"
+    request(owner, "POST", path+"/start", 403, json={"version":1})
+    started = request(student, "POST", path+"/start", json={"version":1})
+    assert started["status"] == "in_progress"
+    assert request(student, "POST", path+"/submit", 409,
+        json={"version":1, "output_url":"https://example.com/report"})["code"] == "VERSION_CONFLICT"
+    submitted = request(student, "POST", path+"/submit",
+        json={"version":2, "output_url":"https://example.com/report"})
+    assert submitted["status"] == "awaiting_review"
+    request(student, "POST", path+"/review", 403, json={"version":3,"decision":"approve","note":"通过"})
+    returned = request(owner, "POST", path+"/review", json={"version":3,"decision":"return","note":"增加复核列"})
+    assert returned["status"] == "in_progress"
+    request(student, "POST", path+"/submit", json={"version":4,"output_url":"https://example.com/revised"})
+    completed = request(owner, "POST", path+"/review", json={"version":5,"decision":"approve","note":"复核完成"})
+    assert completed["status"] == "completed"
+    assert request(owner, "GET", board)["items"][1]["unfinished_prerequisite_ids"] == []
+    history = request(owner, "GET", path+"/history")["items"]
+    assert [event["action"] for event in history] == ["created","started","submitted","returned","submitted","approved"]
+    assert history[-1]["before_state"]["status"] == "awaiting_review"
+    assert history[-1]["after_state"]["status"] == "completed"
+
+
+def test_private_links_departure_and_reassignment():
+    owner, student, outsider = account(), account(), account()
+    project_id, role_id = project(owner)
+    member_id = join(owner, student, project_id, role_id)
+    team = f"/projects/{project_id}/team"
+    board = f"/projects/{project_id}/tasks"
+    links = f"/projects/{project_id}/resources"
+    entry = {"name":"样本规范","description":"本团队使用的标注规范","url":"https://example.com/spec"}
+    request(student, "POST", links, 422, json=dict(entry, url="javascript:alert(1)"))
+    request(student, "POST", links, 422, json=dict(entry, url="https://example.com/"+"a"*2048))
+    saved = request(student, "POST", links, 201, json=entry)
+    request(outsider, "GET", links, 404)
+    assert request(owner, "GET", links)["items"][0]["id"] == saved["id"]
+    revised = request(student, "PUT", f"/resources/{saved['id']}",
+        json=dict(entry, version=1, url="https://example.com/revised"))
+    assert revised["version"] == 2
+    task = request(owner, "POST", board, 201, json=task_input(member_id))
+    task_path = f"/tasks/{task['id']}"
+    first_output = "https://example.com/initial-result"
+    request(student, "POST", task_path+"/start", json={"version":1})
+    request(student, "POST", task_path+"/submit", json={"version":2,"output_url":first_output})
+    finished = request(owner, "POST", board, 201, json=task_input(member_id, title="完成标注复核"))
+    finished_path = f"/tasks/{finished['id']}"
+    request(student, "POST", finished_path+"/start", json={"version":1})
+    request(student, "POST", finished_path+"/submit", json={"version":2,"output_url":"https://example.com/final-review"})
+    request(owner, "POST", finished_path+"/review", json={"version":3,"decision":"approve","note":"已核对"})
+    request(student, "POST", team+"/leave")
+    request(student, "GET", links, 404)
+    request(student, "GET", board, 404)
+    request(student, "GET", team, 404)
+    assert request(student, "GET", "/me/teams")["items"] == []
+    assert request(owner, "GET", f"/projects/{project_id}")["roles"][0]["remaining_capacity"] == 1
+    request(student, "GET", task_path+"/history", 404)
+    request(outsider, "GET", task_path+"/history", 404)
+    moved, retained = request(owner, "GET", board)["items"]
+    assert moved["needs_reassignment"] and moved["assignee_membership_id"] is None
+    assert moved["output_url"] is None
+    assert (retained["status"], retained["assignee_name"], retained["assignee_departed"]) == ("completed", "联调学生", True)
+    original_history = request(owner, "GET", task_path+"/history")["items"]
+    submitted, departed = original_history[-2:]
+    assert submitted["action"] == "submitted" and submitted["actor_name"] == "联调学生"
+    assert submitted["after_state"]["output_url"] == first_output
+    assert departed["action"] == "assignee_departed" and departed["actor_name"] == "联调学生"
+    assert departed["before_state"]["assignee_membership_id"] == member_id
+    assert departed["previous_assignee_name"] == "联调学生" and departed["next_assignee_name"] is None
+    new_member = join(owner, outsider, project_id, role_id)
+    request(outsider, "PUT", "/me/profile", json={
+        "display_name": "接手成员", "skills": ["Python"], "interest": "ai", "weekly_hours": 4,
+    })
+    assigned = request(owner, "PUT", task_path, json=task_input(new_member, version=moved["version"]))
+    assert not assigned["needs_reassignment"]
+    assert assigned["assignee_name"] == "接手成员" and not assigned["assignee_departed"]
+    reassigned = request(outsider, "GET", task_path+"/history")["items"][-1]
+    assert reassigned["action"] == "reassigned" and reassigned["actor_name"] != "接手成员"
+    assert reassigned["previous_assignee_name"] is None and reassigned["next_assignee_name"] == "接手成员"
+    request(outsider, "POST", task_path+"/start", json={"version":assigned["version"]})
+    second_output = "https://example.com/updated-result"
+    request(outsider, "POST", task_path+"/submit", json={"version":assigned["version"]+1,"output_url":second_output})
+    history = request(owner, "GET", task_path+"/history")["items"]
+    assert [event["after_state"]["output_url"] for event in history if event["action"] == "submitted"] == [first_output, second_output]
+    request(owner, "POST", team+f"/members/{new_member}/remove")
+    request(outsider, "GET", links, 404)
+    assert request(owner, "GET", board)["items"][0]["needs_reassignment"]

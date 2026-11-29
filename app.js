@@ -3,13 +3,14 @@
   const $ = selector => document.querySelector(selector);
   const $$ = selector => [...document.querySelectorAll(selector)];
   const params = new URLSearchParams(location.search);
-  const view = params.get('view') === 'knowledge' ? 'knowledge' : 'discover';
+  const view = 'discover';
+  const liveHome = document.body.hasAttribute('data-live-home');
   const capture = params.get('capture') === '1';
   const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
-  let mode = view === 'knowledge' ? 'knowledge' : 'projects';
+  let mode = (params.get('mode') === 'knowledge' || params.get('view') === 'knowledge') ? 'knowledge' : 'projects';
   let busy = false;
   let toastTimer;
-  const saved = new Set();
+  const saved = new Set(window.TongyanStore.get().saved);
   const i18n = window.TongyanI18n;
   const iconPaths = {
     sparkles:'<path d="m12 3 2.5 6.5L21 12l-6.5 2.5L12 21l-2.5-6.5L3 12l6.5-2.5L12 3Z"/><path d="m20 2 .6 1.4L22 4l-1.4.6L20 6l-.6-1.4L18 4l1.4-.6L20 2Z"/>',
@@ -38,11 +39,17 @@
   function hydrateIcons(root = document) {
     root.querySelectorAll('[data-icon]').forEach(el => { el.innerHTML = icon(el.dataset.icon); });
   }
+  if (liveHome) document.addEventListener('tongyan:home-render', event => hydrateIcons(event.detail));
   const projects = window.TongyanData.projects;
   const prompts = {
     projects:[['Python 新手能参加什么？','我会 Python，每周可以投入 6 小时，想参加接收新手的 AI 项目。'],['想试试 Web 开发','我了解 HTML 和 CSS，每周能投入 6 小时，想参加 Web 开发项目。'],['每周只有 4 小时','我有 C 语言和电路基础，每周能投入 4 小时，想试试嵌入式项目。']],
     knowledge:[['加入 AI 项目要准备什么？','我只有 Python 基础，参加植物识别项目要准备什么？'],['新手能从哪些任务开始？','新手参加植物识别项目，可以从哪些任务开始？'],['如何判断项目适不适合我？','如何判断植物识别项目适不适合我？']],
   };
+  if (liveHome) prompts.knowledge = [
+    ['数据项目怎么开始？', '第一次做数据类科研，应该怎么开始？'],
+    ['Web 新手做什么？', '第一次加入 Web 项目，可以先做什么？'],
+    ['嵌入式项目怎么准备？', '第一次参加嵌入式项目，要提前准备什么？'],
+  ];
   const input = $('#ai-input');
   // Suggestions are placeholders only: never write animation text to the draft.
   let suggestionTimer;
@@ -98,7 +105,11 @@
       button.setAttribute('aria-pressed', String(selected));
     });
     $('#ask-label').textContent = mode === 'projects' ? '开始探索' : '提问同研';
-    $('#composer-label-text').textContent = mode === 'projects' ? '描述你的基础与时间' : '输入项目名称与问题';
+    $('#composer-label-text').textContent = mode === 'projects' ? '描述你的基础与时间'
+      : liveHome ? '输入项目名称或经验问题' : '输入项目名称与问题';
+    if (liveHome) $('#ai-note').lastChild.textContent = mode === 'projects'
+      ? '按方向、可投入时间和新手条件筛选项目库' : '查询项目招募和经验出处';
+    if (liveHome && mode === 'projects') $('#ai-response').hidden = true;
     renderPrompts();
     i18n.localize($('.hero-content'));
     startSuggestions(true);
@@ -106,15 +117,10 @@
   document.body.dataset.view = view;
   $(`[data-nav="${view}"]`).setAttribute('aria-current', 'page');
   $('#discover-view').hidden = view !== 'discover';
-  $('#knowledge-view').hidden = view !== 'knowledge';
-  $('.partner-strip').hidden = view === 'discover';
-  if (view === 'knowledge') {
-    document.title = '经验与问答 · 同研 Tongyan';
-    $('#hero-title').innerHTML = '每一个起步的问题，<span>都值得认真回答。</span>';
-    $('#hero-description').textContent = '从项目要求到学习准备，让有来源的经验帮你走好下一步。';
-  }
+  $('.partner-strip').hidden = true;
   setMode(mode);
   function renderProjects() {
+    if (liveHome) return;
     const beginner = $('#beginner-filter').getAttribute('aria-pressed') === 'true';
     const direction = $('#direction-filter').value;
     const time = $('#time-filter').value;
@@ -122,13 +128,30 @@
     $('#project-count').textContent = `${filtered.length} 个示例项目`;
     $('#empty-state').hidden = filtered.length > 0;
     $('#project-grid').innerHTML = filtered.map(project => `<article class="project-card" data-card="${project.id}">
-      <div class="card-top"><span class="project-symbol ${project.color}">${icon(project.icon)}</span><div><div class="project-category">${project.category}</div><div class="club-name">${icon('people')}${project.club}</div></div><button class="bookmark" type="button" data-save="${project.id}" aria-pressed="${saved.has(project.id)}" aria-label="${saved.has(project.id)?'取消收藏':'收藏'}${project.title}">${icon('bookmark')}</button></div>
-      <h3>${project.title}</h3><p class="project-description">${project.description}</p>
-      <div class="tag-row"><span class="tag beginner">接收新手</span>${project.tags.map(tag=>`<span class="tag">${tag}</span>`).join('')}<span class="tag recruit">招募中</span></div>
-      <div class="requirements"><span>所需基础</span><div>${project.foundation}</div></div>
-      <div class="card-meta"><span>${icon('clock')}每周 ${project.hours} 小时</span><span>${icon('people')}剩余 ${project.places} 个名额</span></div>
-      <div class="match-note ${project.id === 'plant' ? '' : 'neutral'}"><strong>${icon(project.id === 'plant'?'sparkles':'compass')}${project.id === 'plant' ? '推荐理由 · 基于示例画像' : '探索提示'}</strong>${project.reason}</div>
-      <div class="card-footer"><span class="deadline">${project.deadline} 截止 · 示例</span><button type="button" data-project="${project.id}">查看项目${icon('arrow-up-right')}</button></div>
+      <button class="project-cover" type="button" data-project="${project.id}">
+        <img src="./assets/projects/${project.id}.webp" alt="" width="640" height="480" decoding="async">
+        <span class="sr-only">${project.title}</span>
+      </button>
+      <div class="recommendation-info">
+        <div class="recommendation-title">
+          <h3>${project.title}</h3>
+          <button class="bookmark" type="button" data-save="${project.id}" aria-pressed="${saved.has(project.id)}" aria-label="${saved.has(project.id)?'取消收藏':'收藏'}${project.title}">${icon('bookmark')}</button>
+        </div>
+        <p class="club-name">${icon('people')}${project.club}</p>
+        <p class="recommendation-deadline">${icon('clock')}${project.deadline} 截止 · 示例</p>
+        <div class="project-topics">
+          <span>接收新手</span>
+          ${project.tags.map(tag => `<span>${tag}</span>`).join('')}
+        </div>
+        <details class="recommendation-detail">
+          <summary>${project.id === 'plant' ? '推荐理由 · 基于示例画像' : '探索提示'}</summary>
+          <p>${project.reason}</p>
+        </details>
+        <div class="recommendation-footer">
+          <span>每周 ${project.hours} 小时</span>
+          <button class="text-button" type="button" data-project="${project.id}">查看项目${icon('arrow-up-right')}</button>
+        </div>
+      </div>
     </article>`).join('');
     i18n.localize($('#discover-view'));
   }
@@ -175,7 +198,10 @@
   function showProject(id) {
     const project = projects.find(item => item.id === id);
     if (!project) return;
-    openDialog('项目详情 · 示例数据', `<h2 id="dialog-title">${project.title}</h2><p>${project.description}</p><div class="tag-row"><span class="tag beginner">接收新手</span><span class="tag recruit">招募中 · 示例状态</span><span class="tag">${project.club}</span></div><dl><dt>所需基础</dt><dd>${project.foundation}</dd><dt>加入后负责</dt><dd>${project.duty}</dd><dt>每周投入</dt><dd>${project.hours} 小时</dd><dt>剩余名额</dt><dd>${project.places} 人（示例业务数据）</dd><dt>截止时间</dt><dd>2026.${project.deadline}</dd></dl><h3>加入前，可以先做这些准备</h3><p>${project.prepare}</p><p>向负责人说明已有基础与可投入时间，确认任务安排后再决定加入。AI 推荐不会自动提交申请。</p><div class="dialog-actions"><button type="button" class="secondary-button" data-source="project:${project.id}">查看招募来源</button><button type="button" class="primary-button" data-apply="${project.id}">体验申请流程${icon('arrow-right')}</button></div>`);
+    const next = liveHome
+      ? `<button type="button" class="primary-button" data-action="directory">浏览项目库${icon('arrow-right')}</button>`
+      : `<button type="button" class="primary-button" data-apply="${project.id}">体验申请流程${icon('arrow-right')}</button>`;
+    openDialog('项目详情 · 示例数据', `<h2 id="dialog-title">${project.title}</h2><p>${project.description}</p><div class="tag-row"><span class="tag beginner">接收新手</span><span class="tag recruit">招募中 · 示例状态</span><span class="tag">${project.club}</span></div><dl><dt>所需基础</dt><dd>${project.foundation}</dd><dt>加入后负责</dt><dd>${project.duty}</dd><dt>每周投入</dt><dd>${project.hours} 小时</dd><dt>剩余名额</dt><dd>${project.places} 人（示例业务数据）</dd><dt>截止时间</dt><dd>2026.${project.deadline}</dd></dl><h3>加入前，可以先做这些准备</h3><p>${project.prepare}</p><p>向负责人说明已有基础与可投入时间，确认任务安排后再决定加入。AI 推荐不会自动提交申请。</p><div class="dialog-actions"><button type="button" class="secondary-button" data-source="project:${project.id}">查看招募来源</button>${next}</div>`);
   }
   function showSource(id) {
     if (id === 'project' || id.startsWith('project:')) {
@@ -198,26 +224,25 @@
     if (button.dataset.source) showSource(button.dataset.source);
     if (button.dataset.save) {
       const id = button.dataset.save;
+      const changed=window.TongyanStore.change(s=>{s.saved=s.saved.includes(id)?s.saved.filter(v=>v!==id):[...s.saved,id];});
+      if(!changed){notify('浏览器无法保存，请允许网站存储后重试。');return;}
       if(saved.has(id))saved.delete(id);else saved.add(id);
       renderProjects();
       const replacement = $(`[data-save="${id}"]`);
       if(replacement)replacement.focus({preventScroll:true});
-      notify(saved.has(id) ? '已加入本次体验的收藏，刷新页面后清除。' : '已取消本次体验的收藏。');
+      notify(saved.has(id) ? '已收藏，可在工作台继续查看。' : '已取消收藏。');
     }
-    if (button.dataset.apply) {
-      const project = projects.find(item => item.id === button.dataset.apply);
-      openDialog('确认申请 · 本地流程演示', `<h2 id="dialog-title">确认申请「${project.title}」？</h2><p>你需要具备${project.foundation}，每周可投入约 ${project.hours} 小时。请先核对条件，再由你主动确认。</p><div class="fact-box"><span class="fact-label">这次体验会发生什么</span><p>点击确认仅展示模拟结果，不向团队发送资料，不产生真实申请，也不会自动加入团队。</p></div><div class="dialog-actions"><button type="button" class="secondary-button" data-project="${project.id}">返回查看</button><button type="button" class="primary-button" data-confirm="${project.id}">确认模拟申请${icon('check')}</button></div>`);
-    }
-    if (button.dataset.confirm) {
-      const project = projects.find(item => item.id === button.dataset.confirm);
-      openDialog('流程演示结果', `<h2 id="dialog-title">已完成申请确认演示</h2><div class="confirmation-box"><h3>${project.title}</h3><p>模拟状态：已申请，等待团队确认。</p></div><p>没有发送真实申请或个人资料。正式产品中，提交后仍需团队审核并确认，AI 不会代替你做决定。</p><div class="dialog-actions"><button type="button" class="secondary-button" data-project="${project.id}">返回项目</button></div>`);
-    }
+    if (button.dataset.apply) openPage('./apply.html?project='+encodeURIComponent(button.dataset.apply));
     const action = button.dataset.action;
     if (action === 'clubs') openPage('./clubs.html');
-    if (action === 'library') openPage('./library.html');
+    if (action === 'directory') openPage('./projects.html');
+    if (action === 'library') {
+      if (liveHome) showSource('guide');
+      else openPage('./library.html');
+    }
     if (action === 'followup') { dialog.close(); setMode('knowledge'); input.value = i18n.text('新手参加植物识别项目，可以从哪些任务开始？'); input.focus(); $('#ai-form').scrollIntoView({behavior:reducedMotion.matches?'instant':'smooth',block:'center'}); }
     if (action === 'explain') { setMode('projects'); input.focus(); $('#ai-form').scrollIntoView({behavior:reducedMotion.matches?'instant':'smooth',block:'center'}); }
-    if (action === 'dismiss-response') $('#ai-response').hidden = true;
+    if (action === 'dismiss-response') { $('#ai-response').hidden = true; if (liveHome) input.focus(); }
   });
   function answerHeader() { return `<div class="response-title"><span class="assistant-icon">${icon('sparkles')}</span><strong>同研 AI</strong><span class="sample-badge">本地示例回答</span><button type="button" class="text-button" data-action="dismiss-response" aria-label="收起回答">${icon('close')}</button></div>`; }
   function buildProjectAnswer(question) {
@@ -243,6 +268,13 @@
     if (busy) return;
     const question = input.value.trim();
     if (!question) { notify('先说说你的问题，或选择一个示例提问。'); input.focus(); return; }
+    if (liveHome) {
+      const findingProjects = mode === 'projects';
+      const search = new CustomEvent(findingProjects ? 'tongyan:find-projects' : 'tongyan:search-experience',
+        { detail: question, cancelable: true });
+      if (document.dispatchEvent(search)) openPage(findingProjects ? 'projects.html' : 'library.html');
+      return;
+    }
     busy = true;
     const selectedMode = mode;
     const button = $('#ask-button');
@@ -283,9 +315,9 @@
       const alpha=edge?.46:.11;
       for(let j=i+1;j<particles.length;j++){
         const q=particles[j],distance=Math.hypot(p.x-q.x,p.y-q.y);
-        if(distance<115){ctx.beginPath();ctx.moveTo(p.x,p.y);ctx.lineTo(q.x,q.y);ctx.strokeStyle=`rgba(75,142,185,${(1-distance/115)*(edge?.16:.035)})`;ctx.lineWidth=.7;ctx.stroke();}
+        if(distance<115){ctx.beginPath();ctx.moveTo(p.x,p.y);ctx.lineTo(q.x,q.y);ctx.strokeStyle=`rgba(151,212,255,${(1-distance/115)*(edge?.42:.12)})`;ctx.lineWidth=.7;ctx.stroke();}
       }
-      ctx.beginPath();ctx.arc(p.x,p.y,p.r,0,Math.PI*2);ctx.fillStyle=p.teal?`rgba(17,162,148,${alpha})`:`rgba(72,132,215,${alpha})`;ctx.fill();
+      ctx.beginPath();ctx.arc(p.x,p.y,p.r,0,Math.PI*2);ctx.fillStyle=p.teal?`rgba(142,244,225,${alpha})`:`rgba(173,218,255,${alpha})`;ctx.fill();
     }
   }
   function animate(time){

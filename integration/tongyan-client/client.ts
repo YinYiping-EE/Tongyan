@@ -1,0 +1,241 @@
+import type * as T from './types.js'
+export type * from './types.js'
+
+type Method = 'GET' | 'POST' | 'PUT' | 'DELETE'
+type AuthSession = T.Account & { csrf: string }
+type RecordId = number
+type Transport = (input: string, options: RequestInit) => Promise<Response>
+
+export class TongyanApiError extends Error {
+  constructor(
+    public readonly status: number,
+    public readonly code: string,
+    message: string,
+    public readonly requestId: string | null,
+  ) {
+    super(message)
+    this.name = 'TongyanApiError'
+  }
+}
+
+function withQuery(path: string, query: object): string {
+  const params = new URLSearchParams()
+  for (const [key,value] of Object.entries(query)) {
+    if (value !== undefined && value !== null && value !== '') params.set(key,String(value))
+  }
+  return params.size ? path+'?'+params : path
+}
+
+export interface ClientOptions {
+  basePath?: string
+  fetch?: Transport
+}
+
+export function createTongyanClient(options: ClientOptions = {}) {
+  const basePath = (options.basePath ?? '/tongyan/api/v1').replace(/\/$/,'')
+  const segments = basePath.split('/')
+  if (segments.shift() !== '' || !segments.length ||
+      segments.some(s => !/^[A-Za-z0-9_-]+$/.test(s))) {
+    throw new TypeError('basePath requires a same-origin path.')
+  }
+  const transport = options.fetch ?? ((url,init) => globalThis.fetch(url,init))
+  let session: AuthSession | null = null
+  let sessionVersion = 0
+
+  function setSession(next: AuthSession | null) {
+    session = next
+    sessionVersion++
+  }
+  function account(): T.Account | null {
+    return session ? { username:session.username,is_admin:session.is_admin } : null
+  }
+
+  async function send<Result>(
+    method: Method, path: string, body?: unknown, signal?: AbortSignal, clearOn401 = true,
+  ): Promise<Result> {
+    const version = sessionVersion
+    const headers: Record<string,string> = { Accept:'application/json' }
+    if (body !== undefined) headers['Content-Type'] = 'application/json'
+    if (method !== 'GET' && session) headers['X-CSRF-Token'] = session.csrf
+    const response = await transport(basePath+path,{
+      method,headers,signal,credentials:'same-origin',
+      body:body===undefined ? undefined : JSON.stringify(body),
+    })
+    if (response.status===401 && clearOn401 && version===sessionVersion) setSession(null)
+    const requestId = response.headers.get('x-request-id')
+    if (response.status===204) return undefined as Result
+
+    let payload: unknown
+    try {
+      payload = await response.json()
+    } catch {
+      throw new TongyanApiError(response.status,
+        response.ok ? 'INVALID_RESPONSE' : 'HTTP_'+response.status,
+        response.ok ? '服务返回了无法识别的内容。' : '请求失败，请稍后重试。',requestId)
+    }
+    if (!response.ok) {
+      const error = payload && typeof payload==='object'
+        ? payload as Record<string,unknown> : {}
+      throw new TongyanApiError(response.status,
+        typeof error.code==='string' ? error.code : 'HTTP_'+response.status,
+        typeof error.message==='string' ? error.message : '请求失败，请稍后重试。',
+        typeof error.request_id==='string' ? error.request_id : requestId)
+    }
+    return payload as Result
+  }
+
+  async function restoreSession(): Promise<T.Account | null> {
+    const version = sessionVersion
+    try {
+      const restored = await send<AuthSession>('GET','/auth/me')
+      if (sessionVersion===version) setSession(restored)
+    } catch (e) {
+      if (!(e instanceof TongyanApiError && e.status===401)) throw e
+    }
+    return account()
+  }
+
+  return {
+    auth: {
+      account, restoreSession,
+      register: (credentials:T.Credentials,invite_code:string) =>
+        send<{id:number;username:string}>('POST','/auth/register',{...credentials,invite_code},undefined,false),
+      async login(credentials:T.Credentials) {
+        const result = await send<AuthSession>('POST','/auth/login',credentials,undefined,false)
+        setSession(result)
+        return { username:result.username,is_admin:result.is_admin }
+      },
+      async logout() {
+        await send<void>('POST','/auth/logout')
+        setSession(null)
+      },
+    },
+    profile: {
+      get: () => send<T.Profile|null>('GET','/me/profile'),
+      save: (profile:T.ProfileInput) => send<T.Profile>('PUT','/me/profile',profile),
+    },
+    actionItems: () => send<T.ActionItems>('GET','/me/action-items'),
+    projects: {
+      list: (filters:T.ProjectFilters={},signal?:AbortSignal) =>
+        send<T.Page<T.Project>>('GET',withQuery('/projects',filters),undefined,signal),
+      details: (id:RecordId) => send<T.Project>('GET',`/projects/${id}`),
+      mine: () => send<T.Project[]>('GET','/projects/mine'),
+      create: (project:T.ProjectInput) => send<T.Project>('POST','/projects',project),
+      editDraft: (id:RecordId,project:T.ProjectInput) => send<T.Project>('PUT',`/projects/${id}`,project),
+      publish: (id:RecordId) => send<T.ProjectState>('POST',`/projects/${id}/publish`),
+      revise: (id:RecordId,revision:T.RecruitmentRevisionInput) =>
+        send<T.Project>('PUT',`/projects/${id}/recruitment`,revision),
+      history: (id:RecordId,page=1) =>
+        send<T.Page<T.RecruitmentVersion>>('GET',withQuery(`/projects/${id}/recruitment/history`,{page})),
+      recruitmentEvents: (id:RecordId,before?:number) =>
+        send<T.RecruitmentEventPage>('GET',withQuery(`/projects/${id}/recruitment/events`,{before})),
+      copy: (id:RecordId,dates:T.ProjectDates) => send<T.Project>('POST',`/projects/${id}/copy`,dates),
+      status: (id:RecordId,status:Exclude<T.ProjectStatus,'draft'>) =>
+        send<T.ProjectState>('POST',`/projects/${id}/recruitment-status`,{status}),
+    },
+    favorites: {
+      list: () => send<T.ItemList<T.Favorite>>('GET','/me/favorites'),
+      add: (id:RecordId) => send<void>('PUT',`/me/favorites/${id}`),
+      remove: (id:RecordId) => send<void>('DELETE',`/me/favorites/${id}`),
+    },
+    applications: {
+      mine: () => send<T.ItemList<T.Application>>('GET','/me/applications'),
+      forProject: (id:RecordId) => send<T.ItemList<T.Application>>('GET',`/projects/${id}/applications`),
+      submit: (projectId:RecordId,input:T.ApplicationInput) =>
+        send<T.Application>('POST',`/projects/${projectId}/applications`,input),
+      withdraw: (id:RecordId) => send<T.ApplicationState>('POST',`/applications/${id}/withdraw`),
+      reject: (id:RecordId,reason:string) => send<T.ApplicationState>('POST',`/applications/${id}/reject`,{reason}),
+      invite: (id:RecordId) => send<T.Invitation>('POST',`/applications/${id}/invite`),
+      accept: (invitationId:RecordId,recruitment_revision:number) =>
+        send<{status:'joined';membership:T.Membership}>('POST',`/invitations/${invitationId}/accept`,{recruitment_revision}),
+      decline: (invitationId:RecordId,reason:string) =>
+        send<T.ApplicationState>('POST',`/invitations/${invitationId}/decline`,{reason}),
+    },
+    teams: {
+      mine: () => send<T.ItemList<T.TeamSummary>>('GET','/me/teams'),
+      details: (id:RecordId) => send<T.Team>('GET',`/projects/${id}/team`),
+      leave: (id:RecordId) => send<{membership_id:number;status:'ended'}>('POST',`/projects/${id}/team/leave`),
+      removeMember: (id:RecordId,membershipId:RecordId) =>
+        send<{membership_id:number;status:'ended'}>('POST',`/projects/${id}/team/members/${membershipId}/remove`),
+    },
+    tasks: {
+      list: (projectId:RecordId) => send<T.ItemList<T.TeamTask>>('GET',`/projects/${projectId}/tasks`),
+      history: (id:RecordId) => send<T.ItemList<T.TaskEvent>>('GET',`/tasks/${id}/history`),
+      create: (projectId:RecordId,task:T.TaskInput) => send<T.TeamTask>('POST',`/projects/${projectId}/tasks`,task),
+      edit: (id:RecordId,task:T.TaskInput & {version:number}) => send<T.TeamTask>('PUT',`/tasks/${id}`,task),
+      start: (id:RecordId,version:number) => send<T.TeamTask>('POST',`/tasks/${id}/start`,{version}),
+      submit: (id:RecordId,version:number,output_url:string) =>
+        send<T.TeamTask>('POST',`/tasks/${id}/submit`,{version,output_url}),
+      review: (id:RecordId,version:number,decision:'approve'|'return',note:string) =>
+        send<T.TeamTask>('POST',`/tasks/${id}/review`,{version,decision,note}),
+    },
+    resources: {
+      list: (projectId:RecordId) => send<T.ItemList<T.Resource>>('GET',`/projects/${projectId}/resources`),
+      add: (projectId:RecordId,resource:T.ResourceInput) =>
+        send<T.Resource>('POST',`/projects/${projectId}/resources`,resource),
+      edit: (id:RecordId,resource:T.ResourceInput & {version:number}) =>
+        send<T.Resource>('PUT',`/resources/${id}`,resource),
+      reviewLink: (id:RecordId,version:number,status:'working'|'broken') =>
+        send<T.Resource>('PUT',`/resources/${id}/link-status`,{version,status}),
+    },
+    matching: {
+      recommend: (input:T.MatchInput={},signal?:AbortSignal) =>
+        send<T.MatchResult>('POST','/recommendations/rules',input,signal),
+      coverage: (id:RecordId) => send<T.TeamCoverage>('GET',`/projects/${id}/coverage`),
+    },
+    clubs: {
+      list: (filters:{direction?:string;q?:string;page?:number}={}) =>
+        send<T.Page<T.PublicClub>>('GET',withQuery('/clubs',filters)),
+      details: (id:RecordId) => send<T.ClubDetail>('GET',`/clubs/${id}`),
+      mine: () => send<T.ItemList<T.Club>>('GET','/me/clubs'),
+      edit: (id:RecordId,club:T.ClubInput) => send<T.Club>('PUT',`/clubs/${id}`,club),
+    },
+    knowledge: {
+      search: (question: string, projectId: number | null, signal?: AbortSignal) =>
+        send<T.KnowledgeResult>('POST','/knowledge/search',{ question, project_id: projectId },signal),
+    },
+    articles: {
+      list: (filters:{direction?:string;stage?:string;q?:string;page?:number}={}) =>
+        send<T.Page<T.ArticleSummary>>('GET',withQuery('/articles',filters)),
+      details: (id:RecordId) => send<T.ArticleDetail>('GET',`/articles/${id}`),
+      search: (question: string, signal?: AbortSignal) =>
+        send<T.ItemList<T.ArticleExcerpt>>('POST','/articles/search',{question},signal),
+      create: (article:T.ArticleInput) => send<T.ArticleVersion>('POST','/articles',article),
+      newVersion: (id:RecordId,article:T.ArticleInput) =>
+        send<T.ArticleVersion>('POST',`/articles/${id}/versions`,article),
+      mine: () => send<T.ItemList<T.MyArticleVersion>>('GET','/me/articles'),
+      myVersion: (id:RecordId) => send<T.ArticleVersion>('GET',`/me/article-versions/${id}`),
+      editVersion: (id:RecordId,article:T.ArticleInput) =>
+        send<T.ArticleVersion>('PUT',`/article-versions/${id}`,article),
+      submitVersion: (id:RecordId) => send<T.ArticleVersion>('POST',`/article-versions/${id}/submit`),
+    },
+    feedback: {
+      submit: (feedback:T.FeedbackInput) => send<T.Feedback>('POST','/feedback',feedback),
+      mine: (page=1) => send<T.Page<T.MyFeedback>>('GET',withQuery('/me/feedback',{page})),
+      notices: () => send<T.ItemList<T.ModerationNotice>>('GET','/me/moderation-notices'),
+    },
+    admin: {
+      clubs: () => send<T.ItemList<T.AdminClub>>('GET','/admin/clubs'),
+      createClub: (club:T.ClubInput) => send<T.Club>('POST','/admin/clubs',club),
+      clubStatus: (id:RecordId,active:boolean) =>
+        send<{id:number;active:boolean}>('PUT',`/admin/clubs/${id}/status`,{active}),
+      addManager: (id:RecordId,username:string) =>
+        send<void>('PUT',`/admin/clubs/${id}/managers`,{username}),
+      removeManager: (id:RecordId,username:string) =>
+        send<void>('DELETE',`/admin/clubs/${id}/managers/${encodeURIComponent(username)}`),
+      reviewQueue: (page=1) =>
+        send<T.Page<T.ArticleVersion & {author_id:number}>>('GET',withQuery('/admin/article-versions',{page})),
+      reviewArticle: (id:RecordId,decision:'publish'|'return',note:string) =>
+        send<T.ArticleVersion>('POST',`/article-versions/${id}/review`,{decision,note}),
+      feedback: (status:T.FeedbackStatus='open',page=1) =>
+        send<T.Page<T.Feedback & {project_title:string|null;article_title:string|null}>>(
+          'GET',withQuery('/admin/feedback',{status,page})),
+      resolveFeedback: (id:RecordId,action:T.FeedbackAction,resolution:string) =>
+        send<T.Feedback>('POST',`/admin/feedback/${id}/resolve`,{action,resolution}),
+      hideProject: (id:RecordId) => send<void>('POST',`/admin/projects/${id}/hide`),
+      hideArticle: (id:RecordId) => send<void>('POST',`/admin/articles/${id}/hide`),
+      audit: (page=1) => send<T.Page<T.AuditRecord>>('GET',withQuery('/admin/audit',{page})),
+      issueInvite: () => send<{invite_code:string}>('POST','/admin/signup-codes'),
+    },
+  }
+}

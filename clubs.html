@@ -1,20 +1,16 @@
 <!doctype html>
-<html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#f8fbff"><title>社团与合作 · 同研 Tongyan</title><link rel="stylesheet" href="./styles.css?v=a7ed0dfe3103"><script defer src="./i18n.js?v=ef81423034aa"></script><script defer src="./data.js?v=8c0c4dbf546a"></script><script defer src="./pages.js?v=d5ff91fe9f2f"></script></head>
+<html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#f8fbff"><title>社团与合作 · 同研 Tongyan</title><link rel="stylesheet" href="./styles.css?v=a7ed0dfe3103"><script defer src="./i18n.js?v=ca78c8edff48"></script><script defer src="./data.js?v=8c0c4dbf546a"></script><script defer src="./pages.js?v=d5ff91fe9f2f"></script>  <link rel="stylesheet" href="./work.css?v=109cd45bca2d">
+</head>
 <body data-page="clubs"><a class="skip-link" href="#main">跳到主要内容</a>
   <header class="site-header">
     <div class="header-inner">
       <a class="brand" href="./index.html" aria-label="同研 Tongyan 首页"><span class="logo-window"><img src="./assets/tongyan-logo.png" alt="同研 Tongyan" width="1774" height="887"></span></a>
-      <nav aria-label="主导航">
-        <a href="./index.html" data-nav="discover">发现项目</a>
-        <a href="./clubs.html" data-nav="clubs">社团</a>
-        <a href="./library.html" data-nav="library">经验库</a>
-        <a href="./index.html?view=knowledge" data-nav="knowledge">AI 问答</a>
-      </nav>
-      <div class="header-status"><span class="status-dot"></span><span class="prototype-label">交互原型</span><button type="button" id="language-toggle" class="language-toggle" aria-label="Switch to English" lang="en">EN</button><span class="avatar" aria-hidden="true">T</span></div>
+      <nav aria-label="主导航"><a href="./index.html" data-nav="discover">首页</a><a href="./projects.html" data-nav="projects">项目库</a><a href="./clubs.html" data-nav="clubs">社团</a><a href="./library.html" data-nav="library">经验库</a></nav>
+      <div class="header-status"><span class="status-dot"></span><span class="prototype-label">交互原型</span><button type="button" id="language-toggle" class="language-toggle" aria-label="Switch to English" lang="en">EN</button><a class="workspace-link" href="./workspace.html" aria-label="我的工作台"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21v-2a8 8 0 0 1 16 0v2"/></svg><span>工作台</span></a></div>
     </div>
   </header>
 <main id="main" class="content-wrap directory-main">
-<div class="directory-heading"><h1>社团与合作</h1><p>按方向查看团队与关联项目，合作单位与示例社团分别标注。</p></div>
+<div class="directory-heading"><h1>社团与合作</h1></div>
 <section id="smartcar" class="partner-feature" aria-labelledby="partner-title"><img src="./assets/smartcar-team.png" alt="福州大学206智能车队标志" width="96" height="96"><div><span class="tag beginner">合作单位</span><h2 id="partner-title">福州大学206智能车队</h2><p>智能车 · 校园竞赛团队</p><p class="team-summary">车队围绕智能汽车与电子设计竞赛开展实践，提供基础培训、实验设备与学长学姐答疑。</p><div class="team-resource-grid"><div><h3>入门基础</h3><p>C 语言、单片机、基础电路与 PCB。</p></div><div><h3>进阶方向</h3><p>运动控制、机器视觉、Agent 与 AI 边缘部署。</p></div><div><h3>学习支持</h3><p>系统培训、实验场地、设备与竞赛经费支持。</p></div></div><p>欢迎愿意学习、动手实践的同学；具体培训与纳新安排请查看车队官网。</p><div class="team-links"><a href="https://fzu-206.netlify.app/" target="_blank" rel="noopener noreferrer" class="secondary-button">访问车队官网</a><a href="https://docs.qq.com/doc/DTk1QV1p6VXpqS3ZQ" target="_blank" rel="noopener noreferrer" class="text-button">实验室 Q&A</a><a href="https://fzu-206.netlify.app/#join" target="_blank" rel="noopener noreferrer" class="text-button">查看纳新方式</a></div><p class="directory-note"><a href="https://fzu-206.netlify.app/" target="_blank" rel="noopener noreferrer">资料来源：车队官网 · 2026.10.18 核对</a></p></div></section>
 <section aria-labelledby="club-list-title"><div class="section-heading"><h2 id="club-list-title">社团名录</h2><span class="sample-badge">示例社团</span></div>
 <form id="club-search-form" class="directory-filters" role="search"><label class="directory-search"><span class="sr-only">搜索社团或项目</span><input id="club-search" type="search" placeholder="搜索社团或项目" autocomplete="off"></label><label class="select-wrap"><span class="sr-only">项目方向</span><select id="club-direction"><option value="all">全部方向</option><option value="ai">人工智能</option><option value="web">软件与 Web</option><option value="hardware">嵌入式与硬件</option></select></label></form>

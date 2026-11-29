@@ -1,0 +1,393 @@
+import { api, beijingDate, directions, drawPage, escape, isUnauthorized, linkTo, pageLink, projectCategories as categories, projectStatus, readId, requestError,
+  setupPage, signInLink, t } from './live-ui.js'
+import { bindSkillFields, skillField, skillTags } from './skill-tags.js'
+
+const root = document.querySelector('#work-root')
+const params = new URLSearchParams(location.search)
+const requestedId = params.get('id')
+const view = params.get('view')
+const historyPage = Math.min(100000, Math.max(1, Math.floor(Number(params.get('page')) || 1)))
+const eventsBefore = readId(params.get('before'))
+let projectId = readId(requestedId)
+let project = null
+let managedClubs = []
+let draft
+let roles
+let loading = true
+let unavailable = false
+let saving = false
+let dirty = false
+let notice
+let revisions
+let events
+let copyDates = {}
+
+function blankRole() {
+  return { name: '', capacity: 1, min_hours: 4, accepts_beginners: false, prerequisites: '',
+    responsibilities: '', required_skills: [], is_open: true }
+}
+
+const dateFields = {
+  starts_at: ['开始时间', 'Start date'],
+  ends_at: ['结束时间', 'End date'],
+  deadline: ['招募截止', 'Application deadline'],
+}
+function localTime(value) {
+  return value ? new Date(Date.parse(value) + 8 * 3600000).toISOString().slice(0, 16) : ''
+}
+
+function useProject(next) {
+  project = next
+  draft = {
+    title: next?.title ?? '', category: next?.category ?? '学生科研', direction: next?.direction ?? 'ai',
+    club_id: next?.club_id ? String(next.club_id) : '',
+    summary: next?.summary ?? '',
+    goal: next?.goal ?? '', expected_output: next?.expected_output ?? '',
+    ...Object.fromEntries(Object.keys(dateFields).map((key) => [key, localTime(next?.[key])])),
+  }
+  roles = next?.roles ?? [blankRole()]
+  dirty = false
+}
+
+function select(name, label, options, value) {
+  const choices = Object.entries(options)
+  if (!Object.hasOwn(options, value)) choices.push([value, [value, value]])
+  return `<label class="field">${label}<select name="${name}" required>
+    ${choices.map(([key, text]) => `<option value="${escape(key)}" ${key === value ? 'selected' : ''}>
+      ${escape(t(...text))}</option>`).join('')}
+  </select></label>`
+}
+
+function textInput(name, label, value, attributes = '', wide = false) {
+  return `<label class="field ${wide ? 'wide' : ''}">${label}
+    <input name="${name}" ${attributes} value="${escape(value)}">
+  </label>`
+}
+
+function textArea(name, label, value, required = true) {
+  return `<label class="field wide">${label}<textarea name="${name}" maxlength="2000" ${required ? 'required' : ''}>${escape(value)}</textarea></label>`
+}
+
+function renderRole(role, index, revise) {
+  const count = index + 1
+  return `<fieldset class="work-panel form-grid" data-role>
+    <legend>${t(`岗位 ${count}`, `Role ${count}`)}</legend>
+    ${textInput('name', t('岗位名称', 'Role name'), role.name, 'required minlength="2" maxlength="30"', true)}
+    ${textInput('capacity', t('招募名额', 'Places'), role.capacity, 'type="number" required min="1" max="20"')}
+    ${textInput('min_hours', t('每周最低投入（小时）', 'Minimum hours per week'), role.min_hours, 'type="number" required min="0.5" max="40" step="any"')}
+    <label class="check-option"><input name="accepts_beginners" type="checkbox" ${role.accepts_beginners ? 'checked' : ''}>
+      ${t('接收新手', 'Beginners welcome')}</label>
+    ${revise ? `<label class="check-option"><input name="is_open" type="checkbox" ${role.is_open ? 'checked' : ''}>
+      ${t('继续招募此岗位', 'Keep this role open')}</label>` : ''}
+    ${textArea('prerequisites', t('必要基础', 'Prerequisites'), role.prerequisites)}
+    ${textArea('responsibilities', t('主要职责', 'Responsibilities'), role.responsibilities)}
+    ${skillField('required_skills', t('所需技能（选填）', 'Required skills (optional)'), role.required_skills.join(', '))}
+    ${roles.length > 1 && (!revise || !role.id) ? `<div class="wide"><button type="button" class="text-button" data-remove-role="${index}">
+      ${t('移除此岗位', 'Remove role')}</button></div>` : ''}
+  </fieldset>`
+}
+
+function stateActions() {
+  if (!project) return ''
+  const manage = pageLink('workspace.html', t('返回招募管理', 'Back to my projects'), { tab: 'manage' })
+  let actions = ''
+  if (project.status === 'draft') {
+    actions = `<button class="primary-button" type="button" data-state="publish" ${dirty || saving ? 'disabled' : ''}>
+      ${t('确认发布', 'Publish project')}</button>`
+  } else {
+    actions = pageLink('team.html', t('审核与团队', 'Review and team'), { project: project.id })
+    actions += pageLink('publish.html', t('招募版本', 'Recruitment history'), { id: project.id, view: 'history' })
+    actions += pageLink('publish.html', t('招募操作记录', 'Recruitment activity'), { id: project.id, view: 'events' })
+    if (project.status !== 'ended') {
+      const pause = project.status === 'published'
+      actions += `<button type="button" class="secondary-button" data-state="${pause ? 'paused' : 'published'}" ${saving ? 'disabled' : ''}>
+        ${pause ? t('暂停招募', 'Pause recruitment') : t('恢复招募', 'Resume recruitment')}</button>
+        <button type="button" class="text-button" data-state="ended" ${saving ? 'disabled' : ''}>${t('结束招募', 'End recruitment')}</button>`
+    }
+  }
+  actions += pageLink('publish.html', t('复制为草稿', 'Copy to draft'), { id: project.id, view: 'copy' })
+  return `<div class="work-shortcuts"><span class="work-status">${projectStatus(project.status)}</span>${actions}${manage}</div>`
+}
+
+function historyView() {
+  const label = (name, choices) => escape(Object.hasOwn(choices, name) ? t(...choices[name]) : name)
+  const item = (title, value) => `<dt>${title}</dt><dd>${value}</dd>`
+  return `<div class="work-shortcuts">${project.hidden_at
+    ? pageLink('workspace.html', t('返回招募管理', 'Back to my projects'), { tab: 'manage' })
+    : pageLink('publish.html', t('返回招募', 'Back to recruitment'), { id: project.id })}</div>
+    ${revisions.items.map(({ revision, created_at, actor_id, terms }, index) => `<details class="work-panel" ${index === 0 ? 'open' : ''}>
+      <summary>${t(`版本 ${revision}`, `Version ${revision}`)} · ${beijingDate(created_at)}</summary>
+      <p class="work-note">${t('操作账号编号', 'Actor ID')} · ${actor_id}</p>
+      <h2>${escape(terms.title)}</h2>
+      <dl class="article-provenance" style="grid-template-columns:max-content minmax(0,1fr)">
+        ${item(t('类别', 'Category'), label(terms.category, categories))}
+        ${item(t('方向', 'Focus'), label(terms.direction, directions))}
+        ${terms.summary ? item(t('项目简介', 'Project summary'), escape(terms.summary)) : ''}
+        ${item(t('目标', 'Goal'), escape(terms.goal))}
+        ${item(t('成果', 'Outcome'), escape(terms.expected_output))}
+        ${Object.entries(dateFields).map(([key, text]) => item(t(...text), beijingDate(terms[key]))).join('')}
+        ${terms.club_id ? item(t('社团编号', 'Club ID'), terms.club_id) : ''}
+      </dl>
+      ${terms.roles.map((role) => `<section class="work-row">
+        <div class="row-content"><h3>${escape(role.name)}</h3>
+          <p>${role.is_open ? t('招募中', 'Open') : t('已关闭', 'Closed')} · ${t(`${role.capacity} 个名额`, `${role.capacity} places`)}
+            · ${t(`每周 ${role.min_hours} 小时`, `${role.min_hours} hours / week`)}
+            · ${role.accepts_beginners ? t('接收新手', 'Beginners welcome') : t('需要相关经验', 'Prior experience required')}</p>
+          <p>${t('所需基础', 'Prerequisites')} · ${escape(role.prerequisites)}</p>
+          <p>${t('岗位职责', 'Responsibilities')} · ${escape(role.responsibilities)}</p>
+          ${role.required_skills.length ? `<p>${t('所需技能', 'Skills')} · ${escape(role.required_skills.join(' / '))}</p>` : ''}
+        </div></section>`).join('')}
+    </details>`).join('') || `<p class="work-note">${t('暂无已保存的招募版本。', 'No recorded recruitment versions yet.')}</p>`}
+    <nav class="work-shortcuts" aria-label="${t('招募版本分页', 'Recruitment history pages')}">
+      ${historyPage > 1 ? pageLink('publish.html', t('上一页', 'Previous page'), { id: project.id, view: 'history', page: historyPage - 1 }) : ''}
+      ${revisions.has_more && historyPage < 100000 ? pageLink('publish.html', t('下一页', 'Next page'), { id: project.id, view: 'history', page: historyPage + 1 }) : ''}
+    </nav>`
+}
+
+const recruitmentActions = {
+  published: ['开放招募', 'Opened recruitment'],
+  recruitment_revised: ['更新招募条件', 'Updated recruitment terms'],
+  paused: ['暂停招募', 'Paused recruitment'],
+  resumed: ['恢复招募', 'Resumed recruitment'],
+  ended: ['结束招募', 'Ended recruitment'],
+  applied: ['提交申请', 'Submitted application'],
+  withdrawn: ['撤回申请', 'Withdrew application'],
+  awaiting_confirmation: ['发送邀请', 'Sent invitation'],
+  joined: ['确认加入', 'Confirmed membership'],
+  rejected: ['拒绝', 'Declined'],
+  invitation_declined: ['学生拒绝邀请', 'Student declined invitation'],
+  expired: ['邀请已过期', 'Invitation expired'],
+  member_left: ['成员退出', 'Member left'],
+  member_removed: ['移除成员', 'Removed member'],
+}
+
+function eventsView() {
+  const eventParams = { id: project.id, view: 'events' }
+  const back = project.hidden_at
+    ? pageLink('workspace.html', t('返回招募管理', 'Back to my projects'), { tab: 'manage' })
+    : pageLink('publish.html', t('返回招募', 'Back to recruitment'), { id: project.id })
+  return `<div class="work-shortcuts">${back}</div>
+    <section class="work-panel"><h2>${escape(project.title)}</h2>
+      ${events.items.length ? `<ol class="activity-list">${events.items.map((event) => {
+        const action = Object.hasOwn(recruitmentActions, event.action) ? t(...recruitmentActions[event.action]) : event.action
+        const application = event.application_id ? ` · ${t('申请编号', 'Application ID')} ${event.application_id}` : ''
+        return `<li><div><strong>${escape(action)}</strong>
+          <div class="work-note">${t('操作账号编号', 'Actor ID')} ${event.actor_id}${application}</div></div>
+          <time datetime="${escape(event.created_at)}">${beijingDate(event.created_at)}</time>
+        </li>`
+      }).join('')}</ol>` : `<p class="work-note">${t('没有更多招募操作记录。', 'No recruitment activity on this page.')}</p>`}
+    </section>
+    <nav class="work-shortcuts" aria-label="${t('招募操作记录分页', 'Recruitment activity pages')}">
+      ${eventsBefore ? pageLink('publish.html', t('最新记录', 'Most recent'), eventParams) : ''}
+      ${events.next_before ? pageLink('publish.html', t('更早记录', 'Older activity'), { ...eventParams, before: events.next_before }) : ''}
+    </nav>`
+}
+
+function copyView() {
+  const choices = managedClubs.filter((club) => club.active)
+  return `<section class="work-panel work-single"><h2>${escape(project.title)}</h2>
+    <p class="work-note">${t('设置新一轮时间后保存草稿。时间按北京时间填写。', 'Set the dates for the new recruitment round in China time, then save a draft.')}</p>
+    <form method="post" class="work-form" data-copy-form>
+      <fieldset ${saving ? 'disabled' : ''}>
+        <div class="form-grid">
+          ${Object.entries(dateFields).map(([name, text]) => textInput(name, t(...text), copyDates[name], 'type="datetime-local" required')).join('')}
+          ${choices.length ? `<label class="field wide">${t('关联社团（选填）', 'Club affiliation (optional)')}
+            <select name="club_id"><option value="">${t('不关联社团', 'No club affiliation')}</option>
+              ${choices.map((club) => `<option value="${club.id}" ${copyDates.club_id === String(club.id) ? 'selected' : ''}>${escape(club.name)}</option>`).join('')}
+            </select></label>` : ''}
+        </div>
+        <div class="form-actions"><button class="primary-button" type="submit">${t('复制为新草稿', 'Create copied draft')}</button>
+          ${pageLink('publish.html', t('返回原招募', 'Back to original recruitment'), { id: project.id }, 'text-button')}</div>
+      </fieldset>
+    </form>
+  </section>`
+}
+
+function projectForm() {
+  if (project?.status === 'ended') return stateActions()
+  const revision = project && project.status !== 'draft'
+  const current = project?.club_id
+  const choices = managedClubs.filter((club) => club.active)
+  const recorded = current && !choices.some((club) => club.id === current)
+    ? [{ id: current, name: t(`现有归属 #${current}`, `Current affiliation #${current}`) }] : []
+  const clubOptions = [...choices, ...recorded]
+  return `<form method="post" class="work-form" data-project-form>
+    <fieldset ${saving ? 'disabled' : ''}>
+      <section class="work-panel form-grid" data-project-fields>
+        ${textInput('title', t('项目名称', 'Project name'), draft.title, 'required minlength="5" maxlength="60"', true)}
+        ${select('category', t('项目类别', 'Category'), categories, draft.category)}
+        ${select('direction', t('项目方向', 'Project focus'), directions, draft.direction)}
+        ${clubOptions.length ? `<label class="field wide">${t('关联社团（选填）', 'Club affiliation (optional)')}
+          <select name="club_id"><option value="">${t('不关联社团', 'No club affiliation')}</option>
+          ${clubOptions.map((club) => `<option value="${club.id}" ${draft.club_id === String(club.id) ? 'selected' : ''}>${escape(club.name)}</option>`).join('')}
+          </select></label>` : ''}
+        ${textArea('summary', t('项目简介', 'Project summary'), draft.summary, !project)}
+        ${textArea('goal', t('项目目标', 'Project goal'), draft.goal)}
+        ${textArea('expected_output', t('预期成果', 'Expected outcome'), draft.expected_output)}
+        <h2 class="wide">${t('时间安排（北京时间）', 'Schedule (China time)')}</h2>
+        ${Object.entries(dateFields).map(([name, label]) => textInput(name, t(...label), draft[name], 'type="datetime-local" required')).join('')}
+      </section>
+      <h2>${t('招募岗位', 'Recruiting roles')}</h2>
+      ${roles.map((role, index) => renderRole(role, index, revision)).join('')}
+      <div class="work-shortcuts">
+        <button type="button" class="secondary-button" data-add-role ${roles.length >= 50 ? 'disabled' : ''}>${t('添加岗位', 'Add role')}</button>
+        <button type="submit" class="primary-button">${revision ? t('保存招募条件', 'Save recruitment changes') : t('保存草稿', 'Save draft')}</button>
+      </div>
+    </fieldset>
+  </form>${stateActions()}`
+}
+
+function storeDraft() {
+  const copy = root.querySelector('[data-copy-form]')
+  if (copy) copyDates = Object.fromEntries(
+    Array.from(copy.elements).filter((input) => input.name).map((input) => [input.name, input.value]),
+  )
+  const fields = root.querySelector('[data-project-fields]')
+  if (!fields) return
+  for (const input of fields.querySelectorAll('[name]')) draft[input.name] = input.value
+  roles = Array.from(root.querySelectorAll('[data-role]'), (group, index) => {
+    const value = (name) => group.querySelector(`[name="${name}"]`).value
+    const flag = (name) => group.querySelector(`[name="${name}"]`)?.checked
+    const original = roles[index]
+    const tags = value('required_skills')
+    return {
+      ...original, name: value('name'), capacity: Number(value('capacity')), min_hours: Number(value('min_hours')),
+      accepts_beginners: flag('accepts_beginners'), is_open: flag('is_open') ?? original.is_open,
+      prerequisites: value('prerequisites'), responsibilities: value('responsibilities'),
+      required_skills: skillTags(tags, original.required_skills),
+    }
+  })
+}
+
+function draw() {
+  const title = view === 'history' ? t('招募版本', 'Recruitment history')
+    : view === 'events' ? t('招募操作记录', 'Recruitment activity')
+    : view === 'copy' ? t('复制招募草稿', 'Copy recruitment draft')
+      : project && project.status !== 'draft' ? t('管理招募', 'Manage recruitment') : t('发布招募', 'Create a project')
+  let body = `<p class="work-note" role="status">${t('正在加载…', 'Loading…')}</p>`
+  if (!loading) {
+    if (unavailable) body = pageLink('workspace.html', t('返回招募管理', 'Back to my projects'), { tab: 'manage' })
+    else if (!api.auth.account()) body = signInLink()
+    else if (view === 'history') body = historyView()
+    else if (view === 'events') body = eventsView()
+    else if (view === 'copy') body = copyView()
+    else body = projectForm()
+  }
+  drawPage(root, title, body, notice)
+}
+
+async function load() {
+  try {
+    if (!await api.auth.restoreSession()) return
+    managedClubs = (await api.clubs.mine()).items
+    const viewingRecords = view === 'history' || view === 'events'
+    if (requestedId !== null || viewingRecords || view === 'copy') {
+      const own = (await api.projects.mine()).find((item) => item.id === projectId && (viewingRecords || !item.hidden_at))
+      unavailable = !own
+      if (unavailable) notice = { text: t('该项目不可编辑。', 'This project is not available to edit.'), error: true }
+      if (own) {
+        useProject(own)
+        if (view === 'history') revisions = await api.projects.history(own.id, historyPage)
+        if (view === 'events') events = await api.projects.recruitmentEvents(own.id, eventsBefore ?? undefined)
+        if (view === 'copy' && managedClubs.some((club) => club.active && club.id === own.club_id)) copyDates.club_id = String(own.club_id)
+      }
+    }
+  } catch (error) {
+    unavailable = !isUnauthorized(error)
+    if (unavailable) notice = { text: t('加载失败，请稍后重试。', 'Could not load the project. Try again.'), error: true }
+  } finally {
+    loading = false
+    draw()
+  }
+}
+
+function payload() {
+  const revised = project && project.status !== 'draft'
+  return {
+    ...draft,
+    ...Object.fromEntries(Object.keys(dateFields).map((key) => [key,
+      localTime(project?.[key]) === draft[key] ? project[key] : draft[key] + ':00+08:00'])),
+    club_id: draft.club_id ? Number(draft.club_id) : null,
+    ...(revised ? { revision: project.recruitment_revision } : {}),
+    roles: roles.map(({ id, is_open, name, capacity, min_hours, accepts_beginners, prerequisites, responsibilities, required_skills }) => ({
+      name, capacity, min_hours, accepts_beginners, prerequisites, responsibilities, required_skills,
+      ...(revised ? { id, is_open } : {}),
+    })),
+  }
+}
+
+async function change(state) {
+  if (saving || !api.auth.account() || (state === 'publish' && dirty)) return
+  if (state === 'ended' && !window.confirm(t('结束后无法恢复招募。确定结束？', 'Recruitment cannot resume after it ends. Continue?'))) return
+  storeDraft()
+  saving = true
+  notice = null
+  draw()
+  try {
+    if (state === 'copy') {
+      const dates = Object.fromEntries(Object.keys(dateFields).map((name) => [name, copyDates[name] + ':00+08:00']))
+      const created = await api.projects.copy(project.id, { ...dates, club_id: copyDates.club_id ? Number(copyDates.club_id) : null })
+      location.assign(linkTo('publish.html', { id: created.id }))
+      return
+    }
+    if (!state) {
+      const input = payload()
+      const next = !project ? await api.projects.create(input)
+        : project.status === 'draft' ? await api.projects.editDraft(project.id, input)
+          : await api.projects.revise(project.id, input)
+      useProject(next)
+      projectId = next.id
+      const address = new URL(location.href)
+      address.searchParams.set('id', projectId)
+      history.replaceState(null, '', address)
+      notice = { text: next.status === 'draft' ? t('已保存草稿。核对后可确认发布。', 'Draft saved. Review it before publishing.')
+        : t('已保存招募条件。', 'Recruitment changes saved.') }
+    } else {
+      const result = state === 'publish' ? await api.projects.publish(project.id) : await api.projects.status(project.id, state)
+      project = { ...project, status: result.status }
+      notice = { text: state === 'publish' ? t('项目已发布。', 'Project published.')
+        : t('招募状态已更新。', 'Recruitment status updated.') }
+    }
+  } catch (error) {
+    const fallback = error.code === 'RECRUITMENT_REVISION_CONFLICT'
+      ? t('招募条件已由其他会话更新。刷新页面后核对再保存。', 'Recruitment changed in another session. Reload and review before saving.')
+      : state === 'copy' ? t('复制失败，请检查所选社团和新一轮日期。', 'Could not copy. Check the club affiliation and new recruitment dates.')
+        : t('保存失败，请检查项目和岗位设置后重试。', 'Could not save. Check the project and role details.')
+    notice = { text: requestError(error, fallback), error: true }
+  } finally {
+    saving = false
+    draw()
+    root.querySelector('[data-feedback]').focus()
+  }
+}
+
+useProject(null)
+bindSkillFields(root)
+setupPage(root, () => { storeDraft(); draw() })
+root.addEventListener('input', () => {
+  dirty = true
+  const publish = root.querySelector('[data-state="publish"]')
+  if (publish) publish.disabled = true
+})
+root.addEventListener('submit', (event) => {
+  event.preventDefault()
+  change(event.target.hasAttribute('data-copy-form') ? 'copy' : undefined)
+})
+root.addEventListener('click', (event) => {
+  const button = event.target.closest('button')
+  if (!button || saving) return
+  if (button.dataset.state) {
+    change(button.dataset.state)
+  } else if (button.hasAttribute('data-add-role') || button.hasAttribute('data-remove-role')) {
+    storeDraft()
+    if (button.hasAttribute('data-add-role')) roles.push(blankRole())
+    else roles.splice(Number(button.dataset.removeRole), 1)
+    dirty = true
+    draw()
+    const items = root.querySelectorAll('[data-role]')
+    const index = button.hasAttribute('data-add-role') ? items.length - 1 : Math.min(items.length - 1, Number(button.dataset.removeRole))
+    items[index]?.querySelector('[name="name"]').focus()
+  }
+})
+draw()
+load()

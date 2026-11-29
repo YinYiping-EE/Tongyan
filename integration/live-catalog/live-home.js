@@ -1,0 +1,392 @@
+import { api, beijingDate, directions, escape, isUnauthorized, linkTo, pageLink,
+  projectCategories, projectStatus, readId, t } from './live-ui.js'
+import { guideTopics } from './guide-content.js'
+
+const directionLabel = (value) => Object.hasOwn(directions, value) ? t(...directions[value]) : value
+const coverImages = {
+  ai: { file: 'plant', subject: /植物|plant/i },
+  web: { file: 'campus', subject: /活动|event/i },
+  hardware: { file: 'sensor', subject: /传感|sensor/i },
+}
+const icon = (name) => `<span data-icon="${name}" aria-hidden="true"></span>`
+let favorites = new Set()
+const pendingFavorites = new Set()
+let toastTimer
+let projectGroups = []
+const homeDay = Math.floor((Date.now() + 8 * 3600000) / 86400000)
+const requestedBatch = Number(new URLSearchParams(location.search).get('batch'))
+let batch = Number.isInteger(requestedBatch) && requestedBatch >= 0 && requestedBatch <= 100000 ? requestedBatch : 0
+
+function favoriteButton(project) {
+  return `<button class="bookmark" type="button" data-home-favorite="${project.id}"
+    aria-pressed="${favorites.has(project.id)}" aria-disabled="${pendingFavorites.has(project.id)}"
+    aria-label="${t('收藏项目', 'Save project')} · ${escape(project.title)}">${icon('bookmark')}</button>`
+}
+
+function syncFavoriteButtons() {
+  for (const button of document.querySelectorAll('[data-home-favorite]')) {
+    const id = Number(button.dataset.homeFavorite)
+    button.setAttribute('aria-pressed', String(favorites.has(id)))
+    button.setAttribute('aria-disabled', String(pendingFavorites.has(id)))
+  }
+}
+
+function projectCard(project) {
+  const minimum = Math.min(...project.roles.map((role) => role.min_hours))
+  const title = escape(project.title)
+  const cover = coverImages[project.direction].file
+  const url = escape(linkTo('projects.html', { project: project.id }))
+  const topic = Object.hasOwn(projectCategories, project.category) ? t(...projectCategories[project.category]) : project.category
+  const skills = new Map()
+  for (const skill of project.roles.flatMap((role) => role.required_skills)) {
+    const key = skill.trim().toLowerCase()
+    if (key && !skills.has(key)) skills.set(key, skill.trim())
+  }
+  const beginner = project.roles.some((role) => role.accepts_beginners)
+  const demo = project.summary?.startsWith('【演示项目】')
+  return `<article class="project-card">
+    <a class="project-cover" href="${url}" aria-label="${t('查看项目', 'View project')} · ${title}">
+      <img src="./assets/projects/${cover}.webp" alt="" width="640" height="480" decoding="async">
+    </a>
+    <div class="recommendation-info">
+      <div class="recommendation-title"><h3>${title}</h3>${favoriteButton(project)}</div>
+      <p class="club-name">${icon('people')}${escape(directionLabel(project.direction))} · ${escape(topic)}</p>
+      <p class="recommendation-deadline">${icon('clock')}${escape(beijingDate(project.deadline))} ${t('截止', 'deadline')}${demo ? t(' · 演示', ' · Demo') : ''}</p>
+      ${skills.size ? `<div class="project-topics" aria-label="${t('岗位技能', 'Role skills')}">
+        ${[...skills].slice(0, 3).map(([key, skill]) => {
+          const tone = Array.from(key).reduce((sum, character) => sum + character.codePointAt(0), 0) % 3
+          return `<span data-tone="${tone}">${escape(skill)}</span>`
+        }).join('')}
+      </div>` : ''}
+      <details class="recommendation-detail"><summary>${t('项目简介', 'Project summary')}</summary>
+        <p>${escape(project.summary?.replace(/^【演示项目】/, '') || project.goal)}</p>
+      </details>
+      <div class="recommendation-footer">
+        <span>${t(`每周最低 ${minimum} 小时`, `From ${minimum} hours a week`)}${beginner ? t(' · 接收新手', ' · Beginners welcome') : ''}</span>
+        <a class="text-button" href="${url}">${t('查看项目', 'View project')}${icon('arrow-up-right')}</a>
+      </div>
+    </div>
+  </article>`
+}
+
+function clubCard(club) {
+  return `<a class="club-preview" href="${escape(linkTo('clubs.html', { id: club.id }))}">
+    <span class="club-mark" data-icon="people" aria-hidden="true"></span>
+    <div><span class="tag">${escape(directionLabel(club.direction))}</span>
+      <h3>${escape(club.name)}</h3><p>${escape(club.description)}</p></div>${icon('arrow-up-right')}
+  </a>`
+}
+
+function articleCard(article) {
+  return `<article class="article-preview">
+    <div class="article-preview-content">
+      <span class="article-topic">${escape(directionLabel(article.direction))} · ${escape(article.stage)}</span>
+      <h3><a href="${escape(linkTo('library.html', { id: article.id }))}">${escape(article.title)}</a></h3>
+      <div class="article-meta">${escape(article.author_name)} · v${article.revision} · ${beijingDate(article.updated_at)}</div>
+    </div>
+    ${pageLink('library.html', t('阅读全文', 'Read article') + icon('arrow-up-right'), { id: article.id })}
+  </article>`
+}
+
+function guideCard() {
+  return `<article class="article-preview"><div class="article-preview-content">
+    <span class="article-topic">${t('同研 · 使用指南', 'Tongyan · Getting started')}</span>
+    <h3><a href="${escape(linkTo('guide.html'))}">${t('新手试用指南', 'Pilot guide for new members')}</a></h3>
+    <p>${t('了解如何填写个人资料、筛选新手岗位、申请加入并开始团队任务。', 'Learn how to complete your profile, find beginner roles, apply and start working with a team.')}</p>
+  </div>${pageLink('guide.html', t('查看指南', 'Open guide') + icon('arrow-up-right'))}</article>`
+}
+
+async function recommendedProjects() {
+  const groups = await Promise.all(Object.entries(coverImages).map(async ([direction, cover]) => {
+    const { items } = await api.projects.list({ direction })
+    return items.filter((project) => project.roles.length).sort((left, right) =>
+      Number(cover.subject.test(right.title)) - Number(cover.subject.test(left.title)))
+  }))
+  projectGroups = groups.filter((group) => group.length)
+  return currentProjects()
+}
+
+function currentProjects() {
+  return projectGroups.map((group) => group[(homeDay + batch) % group.length])
+}
+
+function nextProjects() {
+  batch = (batch + 1) % 100001
+  const url = new URL(location.href)
+  url.searchParams.set('batch', String(batch))
+  history.replaceState(history.state, '', url)
+  sections.projects.items = currentProjects()
+  render('projects')
+  document.getElementById('home-project-update').textContent = t('推荐项目已更换。', 'Showing a new set of recommended projects.')
+}
+
+const sections = {
+  projects: {
+    root: 'project-grid', load: recommendedProjects, card: projectCard,
+    empty: () => `<p class="home-status work-note">${t('当前没有开放招募的项目。', 'No projects are recruiting right now.')}</p>`,
+  },
+  clubs: {
+    root: 'live-home-clubs', load: async () => (await api.clubs.list()).items.slice(0, 1), card: clubCard,
+  },
+  articles: {
+    root: 'live-home-articles', load: async () => (await api.articles.list()).items.slice(0, 1),
+    card: articleCard, empty: guideCard,
+  },
+}
+
+function render(key) {
+  const section = sections[key]
+  const root = document.getElementById(section.root)
+  if (key === 'projects') {
+    const count = document.getElementById('project-count')
+    const next = document.getElementById('home-next-projects')
+    const total = section.items?.length
+    count.hidden = !total || section.error
+    count.textContent = total ? t(`${total} 个项目`, `${total} ${total === 1 ? 'project' : 'projects'}`) : ''
+    next.hidden = !total || section.error || !projectGroups.some((group) => group.length > 1)
+    next.firstChild.textContent = t('换一批', 'Show more')
+  }
+  if (section.error) {
+    root.innerHTML = `<div class="home-status"><p class="work-note" role="status">${t('暂时无法读取。', 'Could not load.')}</p>
+      <button type="button" class="secondary-button" data-home-retry="${key}">${t('重试', 'Retry')}</button></div>`
+  } else if (!section.items) {
+    root.innerHTML = `<p class="home-status work-note" role="status">${t('正在读取…', 'Loading…')}</p>`
+  } else if (section.items.length) {
+    root.innerHTML = section.items.map(section.card).join('')
+  } else {
+    root.innerHTML = section.empty?.() ?? ''
+  }
+  document.dispatchEvent(new CustomEvent('tongyan:home-render', { detail: root }))
+}
+
+async function load(key) {
+  const section = sections[key]
+  section.error = false
+  render(key)
+  try {
+    section.items = await section.load()
+  } catch {
+    section.error = true
+  }
+  render(key)
+}
+
+function notify(message) {
+  const toast = document.getElementById('toast')
+  toast.textContent = message
+  toast.hidden = false
+  clearTimeout(toastTimer)
+  toastTimer = setTimeout(() => { toast.hidden = true }, 3200)
+}
+
+function goToSignIn() {
+  const homepage = new URL('./index.html', location.href).pathname
+  location.assign(linkTo('workspace.html', { return: homepage + location.search }))
+}
+
+const focusTerms = {
+  ai: /人工智能|机器学习|计算机视觉|\b(?:ai|machine learning|computer vision)\b/i,
+  web: /网页|网站|前端|后端|软件开发|\b(?:web|frontend|backend)\b/i,
+  hardware: /硬件|嵌入式|单片机|传感器|\b(?:hardware|embedded|stm32|esp32)\b/i,
+}
+
+const recruitmentQuestions = [
+  /(?:每周|一周)(?:至少|最低|需要|要|投入|工作|\s)*(?:多少|几)(?:个)?(?:小时|时间)/,
+  /(?:还有|还剩|剩余)\s*(?:多少|几)(?:个|名)?(?:名额|空位)|(?:名额|空位)(?:还剩|还有|剩余)?(?:多少|几个)/,
+  /(?:什么时候|何时|哪天)(?:停止招募|结束报名|截止)|截止(?:时间|日期)?(?:是)?(?:什么时候|何时|哪天)/,
+  /\bhow many\s+(?:hours|slots|places|spots|openings|vacancies)\b/i,
+  /\bwhen\s+(?:is\s+(?:the\s+|its\s+)?(?:(?:application|recruitment)\s+)?deadline|does\s+(?:recruitment|registration)\s+close)\b/i,
+  /\bwhat(?:\s+is|'s)\s+(?:the\s+|its\s+)?(?:(?:application|recruitment)\s+)?deadline\b/i,
+]
+
+document.addEventListener('tongyan:find-projects', (event) => {
+  event.preventDefault()
+  if (askButton.disabled) return
+  const question = event.detail.normalize('NFKC')
+  if (recruitmentQuestions.some((pattern) => pattern.test(question))) {
+    document.querySelector('[data-mode="knowledge"]').click()
+    searchExperience(event.detail, null, true)
+    return
+  }
+  const criteria = {}
+  const hours = question.match(/(?:\d+(?:\.\d+)?\s*[-–~至到]\s*)?(-?\d+(?:\.\d+)?)\s*(?:个)?\s*(?:小时|hours?\b|hrs?\b|h\b)/i)
+  if (hours) {
+    const value = Number(hours[1])
+    if (value < 0.5 || value > 40) {
+      notify(t('每周投入时间请输入 0.5 到 40 小时。', 'Enter between 0.5 and 40 hours per week.'))
+      document.getElementById('ai-input').focus()
+      return
+    }
+    criteria.max_hours = value
+  }
+  const focuses = Object.keys(focusTerms).filter((focus) => focusTerms[focus].test(question))
+  if (focuses.length === 1) criteria.direction = focuses[0]
+  if (/新手|零基础|\bbeginners?\b|\bno experience\b/i.test(question)
+    && !/不是新手|不限新手|不接收新手|\b(?:not a beginner|no beginners)\b/i.test(question)) criteria.beginners = '1'
+  if (!Object.keys(criteria).length) criteria.q = question.slice(0, 100)
+  location.assign(linkTo('projects.html', criteria))
+})
+
+const experienceOutput = document.getElementById('ai-response')
+const askButton = document.getElementById('ask-button')
+const projectContext = readId(new URLSearchParams(location.search).get('about'))
+let experience
+
+function recruitmentFacts(project, question) {
+  const normalized = question.toLowerCase()
+  const namedRoles = project.roles.filter((role) => normalized.includes(role.name.toLowerCase()))
+  const roles = (namedRoles.length ? namedRoles : project.roles).slice(0, 4)
+  const showPlaces = ['published', 'full'].includes(project.recruitment_status)
+  const source = t('查看项目详情和全部岗位', 'View project and all roles')
+  return `<div class="experience-results"><h3>${escape(project.title)}</h3>
+    <p>${projectStatus(project.recruitment_status)} · ${t('招募截止（北京时间）', 'Deadline (China time)')} ${beijingDate(project.deadline)}</p>
+    <p>${escape(project.goal)}</p>
+    <ul class="experience-results">${roles.map((role) => {
+      const availability = showPlaces && role.is_open
+        ? t(`剩余 ${role.remaining_capacity} 个名额`, `${role.remaining_capacity} places left`)
+        : t('当前不可申请', 'Applications closed')
+      return `<li><h3>${escape(role.name)}</h3>
+        <p>${availability} · ${t(`每周至少 ${role.min_hours} 小时`, `At least ${role.min_hours} hours a week`)} ·
+          ${role.accepts_beginners ? t('接收新手', 'Beginners welcome') : t('要求相关基础', 'Relevant experience required')}</p>
+        <p>${t('所需基础', 'Prerequisites')} · ${escape(role.prerequisites)}</p></li>`
+    }).join('')}</ul>
+    <p class="article-meta">${t('招募版本', 'Recruitment version')} v${project.recruitment_revision}
+      ${project.terms_updated_at ? ` · ${t('更新于', 'Updated')} ${beijingDate(project.terms_updated_at)}` : ''}
+      · ${t('查询于', 'Checked')} ${beijingDate(project.checked_at)}</p>
+  </div>${pageLink('projects.html', source, { project: project.id })}`
+}
+
+function guideAnswer(question) {
+  const matches = guideTopics.flatMap((topic) => {
+    const steps = topic.steps.filter(([pattern]) => pattern.test(question))
+    return steps.length ? [{ ...topic, steps }] : []
+  }).slice(0, 2)
+  if (!matches.length) return ''
+  return `<ul class="experience-results">${matches.map(({ id, title, steps }) => `<li>
+      <h3><a class="experience-title" href="${escape(linkTo('guide.html'))}#${id}">${t(...title)}</a></h3>
+      ${steps.map(([, zh, en]) => `<p>${t(zh, en)}</p>`).join('')}
+      <p class="article-meta">${t('来源 · 同研试用指南', 'Source · Tongyan pilot guide')}</p>
+    </li>`).join('')}</ul>`
+}
+
+function renderExperience() {
+  if (!experience) return
+  const { result, failed, question } = experience
+  const guide = failed || result?.kind === 'articles' ? guideAnswer(question) : ''
+  const title = result?.kind === 'recruitment' ? t('项目招募信息', 'Recruitment details')
+    : guide ? t('试用指南答疑', 'Pilot guide answers')
+      : result?.kind === 'articles' ? t('经验库检索结果', 'Experience library results') : t('查询结果', 'Search results')
+  const libraryLink = pageLink('library.html', t('浏览经验库', 'Browse the library'))
+  let content = `<p>${t('正在查询…', 'Searching…')}</p>`
+  if (failed) {
+    content = `<p>${t('暂时无法查询经验库，请重新提交问题。', 'The library search is unavailable. Submit your question to try again.')}</p>${libraryLink}`
+  } else if (result?.kind === 'recruitment') {
+    content = recruitmentFacts(result.project, question)
+  } else if (result?.kind === 'projects') {
+    content = `<p>${t('找到多个项目，请选择要查询的项目。', 'Several projects matched. Choose the one you mean.')}</p>
+      <ul class="experience-results">${result.items.map((item) => `<li>${pageLink('index.html', escape(item.title),
+        { mode: 'knowledge', about: item.id }, 'experience-title')}</li>`).join('')}</ul>`
+  } else if (result?.kind === 'unavailable') {
+    content = `<p>${t('没有找到可公开查看的招募信息。请补充项目全名，或先在项目库中查找。',
+      'No public recruitment record matched. Enter the full project name or browse the catalog.')}</p>
+      ${pageLink('projects.html', t('浏览项目库', 'Browse projects'), { status: 'all' })}`
+  } else if (guide) {
+    content = ''
+  } else if (result?.items.length) {
+    content = `<p>${t('以下片段来自已发布文章。', 'Excerpts from published articles.')}</p>
+      <ul class="experience-results">${result.items.map((item) => `<li>
+        <h3>${pageLink('library.html', escape(item.title), { id: item.id, revision: item.revision }, 'experience-title')}</h3>
+        <p>${escape(item.excerpt)}</p>
+        <p class="article-meta">${escape(item.source)} · v${item.revision} · ${beijingDate(item.updated_at)}</p>
+      </li>`).join('')}</ul>${libraryLink}`
+  } else if (result) {
+    content = `<p>${t('没有找到相关经验。试试补充项目方向或任务关键词。',
+      'No relevant articles found. Try a project topic or a specific task.')}</p>${libraryLink}
+      ${pageLink('guide.html', t('查看试用指南', 'Read the pilot guide'), {}, 'text-button')}`
+  }
+  experienceOutput.setAttribute('aria-label', title)
+  experienceOutput.innerHTML = `<header class="response-title"><h2>${title}</h2>
+    <button class="text-button" type="button" data-action="dismiss-response" aria-label="${t('收起结果', 'Hide results')}">${icon('close')}</button>
+    </header>${guide}${content}`
+  document.dispatchEvent(new CustomEvent('tongyan:home-render', { detail: experienceOutput }))
+}
+
+async function searchExperience(question, projectId = null, recruitmentOnly = false) {
+  if (askButton.disabled) return
+  experience = { question }
+  askButton.disabled = true
+  askButton.setAttribute('aria-busy', 'true')
+  experienceOutput.hidden = false
+  renderExperience()
+  experienceOutput.scrollIntoView({ block: 'nearest' })
+  const controller = new AbortController()
+  const timeout = setTimeout(() => controller.abort(), 8000)
+  try {
+    const result = await api.knowledge.search(question, projectId, controller.signal)
+    experience.result = recruitmentOnly && result.kind === 'articles' ? { kind: 'unavailable' } : result
+  } catch {
+    experience.failed = true
+  } finally {
+    clearTimeout(timeout)
+    askButton.disabled = false
+    askButton.removeAttribute('aria-busy')
+    renderExperience()
+  }
+}
+
+document.addEventListener('tongyan:search-experience', (event) => {
+  event.preventDefault()
+  const useContext = /(?:这个|该|本)项目|\b(?:this|the current) project\b/i.test(event.detail)
+  searchExperience(event.detail, useContext ? projectContext : null)
+})
+
+const accountReady = (async () => {
+  if (!await api.auth.restoreSession()) return false
+  const { items } = await api.favorites.list()
+  favorites = new Set(items.map((item) => item.project_id))
+  syncFavoriteButtons()
+  return true
+})().catch((error) => isUnauthorized(error) ? false : null)
+
+async function toggleFavorite(id) {
+  if (pendingFavorites.has(id)) return
+  pendingFavorites.add(id)
+  syncFavoriteButtons()
+  try {
+    const signedIn = await accountReady
+    if (signedIn === null) throw new Error('Could not read favorites')
+    if (!signedIn) { goToSignIn(); return }
+    if (favorites.has(id)) {
+      await api.favorites.remove(id)
+      favorites.delete(id)
+      notify(t('已取消收藏。', 'Removed from saved projects.'))
+    } else {
+      await api.favorites.add(id)
+      favorites.add(id)
+      notify(t('已收藏，可在工作台查看。', 'Saved. You can find it in your workspace.'))
+    }
+  } catch (error) {
+    if (isUnauthorized(error)) goToSignIn()
+    else notify(t('暂时无法更新收藏，请刷新后重试。', 'Could not update saved projects. Reload and try again.'))
+  } finally {
+    pendingFavorites.delete(id)
+    syncFavoriteButtons()
+  }
+}
+
+const keys = Object.keys(sections)
+document.getElementById('home-next-projects').addEventListener('click', nextProjects)
+document.addEventListener('tongyan:languagechange', () => { keys.forEach(render); renderExperience() })
+document.addEventListener('click', (event) => {
+  const button = event.target.closest('[data-home-retry]')
+  if (button) load(button.dataset.homeRetry)
+  const favorite = event.target.closest('[data-home-favorite]')
+  if (favorite) toggleFavorite(Number(favorite.dataset.homeFavorite))
+})
+window.addEventListener('pageshow', (event) => { if (event.persisted) location.reload() })
+keys.forEach(load)
+if (projectContext) {
+  const question = t('这个项目的岗位、名额和截止时间是什么？', 'What are the roles, remaining places and deadline for this project?')
+  document.getElementById('ai-input').value = question
+  searchExperience(question, projectContext)
+}

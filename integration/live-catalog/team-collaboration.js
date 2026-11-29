@@ -1,0 +1,244 @@
+import { api, beijingDate, escape, pageLink, readId, reportLink, t } from './live-ui.js'
+
+const taskStates = {
+  todo: ['待办', 'To do'],
+  in_progress: ['进行中', 'In progress'],
+  awaiting_review: ['待验收', 'Awaiting review'],
+  completed: ['已完成', 'Completed'],
+}
+const taskEvents = {
+  created: ['创建任务', 'Created'], edited: ['修改任务', 'Edited'], reassigned: ['重新分配', 'Reassigned'],
+  started: ['开始任务', 'Started'], submitted: ['提交成果', 'Submitted'], returned: ['退回修改', 'Returned'],
+  approved: ['验收通过', 'Approved'], assignee_departed: ['责任人离队', 'Assignee departed'],
+}
+
+const resourceStatus = {
+  reported: ['有人反馈链接失效，等待核对', 'Reported as broken, awaiting review'],
+  working: ['编辑者已确认链接可用', 'Editor confirmed the link works'],
+  broken: ['链接已确认失效，请联系资料提交者更新', 'Link confirmed broken. Ask the contributor to update it.'],
+}
+
+function form(label, action, fields, saving, version) {
+  return `<form data-collab="${action}" method="post" class="work-form">
+    <fieldset ${saving ? 'disabled' : ''}>
+      ${version ? `<input type="hidden" name="version" value="${version}">` : ''}
+      <div class="form-grid">${fields}</div>
+      <div class="form-actions"><button class="primary-button" type="submit">${label}</button></div>
+    </fieldset>
+  </form>`
+}
+
+function input(name, label, value, attributes) {
+  return `<label class="field wide">${label}<input name="${name}" value="${escape(value)}" required ${attributes}></label>`
+}
+
+function area(name, label, value) {
+  return `<label class="field wide">${label}<textarea required name="${name}" maxlength="2000">${escape(value)}</textarea></label>`
+}
+
+function externalLink(value, label) {
+  if (!value || !/^https?:\/\//i.test(value)) return ''
+  return `<a class="secondary-button" href="${escape(value)}" target="_blank" rel="noopener noreferrer">${label}</a>`
+}
+
+export function createCollaboration(projectId, view, params) {
+  const taskId = readId(params.get('task'))
+  const resourceId = readId(params.get('resource'))
+  let tasks = []
+  let resources = []
+  let history = []
+  const draft = new Map()
+  const link = (text, options = {}, style) => pageLink('team.html', text, { project: projectId, view, ...options }, style)
+  const listTasks = () => api.tasks.list(projectId)
+
+  async function load() {
+    if (view === 'tasks') {
+      tasks = (await listTasks()).items
+      history = tasks.some((item) => item.id === taskId) ? (await api.tasks.history(taskId)).items : []
+    }
+    if (view === 'resources') resources = (await api.resources.list(projectId)).items
+  }
+
+  function saveDraft(root) {
+    for (const element of root.querySelectorAll('form[data-collab]')) {
+      const values = new URLSearchParams()
+      for (const control of element.elements) {
+        if (!control.name) continue
+        if (control.multiple) {
+          for (const option of control.selectedOptions) values.append(control.name, option.value)
+        } else values.set(control.name, control.value)
+      }
+      draft.set(element.dataset.collab, values)
+    }
+  }
+
+  function value(action, name, fallback) {
+    return draft.get(action)?.get(name) ?? fallback ?? ''
+  }
+
+  function taskEditor(item, team, saving) {
+    const deadline = item?.deadline
+      ? new Date(Date.parse(item.deadline) + 8 * 3600000).toISOString().slice(0, 16) : ''
+    const assignee = value('task', 'assignee', item?.assignee_membership_id)
+    const selected = draft.has('task') ? draft.get('task').getAll('prerequisite') : (item?.prerequisite_ids ?? []).map(String)
+    const editor = `
+      ${input('title', t('任务名称', 'Task name'), value('task', 'title', item?.title), 'minlength="2" maxlength="60"')}
+      ${area('deliverable', t('交付成果', 'Deliverable'), value('task', 'deliverable', item?.deliverable))}
+      ${area('criteria', t('验收标准', 'Acceptance criteria'), value('task', 'criteria', item?.criteria))}
+      ${input('deadline', t('截止（北京时间）', 'Deadline (China time)'), value('task', 'deadline', deadline), 'type="datetime-local"')}
+      <label class="field">${t('责任人', 'Assignee')}<select name="assignee" required>
+        <option value="">${t('选择成员', 'Choose a member')}</option>
+        ${team.members.map((member) => `<option value="${member.id}" ${String(member.id) === String(assignee) ? 'selected' : ''}>${escape(member.display_name)}</option>`).join('')}
+      </select></label>
+      ${tasks.some((task) => task.id !== item?.id) ? `<label class="field wide">${t('前置任务（可多选）', 'Prerequisites (multiple allowed)')}
+        <select name="prerequisite" multiple size="4">
+          ${tasks.filter((task) => task.id !== item?.id).map((task) => `<option value="${task.id}" ${selected.includes(String(task.id)) ? 'selected' : ''}>${escape(task.title)}</option>`).join('')}
+        </select></label>` : ''}`
+    return `<section class="work-panel"><h2>${item ? t('修改任务', 'Edit task') : t('新建任务', 'New task')}</h2>
+      ${form(t('保存任务', 'Save task'), 'task', editor, saving, item?.version)}</section>`
+  }
+
+  function board(owner) {
+    return `<div class="work-shortcuts">${owner ? link(t('新建任务', 'New task'), { task: 'new' }, 'primary-button') : ''}</div>
+      <div class="task-board" style="grid-template-columns:repeat(auto-fit,minmax(min(100%, 13rem),1fr))">
+        ${Object.entries(taskStates).map(([state, label]) => {
+          const column = tasks.filter((item) => item.status === state)
+          return `<section class="task-column"><h2>${t(...label)} <span>${column.length}</span></h2>
+            ${column.map((item) => `<article class="task-item"><h3>${link(escape(item.title), { task: item.id }, 'text-button')}</h3>
+              ${item.assignee_name ? `<p>${escape(item.assignee_name)}${item.assignee_departed ? t('（已离队）', ' (Departed)') : ''}</p>` : ''}
+              ${item.overdue ? `<p>${t('已逾期', 'Overdue')}</p>` : ''}
+              ${item.needs_reassignment ? `<p>${t('需要重新分配', 'Needs reassignment')}</p>` : ''}</article>`).join('')}
+          </section>`
+        }).join('')}
+      </div>`
+  }
+
+  function taskDetail(item, team, member, owner, saving) {
+    const assigned = team.members.find((entry) => entry.id === item.assignee_membership_id)
+    const assigneeName = item.assignee_name ?? assigned?.display_name ?? t('未分配', 'Unassigned')
+    const unfinished = item.unfinished_prerequisite_ids.map((id) => tasks.find((task) => task.id === id)?.title).filter(Boolean)
+    const canEdit = owner && ['todo', 'in_progress'].includes(item.status)
+    let action = ''
+    if (item.assignee_membership_id === member.id) {
+      if (item.status === 'todo') action = form(t('开始任务', 'Start task'), 'start', '', saving, item.version)
+      if (item.status === 'in_progress') action = form(t('提交成果', 'Submit deliverable'), 'submit',
+        input('output_url', t('成果链接', 'Deliverable URL'), value('submit', 'output_url', item.output_url), 'type="url" maxlength="2048"'),
+        saving, item.version)
+    }
+    if (owner && item.status === 'awaiting_review') {
+      action = form(t('提交验收结果', 'Submit review'), 'review', `
+        <label class="field">${t('验收结果', 'Decision')}<select name="decision">
+          <option value="approve">${t('通过', 'Approve')}</option>
+          <option value="return" ${value('review', 'decision') === 'return' ? 'selected' : ''}>${t('退回修改', 'Return for changes')}</option>
+        </select></label>
+        ${area('note', t('验收意见', 'Review notes'), value('review', 'note'))}`, saving, item.version)
+    }
+    return `<section class="work-panel">
+      <header><h2>${escape(item.title)}</h2><span class="work-status">${t(...taskStates[item.status])}</span></header>
+      <p>${t('责任人', 'Assignee')} · ${escape(assigneeName)}${item.assignee_departed ? t('（已离队）', ' (Departed)') : ''}</p>
+      <p>${t('截止（北京时间）', 'Deadline (China time)')} · ${beijingDate(item.deadline)} ${item.overdue ? t('· 已逾期', '· Overdue') : ''}</p>
+      <p><strong>${t('交付成果', 'Deliverable')}</strong> · ${escape(item.deliverable)}</p>
+      <p><strong>${t('验收标准', 'Acceptance criteria')}</strong> · ${escape(item.criteria)}</p>
+      ${unfinished.length ? `<p><strong>${t('尚未完成的前置任务', 'Unfinished prerequisites')}</strong> · ${escape(unfinished.join('、'))}</p>` : ''}
+      ${externalLink(item.output_url, t('查看提交的成果', 'Open submitted deliverable'))}
+      ${action}
+    </section>
+    ${canEdit ? taskEditor(item, team, saving) : ''}
+    <section class="work-panel"><h2>${t('任务记录', 'Task history')}</h2>
+      <ol class="plain-list">${history.map((event) => {
+        const actionLabel = Object.hasOwn(taskEvents, event.action) ? t(...taskEvents[event.action]) : event.action
+        const assigneeChanged = event.action === 'reassigned' || event.action === 'assignee_departed'
+        const unassigned = t('未分配', 'Unassigned')
+        return `<li><strong>${escape(actionLabel)}</strong> · ${beijingDate(event.created_at)}
+          ${event.actor_name ? `<span> · ${escape(event.actor_name)}</span>` : ''}
+          ${assigneeChanged ? `<p>${t('责任人', 'Assignee')} · ${escape(event.previous_assignee_name ?? unassigned)} → ${escape(event.next_assignee_name ?? unassigned)}</p>` : ''}
+          ${event.note ? `<p>${escape(event.note)}</p>` : ''}
+          ${event.action === 'submitted' ? externalLink(event.after_state?.output_url,
+            t('查看本次提交的成果', 'Open this submission')) : ''}</li>`
+      }).join('')}</ol>
+    </section>${link(t('返回看板', 'Back to task board'))}`
+  }
+
+  function resourcePanel(member, owner, saving) {
+    const current = resources.find((entry) => entry.id === resourceId)
+    const edit = current && (owner || current.author_id === member.user_id)
+    return `<section class="work-panel"><h2>${edit ? t('修改资料', 'Edit resource') : t('添加共享资料', 'Add shared resource')}</h2>
+      ${form(t('保存资料链接', 'Save resource'), 'resource', `
+        ${input('name', t('资料名称', 'Resource name'), value('resource', 'name', edit ? current.name : ''), 'maxlength="100"')}
+        ${input('url', t('资料链接', 'Resource URL'), value('resource', 'url', edit ? current.url : ''), 'type="url" maxlength="2048"')}
+        ${area('description', t('资料说明', 'Description'), value('resource', 'description', edit ? current.description : ''))}`,
+      saving, edit ? current.version : null)}
+      ${edit ? `<div class="work-shortcuts">
+        ${link(t('返回资料列表', 'Back to resources'))}
+        ${externalLink(current.url, t('尝试打开当前链接', 'Try the current link'))}
+        </div>
+        ${form(t('保存链接状态', 'Save link status'), 'resource-review', `
+          <label class="field">${t('链接核对结果', 'Link review result')}
+            <select name="status" required>
+              <option value="">${t('选择核对结果', 'Select a result')}</option>
+              <option value="working">${t('确认可用', 'Confirm working')}</option>
+              <option value="broken">${t('确认失效', 'Confirm broken')}</option>
+            </select>
+          </label>`, saving, current.version)}` : ''}
+    </section>
+    <section class="work-panel work-list"><h2>${t('共享资料', 'Shared resources')}</h2>
+      ${resources.map((entry) => `<article class="work-row" id="resource-${entry.id}" tabindex="-1">
+        <div class="row-content"><h3>${escape(entry.name)}</h3><p>${escape(entry.description)}</p>
+          ${Object.hasOwn(resourceStatus, entry.link_status) ? `<p><strong>${t(...resourceStatus[entry.link_status])}</strong></p>` : ''}</div>
+        <div class="row-actions">${entry.link_status === 'broken' ? '' : externalLink(entry.url, t('打开资料', 'Open resource'))}
+          ${owner || entry.author_id === member.user_id ? link(t('编辑', 'Edit'), { resource: entry.id }) : ''}
+          ${reportLink('resource', entry.id, { project: projectId, resource_version: entry.version })}</div>
+      </article>`).join('') || `<p>${t('团队还没有共享资料。', 'No resources have been shared yet.')}</p>`}
+    </section>`
+  }
+
+  function render(team, member, owner, saving) {
+    if (view === 'resources') return resourcePanel(member, owner, saving)
+    if (params.get('task') === 'new' && owner) return taskEditor(null, team, saving) + link(t('返回看板', 'Back to task board'))
+    const item = tasks.find((entry) => entry.id === taskId)
+    return item ? taskDetail(item, team, member, owner, saving) : board(owner)
+  }
+
+  async function submit(action, data) {
+    const value = (name) => data.get(name)?.trim() ?? ''
+    const version = Number(data.get('version'))
+    if (action === 'task') {
+      const previous = tasks.find((item) => item.id === taskId)
+      const minute = value('deadline')
+      const oldMinute = previous
+        ? new Date(Date.parse(previous.deadline) + 8 * 3600000).toISOString().slice(0, 16) : ''
+      const payload = {
+        title: value('title'), deliverable: value('deliverable'), criteria: value('criteria'),
+        deadline: minute === oldMinute && previous ? previous.deadline : minute + ':00+08:00',
+        assignee_membership_id: Number(data.get('assignee')), prerequisite_ids: data.getAll('prerequisite').map(Number),
+      }
+      if (version) await api.tasks.edit(taskId, { ...payload, version })
+      else {
+        const created = await api.tasks.create(projectId, payload)
+        return { task: created.id }
+      }
+    } else if (action === 'resource') {
+      const payload = { name: value('name'), url: value('url'), description: value('description') }
+      if (version) await api.resources.edit(resourceId, { ...payload, version })
+      else await api.resources.add(projectId, payload)
+      draft.delete(action)
+      return {}
+    } else if (action === 'resource-review') {
+      await api.resources.reviewLink(resourceId, version, value('status'))
+      draft.delete(action)
+      await load()
+      return null
+    } else if (action === 'start') {
+      await api.tasks.start(taskId, version)
+    } else if (action === 'submit') {
+      await api.tasks.submit(taskId, version, value('output_url'))
+    } else if (action === 'review') {
+      await api.tasks.review(taskId, version, value('decision'), value('note'))
+    }
+    draft.clear()
+    await load()
+    return null
+  }
+
+  return { load, render, saveDraft, submit }
+}
