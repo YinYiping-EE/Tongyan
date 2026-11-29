@@ -6,6 +6,7 @@ const root = document.querySelector('#work-root')
 const fromHome = new URLSearchParams(location.search).get('from') === 'home'
 const promptInput = new URLSearchParams(location.hash.slice(1))
 const promptHours = Number(promptInput.get('hours'))
+const promptMaxHours = Number(promptInput.get('hours_max'))
 let state = 'loading'
 let busy = false
 let notice
@@ -17,10 +18,13 @@ let semanticController
 let showSemantic = false
 let semanticUnavailable = false
 let interpreted = false
+let homeDescription
+let homeIntent
 let criteria = fromHome ? {
   skills: skillTags((promptInput.get('skills') ?? '').slice(0, 1000)).slice(0, 50).join(', '),
   directions: (promptInput.get('directions') ?? '').split(',').filter((item) => Object.hasOwn(directions, item)),
   hours: promptHours >= 0.5 && promptHours <= 40 ? String(promptHours) : '',
+  limitHours: promptInput.get('limit_hours') === '1',
   beginners: promptInput.get('beginners') === '1',
 } : { skills: '', directions: [], hours: '', beginners: false }
 criteria.interests = ''
@@ -44,7 +48,7 @@ function choices() {
 }
 
 function criteriaForm() {
-  return `<section class="work-panel work-single">
+  const form = `
     <form method="post" class="work-form" data-match-form>
       <fieldset ${busy ? 'disabled' : ''}>
         <div class="form-grid">
@@ -57,7 +61,9 @@ function criteriaForm() {
             <small>${t('每行填写一项，用于 AI 语义排序。', 'One interest per line, used for AI ranking.')}</small>
           </label>` : ''}
         </div>
-        <fieldset><legend>${fromHome ? t('筛选项目方向', 'Filter by project focus') : t('感兴趣的方向', 'Areas of interest')}</legend>
+        <label class="check-option"><input type="checkbox" name="limit_hours" ${criteria.limitHours ? 'checked' : ''}>
+          ${t('只看时间符合的岗位', 'Only show roles within my availability')}</label>
+        <fieldset><legend>${t('偏好的项目方向', 'Preferred project areas')}</legend>
           <div class="check-options">${choices().map(([key, names]) => `<label class="check-option">
             <input type="checkbox" name="directions" value="${escape(key)}" ${criteria.directions.includes(key) ? 'checked' : ''}>
             ${escape(t(...names))}</label>`).join('')}</div>
@@ -71,30 +77,43 @@ function criteriaForm() {
             ...(criteria.beginners ? { beginners: '1' } : {}),
           }) : ''}</div>
       </fieldset>
-    </form>
-  </section>`
+    </form>`
+  return fromHome && result
+    ? `<details class="work-panel work-single"><summary>${t('修改筛选条件', 'Edit filters')}</summary>${form}</details>`
+    : `<section class="work-panel work-single">${form}</section>`
 }
 
 function matchCard(item, hours) {
   const hasSkills = item.matched_skills.length + item.missing_skills.length > 0
   const places = item.remaining_capacity
-  const score = item.semantic_score === undefined
+  const points = item.ranking_score !== undefined
+  const score = points ? t(`推荐 ${Math.round(item.ranking_score * 100)} 分`,
+    `Recommendation score: ${Math.round(item.ranking_score * 100)}`) : item.semantic_score === undefined
     ? `${t('规则分数', 'Rule score')} ${percent(item.score)}`
     : `${t('综合分数', 'Combined score')} ${percent(item.semantic_score)}`
   return `<article class="work-panel">
-    <header><h3>${escape(item.title)}</h3><span class="work-status">${score}</span></header>
+    <h3>${escape(item.title)}</h3>
     <p class="work-note"><strong>${escape(item.role_name)}</strong> · ${item.accepts_beginners ? t('接收新手', 'Beginners welcome') : t('需要相关基础', 'Prior knowledge required')}</p>
     <p>${t('你的时间', 'Your availability')} ${hours} ${t('小时 / 周', 'hours / week')} · ${t('岗位最低', 'Role minimum')} ${item.min_hours}
-      ${t('小时 / 周', 'hours / week')} · ${t(`剩余 ${places} 个名额`, `${places} ${places === 1 ? 'place' : 'places'} left`)}</p>
+      ${t('小时 / 周', 'hours / week')} · ${t(`剩余 ${places} 个名额`, `${places} ${places === 1 ? 'place' : 'places'} left`)}
+      ${item.min_hours > hours ? `<br><strong>${t(`每周还差 ${+(item.min_hours - hours).toFixed(2)} 小时，申请前请确认能否安排。`,
+        `This role needs ${+(item.min_hours - hours).toFixed(2)} more hours per week. Check your availability before applying.`)}</strong>` : ''}</p>
     <p>${t('招募截止（北京时间）', 'Application deadline (China time)')} · ${beijingDate(item.deadline)}</p>
-    ${hasSkills ? `<p><strong>${t('已匹配技能', 'Matched skills')}</strong> · ${join(item.matched_skills) || t('无', 'None')} (${percent(item.coverage)})</p>
-      <p><strong>${t('可补充的技能', 'Skills to develop')}</strong> · ${join(item.missing_skills) || t('无', 'None')}</p>`
-      : `<p>${t('该岗位未填写技能标签。', 'This role has no skill tags.')}</p>`}
-    <p><strong>${t('方向匹配度', 'Focus overlap')}</strong> · ${percent(item.direction_overlap)}</p>
-    ${item.semantic_similarity === undefined ? '' : `<p><strong>${t('岗位文本相似度', 'Role text similarity')}</strong>
-      · ${percent(item.semantic_similarity)} · ${t('规则分数', 'Rule score')} ${percent(item.score)}</p>`}
     <p><strong>${t('所需基础', 'Prerequisites')}</strong> · ${escape(item.prerequisites)}</p>
     <p><strong>${t('岗位职责', 'Responsibilities')}</strong> · ${escape(item.responsibilities)}</p>
+    <details>
+      <summary>${t('查看排序依据', 'View ranking details')}</summary>
+      <p><span class="work-status">${score}</span></p>
+      ${hasSkills ? `<p><strong>${t('已匹配技能', 'Matched skills')}</strong> · ${join(item.matched_skills) || t('无', 'None')} (${percent(item.coverage)})</p>
+        <p><strong>${t('可补充的技能', 'Skills to develop')}</strong> · ${join(item.missing_skills) || t('无', 'None')}</p>`
+        : `<p>${t('该岗位未填写技能标签。', 'This role has no skill tags.')}</p>`}
+      <p><strong>${t('方向匹配度', 'Focus overlap')}</strong> · ${percent(item.direction_overlap)}</p>
+      ${points ? `<p>${t('技能', 'Skills')} ${signedPoints(item.skill_points)} · ${t('方向', 'Focus')} ${signedPoints(item.direction_points)}
+        · ${t('时间', 'Availability')} ${signedPoints(item.time_points)}
+        ${item.semantic_similarity === undefined ? '' : ` · ${t('语义关联', 'Related work')} ${signedPoints(item.semantic_similarity * 25)}`}</p>`
+        : item.semantic_similarity === undefined ? '' : `<p><strong>${t('岗位文本相似度', 'Role text similarity')}</strong>
+          · ${percent(item.semantic_similarity)} · ${t('规则分数', 'Rule score')} ${percent(item.score)}</p>`}
+    </details>
     ${item.preparation_articles.length ? `<h4>${t('入门资料', 'Preparation articles')}</h4>
       <ul class="plain-list">${item.preparation_articles.map((article) => `<li>
         ${pageLink('library.html', escape(article.title), { id: article.id }, 'text-button')}
@@ -103,6 +122,11 @@ function matchCard(item, hours) {
       project: item.project_id, role: item.role_id, available_hours: hours,
     }, 'primary-button')}</div>
   </article>`
+}
+
+function signedPoints(value) {
+  const amount = Math.round(value * 10) / 10
+  return (amount > 0 ? '+' : '') + amount
 }
 
 function semanticControls() {
@@ -119,19 +143,42 @@ function semanticControls() {
 
 function resultBody() {
   if (!result) return ''
+  const hours = result.weekly_hours
+  const range = promptHours >= 0.5 && promptMaxHours > promptHours && promptMaxHours <= 40
+  const showUpper = fromHome && range && hours === promptHours
+  const activeFilters = fromHome ? `
+    <p class="work-note">${[
+      submittedCriteria.limit_hours ? t(`每周最多 ${hours} 小时`, `Up to ${hours} hours per week`)
+        : t(`每周可投入 ${hours} 小时`, `Available ${hours} hours per week`),
+      ...submittedCriteria.directions.map((key) => escape(t(...directions[key]))),
+      ...(submittedCriteria.beginners ? [t('接收新手', 'Beginners welcome')] : []),
+    ].join(' · ')}</p>
+    ${showUpper ? `<p class="work-note">${t(`你填写了每周 ${promptHours} 至 ${promptMaxHours} 小时，当前按 ${promptHours} 小时筛选。`,
+      `You entered ${promptHours}–${promptMaxHours} hours. Results use ${promptHours} hours per week.`)}</p>
+      <button type="button" class="text-button" data-use-upper-hours>${t(`查看每周 ${promptMaxHours} 小时以内的岗位`,
+        `Show roles up to ${promptMaxHours} hours per week`)}</button>` : ''}` : ''
   if (!result.items.length) return `<section class="work-panel work-empty">
     <h2>${t('当前条件下没有可推荐的岗位', 'No matching roles under these criteria')}</h2>
+    ${activeFilters}
     <p>${t('可调整投入时间或新手筛选，再查看匹配。', 'Adjust availability or the beginner filter and try again.')}</p>
   </section>`
   const ranked = showSemantic ? semanticResult : result
   const title = showSemantic ? t('AI 语义排序', 'AI ranking') : t('匹配结果', 'Matching results')
-  const method = showSemantic
+  const method = ranked.method.startsWith('recommendation-points-') ? (showSemantic
+    ? t('技能最高 30 分，方向最高 20 分，时间符合加 25 分，语义关联最高 25 分。时间超出时扣分。',
+      'Skills add up to 30 points, focus up to 20, availability up to 25 and related work up to 25. Extra hours reduce the score.')
+    : t('技能最高 30 分，方向最高 20 分，时间符合加 25 分。时间超出时扣分，规则项按 75 分折算。',
+      'Skills add up to 30 points, focus up to 20 and availability up to 25. Extra hours reduce the score. Rule scores are scaled from 75 points.'))
+    : showSemantic
     ? t('综合分由规则分数（65%）和文字相似度（35%）组成。文字比较使用技能、方向和你想做的工作。',
       'The combined score uses 65% rules and 35% text similarity based on skills, areas of interest and the work you want to do.')
     : t('排序依据为技能覆盖占 70%，方向重合占 30%。', 'Ranking uses 70% skill coverage and 30% focus overlap.')
   return `<section aria-labelledby="match-result-title">
     <h2 id="match-result-title">${title}</h2>
-    <p class="work-note">${method}</p>
+    ${activeFilters}
+    ${ranked.low_confidence ? `<p class="work-note" role="status">${t('当前岗位整体匹配度偏低，下面是分数最高的岗位。可查看每项的差距，或调整偏好。',
+      'Overall fit is low. These are the highest-scoring roles. Check the gaps or adjust your preferences.')}</p>` : ''}
+    <details><summary>${t('排序方式', 'Ranking method')}</summary><p class="work-note">${method}</p></details>
     ${semanticControls()}
     ${ranked.items.map((item) => matchCard(item, ranked.weekly_hours)).join('')}
   </section>`
@@ -172,6 +219,7 @@ function store() {
   const values = new FormData(form)
   criteria = {
     skills: values.get('skills'), directions: values.getAll('directions'), hours: values.get('hours'),
+    limitHours: values.has('limit_hours'),
     beginners: values.has('beginners'), interests: values.get('interests') ?? '',
   }
 }
@@ -182,7 +230,7 @@ async function suggestCriteria(description) {
   try {
     const proposed = await api.matching.interpret(description, AbortSignal.timeout(30000))
     if (!proposed.skills.length && !proposed.directions.length && !proposed.interests.length && !proposed.beginners) {
-      notice = { text: t('请补充匹配条件，再查看项目。', 'Add matching criteria before finding projects.') }
+      notice = { text: t('你每周能投入多少小时？填写后即可查看匹配。', 'How many hours can you spend each week? Enter your availability to see matches.') }
       return
     }
     criteria.skills = skillTags(proposed.skills.join(', ')).join(', ')
@@ -190,23 +238,21 @@ async function suggestCriteria(description) {
     criteria.beginners = proposed.beginners
     criteria.interests = proposed.interests.join('\n')
     interpreted = true
-    notice = { text: criteria.hours
-      ? t('请核对提取的条件，再查看匹配项目。', 'Review the suggested criteria before finding matches.')
-      : t('请核对提取的条件，并补充每周可投入时间。', 'Review the suggested criteria and add your available hours per week.') }
+    notice = { text: t('请核对提取的条件，并补充每周可投入时间。', 'Review the suggested criteria and add your available hours per week.') }
   } catch {
     notice = { text: t('AI 提取暂不可用，可核对或手动填写条件后继续。', 'AI suggestions are unavailable. Review or enter criteria to continue.') }
   }
 }
 
 async function load() {
-  const description = fromHome ? takeDescription() : null
-  let reviewPrompt = false
+  homeDescription = fromHome ? takeDescription() : null
   try {
     const account = await api.auth.restoreSession()
     if (fromHome) {
-      reviewPrompt = Boolean(account && description)
-      if (reviewPrompt) await suggestCriteria(description)
-      else if (!criteria.hours) notice = { text: t('填写每周可投入时间后即可查看匹配。', 'Enter your available hours per week to see matches.') }
+      if (!criteria.hours) {
+        if (account && homeDescription) await suggestCriteria(homeDescription)
+        else notice = { text: t('你每周能投入多少小时？填写后即可查看匹配。', 'How many hours can you spend each week? Enter your availability to see matches.') }
+      }
       state = 'ready'
     } else if (!account) state = 'anonymous'
     else {
@@ -223,7 +269,7 @@ async function load() {
   } finally {
     draw()
   }
-  if (fromHome && criteria.hours && !reviewPrompt) match()
+  if (fromHome && criteria.hours) match()
 }
 
 async function match() {
@@ -245,7 +291,7 @@ async function match() {
   clearResults()
   const query = {
     skills, directions: criteria.directions, weekly_hours: Number(criteria.hours), beginners: criteria.beginners,
-    ...(fromHome ? { limit_directions: true } : {}),
+    flexible: true, limit_hours: criteria.limitHours,
   }
   draw()
   try {
@@ -263,14 +309,28 @@ async function match() {
     if (focus) { focus.tabIndex = -1; focus.focus() }
   }
   if (interpreted && result?.items.length && (result.model_available || interests.length)) compareSemantically()
+  else if (!interpreted && homeDescription && result?.items.length && api.auth.account()) {
+    const original = submittedCriteria
+    try {
+      homeIntent ??= api.matching.interpret(homeDescription, AbortSignal.timeout(10000))
+      const proposed = await homeIntent
+      if (submittedCriteria === original && !semanticController && !semanticResult
+          && (result.model_available || proposed.interests.length)) {
+        submittedCriteria = { ...original, interests: proposed.interests }
+        compareSemantically()
+      }
+    } catch {
+      homeIntent = undefined
+    }
+  }
 }
 
-async function compareSemantically() {
+async function compareSemantically(focusButton = false) {
   if (!submittedCriteria || semanticController) return
   const controller = new AbortController()
   semanticController = controller
   semanticUnavailable = false
-  refreshResults('[data-semantic-match]')
+  refreshResults(focusButton ? '[data-semantic-match]' : '')
   const timeout = setTimeout(() => controller.abort(), 10000)
   try {
     const ranked = await api.matching.semantic(submittedCriteria, controller.signal)
@@ -302,7 +362,11 @@ root.addEventListener('input', (event) => {
   root.querySelector('#match-results')?.replaceChildren()
 })
 root.addEventListener('click', (event) => {
-  if (event.target.closest('[data-semantic-match]')) compareSemantically()
+  if (event.target.closest('[data-use-upper-hours]')) {
+    root.querySelector('[name="hours"]').value = String(promptMaxHours)
+    match()
+  }
+  if (event.target.closest('[data-semantic-match]')) compareSemantically(true)
   if (event.target.closest('[data-semantic-toggle]')) {
     showSemantic = !showSemantic
     refreshResults('#match-result-title')

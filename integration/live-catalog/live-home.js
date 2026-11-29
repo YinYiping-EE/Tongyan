@@ -195,10 +195,13 @@ const weeklyPeriod = /每周|每星期|一周|\/\s*周|\b(?:per week|a week|each
 const otherPeriod = /每天|每日|每月|\/\s*[天日月]|\b(?:per day|a day|daily|per month|a month|monthly)\b/i
 const timeWords = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve']
 const digits = '零一二三四五六七八九'
-const timeNumber = `(?:-?\\d+(?:\\.\\d+)?|半|[一二两三四]?十[一二三四五六七八九]?|[零一二两三四五六七八九]|half|${timeWords.join('|')})`
-const duration = new RegExp(`(?<![a-z0-9.])(${timeNumber})(?:\\s*(?:[-–~至到]|to)\\s*(${timeNumber}))?\\s*(?:个|an\\s+)?\\s*(?:小时|hours?\\b|hrs?\\b|h\\b)`, 'gi')
+const chineseNumber = '(?:[一二两三四]?十[一二三四五六七八九]?|[零一二两三四五六七八九])'
+const timeNumber = `(?:-?\\d+(?:\\.\\d+)?(?:\\s*个?半)?|${chineseNumber}(?:\\s*个?半)?|半|half|${timeWords.join('|')})`
+const hourUnit = '(?:小时|hours?\\b|hrs?\\b|h\\b)'
+const duration = new RegExp(`(?<![a-z0-9.])(${timeNumber})(?:\\s*(?:个?\\s*${hourUnit}\\s*)?(?:[-–~至到]|to)\\s*(${timeNumber}))?\\s*(?:个|an\\s+)?\\s*${hourUnit}`, 'gi')
 
 function durationValue(word) {
+  if (word !== '半' && word.endsWith('半')) return durationValue(word.replace(/\s*个?半$/, '')) + 0.5
   if (!Number.isNaN(Number(word))) return Number(word)
   if (word === '半' || word.toLowerCase() === 'half') return 0.5
   const index = timeWords.indexOf(word.toLowerCase())
@@ -209,7 +212,7 @@ function durationValue(word) {
   return (tens ? digits.indexOf(tens) : 1) * 10 + (units ? digits.indexOf(units) : 0)
 }
 
-function weeklyHours(description) {
+function weeklyAvailability(description) {
   if (!weeklyPeriod.test(description) || otherPeriod.test(description)
     || /不能投入|没有时间|不确定|\b(?:cannot|can't|not sure)\b/i.test(description)) return undefined
   const times = [...description.matchAll(duration)]
@@ -217,13 +220,13 @@ function weeklyHours(description) {
   const [phrase, start, end] = times[0]
   const before = description.slice(0, times[0].index)
   const after = description.slice(times[0].index + phrase.length)
-  const weeklyBefore = /(?:每周|每星期|一周)\s*(?:(?:我|至少|最多|大约|大概|约|可以|能|可|想|投入|安排|腾出|抽出|有)\s*)*$|\b(?:weekly|each week|per week)\s*(?:availability\s*)?[:：]?\s*$/i
+  const weeklyBefore = /(?:每周|每星期|一周)\s*[:：]?\s*(?:(?:我|至少|最多|不超过|不多于|至多|只有|只剩|只能|大约|大概|约|可以|能够|能|可|想|投入|安排|拿出|腾出|抽出|空闲|有)\s*)*$|\b(?:weekly|each week|per week)\s*(?:availability\s*)?[:：]?\s*$/i
   const weeklyAfter = /^\s*(?:\/\s*(?:周|week\b|wk\b)|(?:per week|a week|each week|weekly)\b)/i
   if (!weeklyBefore.test(before) && !weeklyAfter.test(after)) return undefined
   const low = durationValue(start)
-  if (!end) return low
+  if (!end) return { low }
   const high = durationValue(end)
-  return high >= low && high <= 40 ? low : undefined
+  return high >= low && high <= 40 ? { low, high } : undefined
 }
 
 const recruitmentQuestions = [
@@ -247,7 +250,8 @@ document.addEventListener('tongyan:find-projects', (event) => {
   }
   const criteria = {}
   const skills = mentionedSkills(question)
-  const hours = weeklyHours(question)
+  const availability = weeklyAvailability(question)
+  const hours = availability?.low
   if (hours !== undefined) {
     if (hours < 0.5 || hours > 40) {
       notify(t('每周投入时间请输入 0.5 到 40 小时。', 'Enter between 0.5 and 40 hours per week.'))
@@ -264,6 +268,10 @@ document.addEventListener('tongyan:find-projects', (event) => {
   if (skills.length || weeklyPeriod.test(question) || otherPeriod.test(question) || personal) {
     const input = new URLSearchParams({ skills: skills.join(','), directions: focuses.join(',') })
     if (criteria.max_hours) input.set('hours', criteria.max_hours)
+    if (availability?.high > hours) input.set('hours_max', availability.high)
+    if (hours !== undefined && (availability.high || /只有|只能|最多|不超过|不多于|至多|上限|\b(?:only|at most|up to)\b/i.test(question))) {
+      input.set('limit_hours', '1')
+    }
     if (criteria.beginners) input.set('beginners', criteria.beginners)
     try { sessionStorage.setItem('tongyan-match-description', question.slice(0, 500)) } catch { /* the form still works */ }
     location.assign(linkTo('match.html', { from: 'home' }) + '#' + input)

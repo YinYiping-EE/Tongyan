@@ -256,6 +256,8 @@ export interface MatchInput {
   weekly_hours?: number
   beginners?: boolean
   limit_directions?: boolean
+  flexible?: boolean
+  limit_hours?: boolean
 }
 export interface MatchPreviewInput extends MatchInput { weekly_hours: number }
 export interface MatchIntent {
@@ -278,6 +280,7 @@ export interface MatchResult {
   method: string
   weekly_hours: number
   model_available?: true
+  low_confidence?: boolean
   items: {
     project_id: number
     title: string
@@ -297,6 +300,10 @@ export interface MatchResult {
     coverage: number
     direction_overlap: number
     score: number
+    skill_points?: number
+    direction_points?: number
+    time_points?: number
+    ranking_score?: number
     semantic_similarity?: number
     semantic_score?: number
     preparation_articles: SourceArticle[]
