@@ -3,10 +3,11 @@ import argparse
 from hashlib import file_digest
 import json
 import os
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
 import subprocess
 
-from activate_release import API_ROOT, RELEASE_ID, SITE_ROOT, linked_release, manifest, prepared_release, ready_schema, release
+from activate_release import (API_ROOT, COMMIT, RELEASE_ID, SITE_ROOT, linked_release, manifest,
+                              prepared_release, ready_schema, release)
 
 
 DATABASE_PROBE = """
@@ -73,6 +74,25 @@ def verify_files(directory, files):
     return len(files)
 
 
+def verify_rollback(api, site, schema):
+    prepared = manifest(api / ".prepared.json")
+    if prepared.get("schema") != schema or not (api / "backend/.venv/bin/python").is_file():
+        raise ValueError("The current API runtime cannot serve as a rollback target.")
+    count = []
+    for directory, kind, assets in ((api, "pilot", api), (site, "live-catalog", site / "public/tongyan-pilot")):
+        metadata = manifest(directory / "manifest.json")
+        source = metadata.get("source")
+        commit = source.get("commit") if isinstance(source, dict) else None
+        if (metadata.get("kind") != kind or not isinstance(commit, str)
+                or not COMMIT.fullmatch(commit) or not commit.startswith(directory.name)
+                or source.get("dirty") is not False):
+            raise ValueError(f"The rollback manifest does not match release {directory.name}.")
+        if directory == api and prepared.get("source") != source:
+            raise ValueError("The current API preparation record differs from its rollback manifest.")
+        count.append(verify_files(assets, metadata.get("files")))
+    return tuple(count)
+
+
 def preflight(version):
     api, site = release(API_ROOT, version), release(SITE_ROOT, version)
     old_api, old_site = linked_release(API_ROOT), linked_release(SITE_ROOT)
@@ -80,6 +100,7 @@ def preflight(version):
     current = ready_schema()
     if current == target:
         raise ValueError("The staged release uses the running schema. Use the same-schema preflight.")
+    rollback_api_count, rollback_site_count = verify_rollback(old_api, old_site, current)
     api_manifest, site_manifest = manifest(api / "manifest.json"), manifest(site / "manifest.json")
     if api_manifest.get("source") != site_manifest["source"]:
         raise ValueError("The installed API manifest does not match the staged release.")
@@ -91,6 +112,8 @@ def preflight(version):
                                   text=True, timeout=5).strip()
     if not pid.isdecimal() or pid == "0":
         raise RuntimeError("The active API process could not be identified.")
+    if Path(f"/proc/{pid}/cwd").resolve(strict=True) != old_api / "backend":
+        raise RuntimeError("The active API process does not use the current rollback directory.")
     check = subprocess.run(
         ["systemd-run", "--quiet", "--collect", "--wait", "--pipe",
          "--property=User=tongyan-pilot", "--property=Group=tongyan-pilot",
@@ -108,7 +131,8 @@ def preflight(version):
     if linked_release(API_ROOT) != old_api or linked_release(SITE_ROOT) != old_site:
         raise RuntimeError("The live release changed during the preflight.")
     return dict(details, candidate=commit, previous_api=old_api.name, previous_site=old_site.name,
-                current_schema=current, target_schema=target, api_files=api_count, site_files=site_count)
+                current_schema=current, target_schema=target, api_files=api_count, site_files=site_count,
+                rollback_api_files=rollback_api_count, rollback_site_files=rollback_site_count)
 
 
 def main():
