@@ -10,7 +10,7 @@ from zipfile import ZipFile, ZIP_DEFLATED
 ROOT = Path(__file__).resolve().parents[1]
 PILOT_FILES = (
     "activate_release.py", "check-host.sh", "nginx-api.conf", "preflight_upgrade.py", "prepare_upgrade_env.py",
-    "rehearse-ubuntu.sh", "stage_release.py", "stage_site.py",
+    "rehearse-ubuntu.sh", "rollout_011.sh", "stage_release.py", "stage_site.py",
     "tongyan-pilot.service", "tongyan-pilot-backup.service", "tongyan-pilot-backup.timer",
     "tongyan-pilot-knowledge.service", "tongyan-pilot-knowledge.timer",
 )
