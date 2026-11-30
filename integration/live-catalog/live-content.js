@@ -138,7 +138,7 @@ function detail() {
   const body = clubDirectory ? clubDetail(item) : `<article class="article-reader">
     ${revised}
     <p class="article-topic">${escape(directionLabel(item.direction))} · ${escape(item.stage)}</p>
-    ${byline(item)}${articleSource(item)}${plainBody(item.body, quote.length <= 180 ? quote : '')}
+    ${byline(item)}${articleSource(item)}${plainBody(item.body, quote.length <= 240 ? quote : '')}
     <div class="work-shortcuts">${pageLink('index.html', t('就这篇文章提问', 'Ask about this article'),
       { mode: 'knowledge', about_article: item.id, about_revision: item.revision }, 'primary-button')}</div>
   </article>`
