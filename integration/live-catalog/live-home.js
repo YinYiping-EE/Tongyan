@@ -197,7 +197,8 @@ function renderAccount() {
   const label = accountLoading ? t('正在检查登录状态', 'Checking sign-in') : t('登录 / 注册', 'Sign in')
   accountEntry.querySelector('span').textContent = label
   accountEntry.setAttribute('aria-label', label)
-  accountEntry.href = linkTo('workspace.html', { return: location.pathname + location.search })
+  const homePath = new URL('./index.html', location.href).pathname
+  accountEntry.href = linkTo('workspace.html', { return: homePath + location.search })
   accountPanel.hidden = !account
   if (!account) {
     accountPanel.replaceChildren()
