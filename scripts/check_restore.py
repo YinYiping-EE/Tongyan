@@ -17,11 +17,11 @@ TABLE_KEYS = {
     "task_batches":["project_id","request_id"],
     "knowledge_chunks":["version_id","position"],
     "knowledge_index_jobs":"version_id",
-    "recruitment_role_vectors":"role_id", "recruitment_index_jobs":"role_id",
+    "recruitment_role_vectors":"role_id", "recruitment_index_jobs":"role_id", "ai_daily_usage":"user_id",
 }
 TABLE_INTRODUCTIONS = {
     "task_batches": 9, "knowledge_chunks": 10, "knowledge_index_jobs": 10,
-    "recruitment_role_vectors": 11, "recruitment_index_jobs": 11,
+    "recruitment_role_vectors": 11, "recruitment_index_jobs": 11, "ai_daily_usage": 12,
 }
 
 

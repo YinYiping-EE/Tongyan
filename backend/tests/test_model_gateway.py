@@ -12,6 +12,7 @@ from app import model_gateway as gateway
 def isolated_limits(monkeypatch):
     monkeypatch.setattr(gateway, "SLOTS", BoundedSemaphore(2))
     monkeypatch.setattr(gateway, "RECENT_RUNS", deque())
+    monkeypatch.setattr(gateway, "charge_request", lambda user_id: None)
 
 
 class Provider:

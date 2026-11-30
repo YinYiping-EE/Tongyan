@@ -15,6 +15,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
+from .ai_usage import account_usage
 from .db import db_session, row
 
 router = APIRouter(prefix="/auth")
@@ -101,6 +102,11 @@ def identity(request: Request, db: Session = Depends(db_session)):
 @router.get("/me")
 def me(user=Depends(identity)):
     return {k:user[k] for k in ("username","csrf","is_admin")}
+
+
+@router.get("/ai-quota")
+def ai_quota(user=Depends(identity), db: Session=Depends(db_session)):
+    return account_usage(db, user["id"])
 
 @router.post("/logout", status_code=204)
 def logout(response: Response, user=Depends(identity), db: Session=Depends(db_session)):

@@ -60,6 +60,11 @@ OTHER_PROJECT = re.compile(r"另一个|另外的|其他项目|别的项目|\b(?:
 
 class ArticleQuestion(ExperienceQuestion):
     context_article_id: int | None = Field(default=None, ge=1, le=9223372036854775807)
+    library_only: bool = False
+
+
+class AnswerQuestion(ArticleQuestion):
+    compose: bool = False
 
 
 class KnowledgeQuestion(ArticleQuestion):
@@ -73,6 +78,7 @@ class AnswerState(TypedDict):
     article_id: int | None
     query: str
     sources: list[dict]
+    compose: bool
     selections: NotRequired[list[dict]]
     items: list[dict]
 
@@ -116,6 +122,8 @@ def search(data: KnowledgeQuestion, db: Session = Depends(db_session)):
 
 
 def resolve_question(data: KnowledgeQuestion, db: Session, *, for_model=False):
+    if data.library_only:
+        return article_results(db, data.question, data.context_article_id, for_model=for_model)
     if data.context_article_id is not None and data.project_id is None:
         return article_results(db, data.question, data.context_article_id, for_model=for_model)
     match = QUOTED_NAME.search(data.question)
@@ -160,11 +168,11 @@ def answer_model_run():
 
 
 @router.post("/knowledge/answer", responses={200: {"content": {"text/event-stream": {}}}})
-def answer(data: ArticleQuestion, request: Request, user=Depends(identity), db: Session = Depends(db_session),
+def answer(data: AnswerQuestion, request: Request, user=Depends(identity), db: Session = Depends(db_session),
            run: ModelRun = Depends(answer_model_run)):
     streaming = "text/event-stream" in request.headers.get("accept", "")
     key = model_key()
-    result = resolve_question(KnowledgeQuestion(**data.model_dump()), db, for_model=True) if key else None
+    result = resolve_question(KnowledgeQuestion(**data.model_dump(exclude={"compose"})), db, for_model=True) if key else None
     articles = result is not None and result["kind"] == "articles"
     sources = result["items"] if articles else []
     indexed = articles and indexed_content_available(db, data.context_article_id)
@@ -172,7 +180,7 @@ def answer(data: ArticleQuestion, request: Request, user=Depends(identity), db: 
     question = redact(normalize("NFKC", data.question)).replace(REDACTION, " ").strip()
     query = question if indexed else ""
     state: AnswerState = {"question": question, "article_id": data.context_article_id,
-                          "query": query, "sources": sources, "items": []}
+                          "query": query, "sources": sources, "compose": data.compose, "items": []}
     if sources or query:
         run.start(user["id"], timeout=ANSWER_TIMEOUT)
     context = AnswerContext(run, key)
@@ -203,7 +211,8 @@ def retrieve_sources(state: AnswerState, runtime: Runtime[AnswerContext]):
 
 def extract_quotes(state: AnswerState, runtime: Runtime[AnswerContext]):
     runtime.stream_writer("extracting")
-    return {"selections": select_excerpts(runtime.context.key, runtime.context.run, state["sources"], state["question"])}
+    return {"selections": select_excerpts(runtime.context.key, runtime.context.run, state["sources"], state["question"],
+                                          compose=state["compose"])}
 
 
 def verify_sources(state: AnswerState):
@@ -257,8 +266,8 @@ async def answer_events(state: AnswerState, context: AnswerContext):
                             updates.put_nowait(("progress", {"stage": update}))
                         elif "verify" in update:
                             for item in update["verify"]["items"]:
-                                updates.put_nowait(("source", {k: v for k, v in item.items() if k != "excerpt"}))
-                                updates.put_nowait(("delta", {"excerpt": item["excerpt"]}))
+                                updates.put_nowait(("source", {k: v for k, v in item.items() if k not in {"excerpt", "summary"}}))
+                                updates.put_nowait(("delta", {k: v for k, v in item.items() if k in {"excerpt", "summary"}}))
             updates.put_nowait(("done", {}))
         except TimeoutError:
             updates.put_nowait(("error", {"code": "ANSWER_TIMEOUT"}))

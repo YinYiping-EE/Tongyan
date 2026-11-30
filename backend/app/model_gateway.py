@@ -9,6 +9,7 @@ from threading import BoundedSemaphore, Lock
 from time import monotonic
 
 from fastapi import HTTPException
+from .ai_usage import charge_request
 
 
 SLOTS = BoundedSemaphore(2)
@@ -76,9 +77,14 @@ class ModelRun:
                 raise RuntimeError("The model run has already been started or closed.")
             if not SLOTS.acquire(blocking=False):
                 raise HTTPException(429, "AI 服务繁忙，请稍后重试")
-            if user_id is not None and not claim_account_request(user_id):
-                SLOTS.release()
-                raise HTTPException(429, "AI 请求过于频繁，请稍后重试")
+            if user_id is not None:
+                try:
+                    if not claim_account_request(user_id):
+                        raise HTTPException(429, "AI 请求过于频繁，请稍后重试")
+                    charge_request(user_id)
+                except BaseException:
+                    SLOTS.release()
+                    raise
             self._deadline = monotonic() + timeout
 
     def remaining(self) -> float:

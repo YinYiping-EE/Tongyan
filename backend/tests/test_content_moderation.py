@@ -246,6 +246,52 @@ def test_knowledge_model_uses_verified_public_excerpts(monkeypatch):
     assert len(calls) == 3
 
 
+def test_library_answers_are_grounded_and_count_once_toward_daily_allowance(monkeypatch):
+    from datetime import timedelta
+    from app import ai_usage, knowledge_model
+
+    monkeypatch.delenv("TONGYAN_TEST_LIVE_HTTP", raising=False)
+    monkeypatch.setenv("DASHSCOPE_API_KEY", "local-test-key")
+    monkeypatch.setattr(ai_usage, "DAILY_LIMIT", 2)
+    admin, author, reader = administrator(), account(), account()
+    quote = "第一次整理组件运行记录时，应先按温度区间分组。"
+    summary = "先按温度区间给组件运行记录分组。"
+    draft = request(author, "POST", "/articles", 201, json=dict(
+        article_input("组件运行记录如何整理"), body=quote * 12, direction="机电试验",
+    ))
+    version = f"/article-versions/{draft['id']}"
+    request(author, "POST", version + "/submit")
+    request(admin, "POST", version + "/review", json={"decision": "publish", "note": "已核对"})
+    supported = [1]
+
+    def model_reply(key, run, prompt, context, max_tokens):
+        if prompt == knowledge_model.VERIFY_PROMPT:
+            assert context["candidates"] == [{"id": 1, "quote": quote, "summary": summary}]
+            return {"supported": supported}
+        assert prompt == knowledge_model.ANSWER_PROMPT
+        return {"selections": [{"ref": "S1", "quote": quote, "summary": summary}]}
+
+    monkeypatch.setattr(knowledge_model, "structured_chat", model_reply)
+    query = {"question": "组件运行记录怎么整理？", "context_article_id": draft["article_id"],
+             "library_only": True, "compose": True}
+    quota_path = "/auth/ai-quota"
+    assert request(reader, "GET", quota_path)["remaining"] == 2
+    item, = request(reader, "POST", "/knowledge/answer", json=query)["items"]
+    assert item["summary"] == summary and item["excerpt"] == quote
+    assert request(reader, "GET", quota_path)["used"] == 1
+    supported.clear()
+    item, = request(reader, "POST", "/knowledge/answer", json=query)["items"]
+    assert "summary" not in item
+    assert request(reader, "GET", quota_path)["remaining"] == 0
+    assert request(reader, "POST", "/knowledge/answer", 429, json=query)["code"] == "AI_DAILY_LIMIT"
+    assert request(author, "GET", quota_path)["used"] == 0
+    next_day = ai_usage.usage_day() + timedelta(days=1)
+    monkeypatch.setattr(ai_usage, "usage_day", lambda: next_day)
+    assert request(reader, "GET", quota_path)["remaining"] == 2
+    request(reader, "POST", "/knowledge/answer", json=query)
+    assert request(reader, "GET", quota_path)["used"] == 1
+
+
 def test_knowledge_answer_stream_sends_only_verified_excerpts(monkeypatch):
     import json
 
