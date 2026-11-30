@@ -467,6 +467,11 @@ function modelExtracts(state) {
     ${t('登录后回答这个问题', 'Sign in to get an answer')}</button>`
   const itemList = (items, canFollowUp) => `<h3 data-model-heading tabindex="-1">${t('已核对的原文引文', 'Verified excerpts')}</h3>
       ${experienceExcerpts(items, canFollowUp, true)}`
+  if (state.generalAnswer) {
+    return `<h3 data-model-heading tabindex="-1">${t('AI 通用解答', 'General AI answer')}</h3>
+      <p class="article-meta">${t('同研经验库暂无可核对的依据。', 'The Tongyan library has no verified source for this answer.')}</p>
+      <p class="experience-general-answer">${escape(state.generalAnswer)}</p>`
+  }
   if (state.modelItems?.length) {
     const summaries = state.modelItems.filter((item) => item.summary)
     if (!summaries.length) return `<p>${t('暂时无法整理出直接回答，可查看核对过的引文。',
@@ -489,7 +494,8 @@ function modelExtracts(state) {
     ? t('AI 请求较多，请稍后重试。', 'AI is busy. Please try again shortly.')
     : state.modelError ? t('回答未完成，可以重试。', 'The answer was interrupted. You can try again.')
       : state.modelItems ? empty : ''
-  const busy = state.modelStage === 'extracting' ? t('正在核验引用…', 'Verifying excerpts…')
+  const busy = state.modelStage === 'answering' ? t('正在组织通用解答…', 'Preparing general guidance…')
+    : state.modelStage === 'extracting' ? t('正在核验引用…', 'Verifying excerpts…')
     : t('正在检索经验库…', 'Searching the library…')
   const action = t('重新回答', 'Try answering again')
   return `${status ? `<p role="status">${status}</p>` : ''}
@@ -519,7 +525,7 @@ function renderExperience() {
     content = `<p>${t('找到多个项目，请选择要查询的项目。', 'Several projects matched. Choose the one you mean.')}</p>
       <ul class="experience-results">${result.items.map((item) => `<li>${pageLink('index.html', escape(item.title),
         { mode: 'knowledge', about: item.id }, 'experience-title')}</li>`).join('')}</ul>`
-  } else if (result?.article_context_unavailable) {
+  } else if (result?.kind === 'unavailable' && result.article_context_unavailable) {
     content = `<p>${t('这篇文章已无法公开查看，可从经验库选择其他资料。', 'This article is no longer public. Choose another article from the library.')}</p>${libraryLink}`
   } else if (result?.kind === 'unavailable') {
     const message = result.context_unavailable
@@ -555,6 +561,7 @@ async function extractExperience(focusButton = false) {
   const controller = new AbortController()
   state.modelController = controller
   state.modelItems = undefined
+  state.generalAnswer = undefined
   state.modelError = undefined
   state.modelStage = undefined
   state.modelPending = []
@@ -562,7 +569,7 @@ async function extractExperience(focusButton = false) {
   if (focusButton) experienceOutput.querySelector('[data-extract-experience]')?.focus({ preventScroll: true })
   const timeout = setTimeout(() => controller.abort(), 32000)
   try {
-    const { items } = await api.knowledge.streamAnswer(state.question, (update) => {
+    const { items, general_answer } = await api.knowledge.streamAnswer(state.question, (update) => {
       if (experience !== state || experienceOutput.hidden) return
       if (update.kind === 'progress') state.modelStage = update.stage
       else state.modelPending.push(update.item)
@@ -571,6 +578,7 @@ async function extractExperience(focusButton = false) {
       if (keepFocus) experienceOutput.querySelector('[data-extract-experience]')?.focus({ preventScroll: true })
     }, controller.signal, state.articleId, libraryOnly, i18n.language)
     state.modelItems = items
+    state.generalAnswer = general_answer
   } catch (error) {
     if (focusButton && isUnauthorized(error) && experience === state && !experienceOutput.hidden) goToSignIn()
     else state.modelError = error?.code || 'ANSWER_INCOMPLETE'
@@ -607,7 +615,7 @@ async function searchExperience(question, projectId = null, recruitmentOnly = fa
   try {
     const previousProject = currentContext?.kind === 'project' ? currentContext.id : undefined
     const result = await api.knowledge.search(question, projectId, controller.signal, previousProject, articleId,
-      currentContext?.role?.id, libraryOnly && !recruitmentOnly)
+      currentContext?.role?.id, libraryOnly && !recruitmentOnly, !projectId && !recruitmentOnly)
     experience.result = recruitmentOnly && result.kind === 'articles' ? { kind: 'unavailable' } : result
     if (result.kind === 'recruitment') {
       const role = result.role_ids?.length === 1

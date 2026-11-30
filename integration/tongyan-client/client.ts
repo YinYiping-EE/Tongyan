@@ -95,10 +95,10 @@ export function createTongyanClient(options: ClientOptions = {}) {
                               articleId?:number, libraryOnly=false, lang='zh') {
     const response = await receive('POST','/knowledge/answer',{
       question, context_article_id:articleId, compose:true, library_only:libraryOnly || undefined,
-      lang: question ? undefined : lang,
+      allow_general:true, lang,
     },signal,true,'text/event-stream')
     if (!response.ok || !response.headers.get('content-type')?.startsWith('text/event-stream')) {
-      return readJson<T.ItemList<T.KnowledgeExcerpt>>(response)
+      return readJson<T.KnowledgeAnswer>(response)
     }
 
     const requestId = response.headers.get('x-request-id')
@@ -107,6 +107,7 @@ export function createTongyanClient(options: ClientOptions = {}) {
     const reader = response.body.getReader()
     const decoder = new TextDecoder('utf-8',{fatal:true})
     const items: T.KnowledgeExcerpt[] = []
+    let generalAnswer: string | undefined
     let source: Omit<T.KnowledgeExcerpt, 'excerpt'> | null = null
     let pending = ''
     try {
@@ -125,7 +126,7 @@ export function createTongyanClient(options: ClientOptions = {}) {
           const data = JSON.parse(raw)
           if (!data || typeof data !== 'object') throw incomplete()
 
-          if (event === 'progress' && (data.stage === 'searching' || data.stage === 'extracting')) {
+          if (event === 'progress' && (data.stage === 'searching' || data.stage === 'extracting' || data.stage === 'answering')) {
             onUpdate({kind:'progress',stage:data.stage})
           } else if (event === 'source' && !source
               && Number.isSafeInteger(data.id) && data.id > 0
@@ -139,8 +140,11 @@ export function createTongyanClient(options: ClientOptions = {}) {
             items.push(item)
             source = null
             onUpdate({kind:'item',item})
+          } else if (event === 'general' && !source && generalAnswer === undefined
+              && typeof data.text === 'string' && data.text.trim() && data.text.length <= 600) {
+            generalAnswer = data.text
           } else if (event === 'done' && !source) {
-            return {items}
+            return {items, ...(generalAnswer === undefined ? {} : {general_answer:generalAnswer})}
           } else if (event === 'error') {
             const code = typeof data.code === 'string' ? data.code : 'ANSWER_FAILED'
             throw new TongyanApiError(code === 'HTTP_429' ? 429 : 502,code,'回答未完成，请重试。',requestId)
@@ -288,10 +292,10 @@ export function createTongyanClient(options: ClientOptions = {}) {
     },
     knowledge: {
       search: (question: string, projectId: number | null, signal?: AbortSignal,
-               contextProjectId?: number, articleId?: number, contextRoleId?: number, libraryOnly=false) =>
+               contextProjectId?: number, articleId?: number, contextRoleId?: number, libraryOnly=false, allowGeneral=false) =>
         send<T.KnowledgeResult>('POST','/knowledge/search',{
           question, project_id: projectId, context_project_id: contextProjectId, context_article_id: articleId,
-          context_role_id: contextRoleId, library_only: libraryOnly || undefined,
+          context_role_id: contextRoleId, library_only: libraryOnly || undefined, allow_general: allowGeneral || undefined,
         },signal),
       answer: (question: string, signal?: AbortSignal, articleId?: number) =>
         send<T.ItemList<T.KnowledgeExcerpt>>('POST','/knowledge/answer',{question,context_article_id:articleId},signal),

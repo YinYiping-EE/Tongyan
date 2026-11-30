@@ -389,7 +389,8 @@ export interface ArticleDetail extends ArticleSummary { body: string }
 export interface ArticleExcerpt extends ArticleSummary { excerpt: string }
 export type KnowledgeExcerpt = Pick<SourceArticle, 'id' | 'revision' | 'title' | 'source' | 'updated_at'>
   & { excerpt: string; summary?: string }
-export type KnowledgeUpdate = {kind:'progress'; stage:'searching'|'extracting'}
+export interface KnowledgeAnswer extends ItemList<KnowledgeExcerpt> { general_answer?: string }
+export type KnowledgeUpdate = {kind:'progress'; stage:'searching'|'extracting'|'answering'}
   | {kind:'item'; item:KnowledgeExcerpt}
 export interface RecruitmentFacts {
   id: number
@@ -404,7 +405,8 @@ export interface RecruitmentFacts {
 }
 export type KnowledgeResult = { kind: 'recruitment'; project: RecruitmentFacts; role_ids?: number[] }
   | { kind: 'projects'; items: Pick<RecruitmentFacts, 'id' | 'title'>[] }
-  | { kind: 'articles'; items: ArticleExcerpt[]; model_available?: true; article_context?: Pick<SourceArticle, 'id' | 'title' | 'revision'> }
+  | { kind: 'articles'; items: ArticleExcerpt[]; model_available?: true; article_context?: Pick<SourceArticle, 'id' | 'title' | 'revision'>;
+      article_context_unavailable?: true; context_unavailable?: true }
   | { kind: 'unavailable'; context_unavailable?: true; article_context_unavailable?: true }
 export type ArticleStatus = 'draft' | 'in_review' | 'published' | 'returned' | 'superseded'
 export interface ArticleVersionStub {
