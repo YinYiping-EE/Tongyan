@@ -1,7 +1,7 @@
 /* Task pages extend the first-version palette without changing its hero. */
 body[data-page] .page-footer,body[data-page] .page-footer>span:first-child{color:#536d85}body[data-page] .site-header nav a{color:#526d85}#directory-results>.work-empty{grid-column:1/-1}.work-local-note{margin-top:24px}#directory-count{margin-bottom:16px}.field input[type=date]{min-width:0}
 .workspace-link{display:inline-flex;align-items:center;gap:7px;min-height:40px;color:#365e86;font-size:13px;font-weight:600;white-space:nowrap}.workspace-link svg{width:18px;height:18px}.header-status .prototype-label{display:none}.header-status .status-dot{display:none}
-.home-ai-account{display:flex;align-items:center;gap:12px;color:#365e86}
+.home-ai-account{display:flex;align-items:center;gap:12px;color:#365e86;font-size:12px}
 .home-ai-quota{display:grid;gap:3px;min-width:80px;font-size:12px;font-variant-numeric:tabular-nums}
 .home-ai-quota progress{width:100%;height:6px;accent-color:#2865ba}
 .home-account-menu{position:relative}
