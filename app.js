@@ -270,7 +270,7 @@
     event.preventDefault();
     if (busy) return;
     const question = input.value.trim();
-    if (!question) { notify('先说说你的问题，或选择一个示例提问。'); input.focus(); return; }
+    if (!question && !liveHome) { notify('先说说你的问题，或选择一个示例提问。'); input.focus(); return; }
     if (liveHome) {
       const findingProjects = mode === 'projects';
       const search = new CustomEvent(findingProjects ? 'tongyan:find-projects' : 'tongyan:search-experience',

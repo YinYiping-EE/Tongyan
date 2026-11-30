@@ -1,4 +1,4 @@
-import { api, beijingDate, directions, escape, isUnauthorized, linkTo, pageLink,
+import { api, beijingDate, directions, escape, i18n, isUnauthorized, linkTo, pageLink,
   projectCategories, projectStatus, queueExperienceQuestion, readId, t, takeExperienceQuestion } from './live-ui.js'
 import { guideTopics } from './guide-content.js'
 import { mentionedSkills } from './skill-tags.js'
@@ -316,7 +316,7 @@ document.addEventListener('tongyan:find-projects', (event) => {
   if (/新手|零基础|\bbeginners?\b|\bno experience\b/i.test(question)
     && !/不是新手|不限新手|不接收新手|\b(?:not a beginner|no beginners)\b/i.test(question)) criteria.beginners = '1'
   const personal = /我(?:会|用过|做过|想|希望|对|学过)|想(?:参加|找|做)|\bI\s+(?:know|used|want|can|have|am)\b/i.test(question)
-  if (skills.length || weeklyPeriod.test(question) || otherPeriod.test(question) || personal) {
+  if (!question || skills.length || weeklyPeriod.test(question) || otherPeriod.test(question) || personal) {
     const input = new URLSearchParams({ skills: skills.join(','), directions: focuses.join(',') })
     if (criteria.max_hours) input.set('hours', criteria.max_hours)
     if (availability?.high > hours) input.set('hours_max', availability.high)
@@ -506,7 +506,8 @@ function renderExperience() {
   const guide = !libraryOnly && !experience.articleId && (failed || result?.kind === 'articles') ? guideAnswer(question) : ''
   const title = result?.kind === 'recruitment' ? t('项目招募信息', 'Recruitment details')
     : guide ? t('试用指南答疑', 'Pilot guide answers')
-      : result?.kind === 'articles' ? t('经验库答疑', 'Experience library Q&A') : t('查询结果', 'Search results')
+      : result?.kind === 'articles' ? (question ? t('经验库答疑', 'Experience library Q&A')
+        : t('经验库入门建议', 'Starter advice from the library')) : t('查询结果', 'Search results')
   const libraryLink = pageLink('library.html', t('浏览经验库', 'Browse the library'))
   let content = `<p>${t('正在查询…', 'Searching…')}</p>`
   if (failed) {
@@ -568,7 +569,7 @@ async function extractExperience(focusButton = false) {
       const keepFocus = document.activeElement?.matches('[data-extract-experience]')
       renderExperience()
       if (keepFocus) experienceOutput.querySelector('[data-extract-experience]')?.focus({ preventScroll: true })
-    }, controller.signal, state.articleId, libraryOnly)
+    }, controller.signal, state.articleId, libraryOnly, i18n.language)
     state.modelItems = items
   } catch (error) {
     if (focusButton && isUnauthorized(error) && experience === state && !experienceOutput.hidden) goToSignIn()
@@ -591,6 +592,7 @@ async function extractExperience(focusButton = false) {
 async function searchExperience(question, projectId = null, recruitmentOnly = false) {
   if (askButton.disabled) return
   experience?.modelController?.abort()
+  if (!question && currentContext?.kind === 'project') currentContext = null
   const articleId = currentContext?.kind === 'article' ? currentContext.id : undefined
   const previousRevision = articleId ? currentContext.revision : undefined
   experience = { question, articleId, projectId, recruitmentOnly }
@@ -643,7 +645,8 @@ experienceOutput.addEventListener('click', (event) => {
     const target = new URL(linkTo('index.html', { mode: 'knowledge' }), location.href)
     if (libraryOnly) target.searchParams.set('library_only', '1')
     if (experience.articleId) target.searchParams.set('about_article', experience.articleId)
-    if (queueExperienceQuestion(experience.question)) target.searchParams.set('ask', '1')
+    if (!experience.question) target.searchParams.set('ask', 'starter')
+    else if (queueExperienceQuestion(experience.question)) target.searchParams.set('ask', '1')
     location.assign(linkTo('workspace.html', { return: target.pathname + target.search }))
     return
   }
@@ -756,8 +759,9 @@ document.addEventListener('click', (event) => {
 window.addEventListener('pageshow', (event) => { if (event.persisted) location.reload() })
 keys.forEach(load)
 if (articleContext) openArticleContext()
-const pendingQuestion = sourceParams.get('ask') === '1' && takeExperienceQuestion()
-if (pendingQuestion) {
+const starterQuestion = sourceParams.get('ask') === 'starter'
+const pendingQuestion = starterQuestion ? '' : sourceParams.get('ask') === '1' && takeExperienceQuestion()
+if (starterQuestion || pendingQuestion) {
   const target = new URL(location.href)
   target.searchParams.delete('ask')
   history.replaceState(history.state, '', target)

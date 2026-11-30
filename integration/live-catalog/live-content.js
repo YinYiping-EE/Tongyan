@@ -101,8 +101,9 @@ function list() {
 function askLibrary() {
   return `<form class="work-panel work-form" data-library-question>
     <label class="field">${t('向经验库提问', 'Ask the experience library')}
-      <input name="question" required maxlength="500" placeholder="${t('例如：第一次提交前端 PR，先检查什么？',
+      <input name="question" maxlength="500" placeholder="${t('例如：第一次提交前端 PR，先检查什么？',
         'For example: What should I check before my first frontend PR?')}">
+      <small>${t('留空提交可获取入门建议。', 'Leave blank to get starter advice.')}</small>
     </label>
     <div class="work-shortcuts"><button class="primary-button" type="submit">${t('提问', 'Ask')}</button></div>
   </form>`
@@ -250,13 +251,12 @@ root.addEventListener('submit', (event) => {
     event.preventDefault()
     const field = event.target.elements.question
     const question = field.value.trim()
-    if (!question || !queueExperienceQuestion(question)) {
-      field.setCustomValidity(question ? t('暂时无法带着问题打开答疑。', 'Could not carry the question to the answer page.')
-        : t('请填写你的问题。', 'Enter your question.'))
+    if (question && !queueExperienceQuestion(question)) {
+      field.setCustomValidity(t('暂时无法带着问题打开答疑。', 'Could not carry the question to the answer page.'))
       field.reportValidity()
       return
     }
-    location.assign(linkTo('index.html', { mode: 'knowledge', library_only: '1', ask: '1' }))
+    location.assign(linkTo('index.html', { mode: 'knowledge', library_only: '1', ask: question ? '1' : 'starter' }))
     return
   }
   const action = event.target.dataset.deskAction

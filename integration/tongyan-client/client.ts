@@ -92,9 +92,10 @@ export function createTongyanClient(options: ClientOptions = {}) {
   }
 
   async function streamAnswer(question:string, onUpdate:(event:T.KnowledgeUpdate)=>void, signal?:AbortSignal,
-                              articleId?:number, libraryOnly=false) {
+                              articleId?:number, libraryOnly=false, lang='zh') {
     const response = await receive('POST','/knowledge/answer',{
       question, context_article_id:articleId, compose:true, library_only:libraryOnly || undefined,
+      lang: question ? undefined : lang,
     },signal,true,'text/event-stream')
     if (!response.ok || !response.headers.get('content-type')?.startsWith('text/event-stream')) {
       return readJson<T.ItemList<T.KnowledgeExcerpt>>(response)

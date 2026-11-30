@@ -260,13 +260,13 @@ export interface Resource extends ResourceInput {
 export interface MatchInput {
   skills?: string[]
   directions?: string[]
-  weekly_hours?: number
+  weekly_hours?: number | null
   beginners?: boolean
   limit_directions?: boolean
   flexible?: boolean
   limit_hours?: boolean
 }
-export interface MatchPreviewInput extends MatchInput { weekly_hours: number }
+export type MatchPreviewInput = MatchInput
 export interface MatchIntent {
   skills: string[]
   directions: ('ai' | 'web' | 'hardware')[]
@@ -285,7 +285,7 @@ export interface SourceArticle {
 }
 export interface MatchResult {
   method: string
-  weekly_hours: number
+  weekly_hours: number | null
   model_available?: true
   low_confidence?: boolean
   items: {
