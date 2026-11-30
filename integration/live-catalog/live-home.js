@@ -333,6 +333,7 @@ document.addEventListener('tongyan:find-projects', (event) => {
 })
 
 const experienceOutput = document.getElementById('ai-response')
+experienceOutput.classList.add('experience-panel')
 const experienceInput = document.getElementById('ai-input')
 const askButton = document.getElementById('ask-button')
 const sourceParams = new URLSearchParams(location.search)
@@ -477,9 +478,11 @@ function modelExtracts(state) {
     if (!summaries.length) return `<p>${t('暂时无法整理出直接回答，可查看核对过的引文。',
       'An answer could not be composed. The verified excerpts are available below.')}</p>${itemList(state.modelItems)}`
     return `<h3 data-model-heading tabindex="-1">${t('同研回答', 'Tongyan answer')}</h3>
-      <ol class="experience-answer">${summaries.map((item, index) => `<li>${escape(item.summary)}
-        <a class="experience-title" href="${escape(experienceSource(item))}">${t(`原文 ${index + 1}`, `Source ${index + 1}`)}</a></li>`).join('')}</ol>
-      <details><summary>${t('查看引文与版本', 'View excerpts and versions')}</summary>
+      <ol class="experience-answer">${summaries.map((item, index) => `<li><div class="experience-answer-row">
+        <p>${escape(item.summary)}</p>
+        <a class="experience-citation" href="${escape(experienceSource(item))}">${t(`原文 ${index + 1}`, `Source ${index + 1}`)}</a>
+      </div></li>`).join('')}</ol>
+      <details class="experience-disclosure"><summary>${t('查看引文与版本', 'View excerpts and versions')}</summary>
         ${experienceExcerpts(state.modelItems, true, true)}</details>`
   }
   const official = /报名|截止|官方通知|registrat|deadline/i.test(state.question)
@@ -514,7 +517,7 @@ function renderExperience() {
     : guide ? t('试用指南答疑', 'Pilot guide answers')
       : result?.kind === 'articles' ? (question ? t('经验库答疑', 'Experience library Q&A')
         : t('经验库入门建议', 'Starter advice from the library')) : t('查询结果', 'Search results')
-  const libraryLink = pageLink('library.html', t('浏览经验库', 'Browse the library'))
+  const libraryLink = pageLink('library.html', t('浏览经验库', 'Browse the library') + icon('arrow-right'), {}, 'text-button experience-library-link')
   let content = `<p>${t('正在查询…', 'Searching…')}</p>`
   if (failed) {
     content = `<p>${t('暂时无法查询。', 'Search is temporarily unavailable.')}</p>
@@ -540,7 +543,7 @@ function renderExperience() {
     const keywords = experienceExcerpts(result.items, !experience.modelController)
     const label = t('关键词检索片段', 'Keyword search excerpts')
     const candidates = experience.modelItems !== undefined
-      ? `<details><summary>${label}</summary>${keywords}</details>` : `<p>${label}</p>${keywords}`
+      ? `<details class="experience-disclosure"><summary>${label}</summary>${keywords}</details>` : `<p>${label}</p>${keywords}`
     content = `${modelExtracts(experience)}${candidates}${libraryLink}`
   } else if (result) {
     content = `${modelExtracts(experience)}
