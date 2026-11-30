@@ -254,7 +254,8 @@ def test_library_answers_are_grounded_and_count_once_toward_daily_allowance(monk
     monkeypatch.setenv("DASHSCOPE_API_KEY", "local-test-key")
     monkeypatch.setattr(ai_usage, "DAILY_LIMIT", 2)
     admin, author, reader = administrator(), account(), account()
-    quote = "第一次整理组件运行记录时，应先按温度区间分组。"
+    quote = "第一次整理组件运行记录时，应先按温度区间分组。" + "复核时以日志中的原始温度和设备编号为准。" * 8
+    assert 180 < len(quote) <= 210
     summary = "先按温度区间给组件运行记录分组。"
     draft = request(author, "POST", "/articles", 201, json=dict(
         article_input("组件运行记录如何整理"), body=quote * 12, direction="机电试验",
@@ -271,7 +272,7 @@ def test_library_answers_are_grounded_and_count_once_toward_daily_allowance(monk
         if prompt == knowledge_model.ANSWER_PROMPT:
             assert context["quotes"] == {1: quote}
             return {"answers": [{"id": 1, "summary": summary}]}
-        assert prompt == knowledge_model.PROMPT
+        assert prompt == knowledge_model.ANSWER_EVIDENCE_PROMPT
         return {"selections": [{"ref": "S1", "quote": quote}]}
 
     monkeypatch.setattr(knowledge_model, "structured_chat", model_reply)
