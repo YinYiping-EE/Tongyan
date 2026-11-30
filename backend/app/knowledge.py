@@ -23,7 +23,7 @@ from .articles import (ExperienceQuestion, PUBLIC_ARTICLE, PUBLIC_FIELDS, PUBLIC
                        relevant_excerpt, search_patterns, search_published_excerpts)
 from .db import db_session, engine, row
 from .embeddings import embed_texts
-from .knowledge_model import select_excerpts
+from .knowledge_model import general_answer, select_excerpts
 from .model_gateway import MODEL_TIMEOUT, REDACTION, ModelRun, model_key, redact
 from .projects import public_recruitment_facts
 
@@ -62,6 +62,7 @@ class ArticleQuestion(ExperienceQuestion):
     question: str = Field(default="", max_length=500)
     context_article_id: int | None = Field(default=None, ge=1, le=9223372036854775807)
     library_only: bool = False
+    allow_general: bool = False
     lang: Literal["zh", "en"] = "zh"
 
 
@@ -83,6 +84,8 @@ class AnswerState(TypedDict):
     compose: bool
     selections: NotRequired[list[dict]]
     items: list[dict]
+    general_question: str
+    general_answer: NotRequired[str | None]
 
 
 @dataclass(frozen=True)
@@ -91,7 +94,7 @@ class AnswerContext:
     key: str = field(repr=False)
 
 
-def article_results(db, question, article_id, *, for_model=False):
+def article_results(db, question, article_id, *, for_model=False, allow_general=False):
     if article_id is None:
         if question:
             items = search_published_excerpts(db, question, for_model=for_model)
@@ -108,6 +111,8 @@ def article_results(db, question, article_id, *, for_model=False):
         article = row(db, f"""SELECT {PUBLIC_FIELDS},v.body {PUBLIC_SOURCE}
             WHERE a.id=:id AND {PUBLIC_ARTICLE}""", id=article_id)
         if not article:
+            if allow_general and model_key():
+                return {"kind": "articles", "items": [], "article_context_unavailable": True, "model_available": True}
             return {"kind": "unavailable", "article_context_unavailable": True}
         item = dict(article)
         patterns, _ = search_patterns(question)
@@ -115,7 +120,7 @@ def article_results(db, question, article_id, *, for_model=False):
         items = [item] if not question or for_model or any(re.search(pattern, item["excerpt"], re.I) for pattern in patterns) else []
         result = {"kind": "articles", "items": items,
                   "article_context": {"id": item["id"], "title": item["title"], "revision": item["revision"]}}
-    if model_key() and (items or article_id is not None or indexed_content_available(db, article_id)):
+    if model_key() and (allow_general or items or article_id is not None or indexed_content_available(db, article_id)):
         result["model_available"] = True
     return result
 
@@ -133,10 +138,11 @@ def search(data: KnowledgeQuestion, db: Session = Depends(db_session)):
 
 
 def resolve_question(data: KnowledgeQuestion, db: Session, *, for_model=False):
+    options = {"for_model": for_model, "allow_general": data.allow_general}
     if not data.question or data.library_only:
-        return article_results(db, data.question, data.context_article_id, for_model=for_model)
+        return article_results(db, data.question, data.context_article_id, **options)
     if data.context_article_id is not None and data.project_id is None:
-        return article_results(db, data.question, data.context_article_id, for_model=for_model)
+        return article_results(db, data.question, data.context_article_id, **options)
     match = QUOTED_NAME.search(data.question)
     name = next((group.strip() for group in match.groups() if group), "") if match else data.question
     projects = public_recruitment_facts(db, data.question, name, data.project_id)
@@ -152,7 +158,8 @@ def resolve_question(data: KnowledgeQuestion, db: Session, *, for_model=False):
             if (follow_up and not match) or mentioned_roles(context[0], data.question, name if match else None):
                 projects = context
         elif follow_up and not match:
-            return {"kind": "unavailable", "context_unavailable": True}
+            return ({**article_results(db, data.question, None, **options), "context_unavailable": True}
+                    if data.allow_general else {"kind": "unavailable", "context_unavailable": True})
     if len(projects) == 1:
         project = projects[0]
         del project["exact"]
@@ -165,9 +172,9 @@ def resolve_question(data: KnowledgeQuestion, db: Session, *, for_model=False):
         return {"kind": "recruitment", "project": project, **({"role_ids": role_ids} if role_ids else {})}
     if projects:
         return {"kind": "projects", "items": [{"id": p["id"], "title": p["title"]} for p in projects]}
-    if data.project_id is not None or follow_up or recruitment:
+    if data.project_id is not None or ((follow_up or recruitment) and not data.allow_general):
         return {"kind": "unavailable"}
-    return article_results(db, data.question, None, for_model=for_model)
+    return article_results(db, data.question, None, **options)
 
 
 def answer_model_run():
@@ -194,9 +201,20 @@ def answer(data: AnswerQuestion, request: Request, user=Depends(identity), db: S
                     "Mention when each step applies." if data.lang == "en"
                     else "根据给出的经验文章，新手可以先做哪两件具体的事？请说明每条建议适合什么场景。")
     query = question if indexed else ""
+    fallback = ""
+    if key and data.compose and data.allow_general and (articles or data.context_article_id is not None):
+        if question and data.question:
+            fallback = question
+        elif data.question:
+            fallback = ("Ask the student to rephrase the question without personal identifiers." if data.lang == "en"
+                        else "请引导用户去掉联系方式等个人信息后重新描述问题。")
+        else:
+            fallback = ("Give two practical starter tips for joining a campus project." if data.lang == "en"
+                        else "给刚开始参加校园项目的学生两条可执行的入门建议。")
     state: AnswerState = {"question": question, "article_id": data.context_article_id,
-                          "query": query, "sources": sources, "compose": data.compose, "items": []}
-    if sources or query:
+                          "query": query, "sources": sources, "compose": data.compose, "items": [],
+                          "general_question": fallback}
+    if sources or query or fallback:
         run.start(user["id"], timeout=ANSWER_TIMEOUT)
     context = AnswerContext(run, key)
     if streaming:
@@ -205,7 +223,7 @@ def answer(data: AnswerQuestion, request: Request, user=Depends(identity), db: S
                                  headers={"X-Accel-Buffering": "no", "Vary": "Accept"})
     with tracing_context(enabled=False):
         result = answer_graph.invoke(state, context=context)
-    return {"items": result["items"]}
+    return {"items": result["items"], **({"general_answer": result["general_answer"]} if result.get("general_answer") else {})}
 
 
 def retrieve_sources(state: AnswerState, runtime: Runtime[AnswerContext]):
@@ -244,7 +262,16 @@ def visible_excerpts(db, excerpts):
 
 
 def after_retrieval(state: AnswerState):
-    return "extract" if state["sources"] else END
+    return "extract" if state["sources"] else after_verification(state)
+
+
+def after_verification(state: AnswerState):
+    return "general" if state["general_question"] and not any(item.get("summary") for item in state["items"]) else END
+
+
+def answer_without_sources(state: AnswerState, runtime: Runtime[AnswerContext]):
+    runtime.stream_writer("answering")
+    return {"general_answer": general_answer(runtime.context.key, runtime.context.run, state["general_question"])}
 
 
 def first_step(state: AnswerState):
@@ -256,10 +283,12 @@ answer_graph = (
     .add_node("retrieve", retrieve_sources)
     .add_node("extract", extract_quotes)
     .add_node("verify", verify_sources)
-    .add_conditional_edges(START, first_step, ["retrieve", "extract", END])
-    .add_conditional_edges("retrieve", after_retrieval, ["extract", END])
+    .add_node("general", answer_without_sources)
+    .add_conditional_edges(START, first_step, ["retrieve", "extract", "general", END])
+    .add_conditional_edges("retrieve", after_retrieval, ["extract", "general", END])
     .add_edge("extract", "verify")
-    .add_edge("verify", END)
+    .add_conditional_edges("verify", after_verification, ["general", END])
+    .add_edge("general", END)
     .compile()
 )
 
@@ -274,7 +303,7 @@ async def answer_events(state: AnswerState, context: AnswerContext):
     async def produce():
         try:
             with tracing_context(enabled=False):
-                async with asyncio.timeout(context.run.remaining() if state["sources"] or state["query"] else ANSWER_TIMEOUT):
+                async with asyncio.timeout(context.run.remaining() if state["sources"] or state["query"] or state["general_question"] else ANSWER_TIMEOUT):
                     async for mode, update in answer_graph.astream(state, context=context,
                                                                   stream_mode=["custom", "updates"]):
                         if mode == "custom":
@@ -283,6 +312,8 @@ async def answer_events(state: AnswerState, context: AnswerContext):
                             for item in update["verify"]["items"]:
                                 updates.put_nowait(("source", {k: v for k, v in item.items() if k not in {"excerpt", "summary"}}))
                                 updates.put_nowait(("delta", {k: v for k, v in item.items() if k in {"excerpt", "summary"}}))
+                        elif "general" in update and (message := update["general"].get("general_answer")):
+                            updates.put_nowait(("general", {"text": message}))
             updates.put_nowait(("done", {}))
         except TimeoutError:
             updates.put_nowait(("error", {"code": "ANSWER_TIMEOUT"}))

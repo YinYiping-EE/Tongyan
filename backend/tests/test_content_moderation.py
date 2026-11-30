@@ -305,6 +305,40 @@ def test_library_answers_are_grounded_and_count_once_toward_daily_allowance(monk
     assert starter["summary"] == quote and "新手" in seen_questions[-1]
 
 
+def test_answer_without_library_evidence_is_labeled_and_keeps_one_quota_charge(monkeypatch):
+    import json
+    from app import knowledge, knowledge_model
+    from test_w2 import PREFIX
+
+    monkeypatch.delenv("TONGYAN_TEST_LIVE_HTTP", raising=False)
+    monkeypatch.setenv("DASHSCOPE_API_KEY", "local-test-key")
+    monkeypatch.setattr(knowledge, "indexed_content_available", lambda *_: False)
+    monkeypatch.setattr(knowledge, "search_published_excerpts", lambda *args, **kwargs: [])
+    reader = account()
+    answer = "我无法确认学校的报名截止时间。请查校内竞赛官网或联系主办方确认。"
+    prompts = []
+
+    def reply(key, run, prompt, context, max_tokens):
+        assert prompt == knowledge_model.GENERAL_ANSWER_PROMPT
+        assert "student@example.invalid" not in context["question"]
+        assert "报名截止" in context["question"]
+        prompts.append(context["question"])
+        return {"answer": answer}
+
+    monkeypatch.setattr(knowledge_model, "structured_chat", reply)
+    query = {"question": "某校星芒远征赛报名截止是什么时候？ student@example.invalid", "allow_general": True}
+    results = request(reader, "POST", "/knowledge/search", json=query)
+    assert results == {"kind": "articles", "items": [], "model_available": True}
+    assert request(reader, "POST", "/knowledge/answer", json=query) == {"items": []}
+    response = reader.post(PREFIX + "/knowledge/answer", json={**query, "compose": True},
+                           headers={"Accept": "text/event-stream"})
+    assert response.status_code == 200
+    frames = [(frame.splitlines()[0][7:], json.loads(frame.splitlines()[1][6:]))
+              for frame in response.text.strip().split("\n\n")]
+    assert frames == [("progress", {"stage": "answering"}), ("general", {"text": answer}), ("done", {})]
+    assert len(prompts) == 1 and request(reader, "GET", "/auth/ai-quota")["used"] == 1
+
+
 def test_knowledge_answer_stream_sends_only_verified_excerpts(monkeypatch):
     import json
 
