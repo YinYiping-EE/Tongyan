@@ -263,12 +263,12 @@ def test_library_answers_are_grounded_and_count_once_toward_daily_allowance(monk
     version = f"/article-versions/{draft['id']}"
     request(author, "POST", version + "/submit")
     request(admin, "POST", version + "/review", json={"decision": "publish", "note": "已核对"})
-    supported = [1]
+    supported, quote_answers = [1], []
 
     def model_reply(key, run, prompt, context, max_tokens):
         if prompt == knowledge_model.VERIFY_PROMPT:
             assert context["candidates"] == [{"id": 1, "quote": quote, "summary": summary}]
-            return {"supported": supported}
+            return {"supported": supported, "quote_answers": quote_answers}
         if prompt == knowledge_model.ANSWER_PROMPT:
             assert context["quotes"] == {1: quote}
             return {"answers": [{"id": 1, "summary": summary}]}
@@ -292,7 +292,9 @@ def test_library_answers_are_grounded_and_count_once_toward_daily_allowance(monk
     next_day = ai_usage.usage_day() + timedelta(days=1)
     monkeypatch.setattr(ai_usage, "usage_day", lambda: next_day)
     assert request(reader, "GET", quota_path)["remaining"] == 2
-    request(reader, "POST", "/knowledge/answer", json=query)
+    quote_answers.append(1)
+    item, = request(reader, "POST", "/knowledge/answer", json=query)["items"]
+    assert item["summary"] == quote
     assert request(reader, "GET", quota_path)["used"] == 1
 
 
