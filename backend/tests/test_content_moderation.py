@@ -268,8 +268,11 @@ def test_library_answers_are_grounded_and_count_once_toward_daily_allowance(monk
         if prompt == knowledge_model.VERIFY_PROMPT:
             assert context["candidates"] == [{"id": 1, "quote": quote, "summary": summary}]
             return {"supported": supported}
-        assert prompt == knowledge_model.ANSWER_PROMPT
-        return {"selections": [{"ref": "S1", "quote": quote, "summary": summary}]}
+        if prompt == knowledge_model.ANSWER_PROMPT:
+            assert context["quotes"] == {1: quote}
+            return {"answers": [{"id": 1, "summary": summary}]}
+        assert prompt == knowledge_model.PROMPT
+        return {"selections": [{"ref": "S1", "quote": quote}]}
 
     monkeypatch.setattr(knowledge_model, "structured_chat", model_reply)
     query = {"question": "组件运行记录怎么整理？", "context_article_id": draft["article_id"],
