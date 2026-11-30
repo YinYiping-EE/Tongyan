@@ -427,6 +427,55 @@ export interface MyArticleVersion extends ArticleVersionStub {
   hidden_at: string | null
 }
 
+export type AdminUserState = 'active' | 'suspended' | 'admin'
+export type AdminProjectState = Exclude<ProjectFilterStatus, 'all'> | 'draft' | 'hidden'
+export type AdminArticleState = 'draft' | 'in_review' | 'published' | 'returned' | 'hidden'
+export interface AdminListFilter<State> { status?: State | 'all'; q?: string; page?: number }
+export interface AdminUser {
+  id: number
+  username: string
+  is_admin: boolean
+  display_name: string | null
+  suspended_at: string | null
+  state: AdminUserState
+}
+export interface AdminProject {
+  id: number
+  title: string
+  owner_id: number
+  owner_name: string
+  direction: string
+  category: string
+  deadline: string
+  hidden_at: string | null
+  state: AdminProjectState
+  recruitment_state: Exclude<AdminProjectState, 'hidden'>
+}
+export interface AdminProjectDetail extends AdminProject {
+  summary: string | null
+  goal: string
+  expected_output: string
+  starts_at: string
+  ends_at: string
+  roles: Role[]
+}
+export interface AdminArticle {
+  id: number
+  author_id: number
+  author_name: string
+  title: string | null
+  direction: string | null
+  hidden_at: string | null
+  published_version_id: number | null
+  pending_version_id: number | null
+  latest_version_id: number | null
+  updated_at: string
+  state: AdminArticleState
+}
+export interface AdminArticleDetail extends AdminArticle {
+  versions: (Omit<ArticleVersion, 'article_id' | 'reviewer_id' | 'created_at'> & { source_url: string | null })[]
+}
+
 export type FeedbackTarget = 'project' | 'article' | 'resource'
 export type FeedbackCategory = 'outdated' | 'incorrect' | 'inappropriate' | 'broken_link' | 'other'
 export type FeedbackAction = 'close' | 'request_changes' | 'hide'

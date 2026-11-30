@@ -20,7 +20,7 @@ PAGE_MODULES = {
     "workspace.html": "live-workspace.js", "publish.html": "live-publish.js", "apply.html": "live-apply.js",
     "team.html": "live-team.js", "clubs.html": "live-content.js", "library.html": "live-content.js",
     "feedback.html": "live-feedback.js", "manage.html": "live-manage.js", "match.html": "live-match.js",
-    "guide.html": "live-guide.js",
+    "guide.html": "live-guide.js", "admin.html": "live-admin.js",
 }
 SHARED_ROUTES = ("/", "/api/health", "/scriptchisel/", "/tongyan/")
 
@@ -95,7 +95,8 @@ def check_deployment(options, expected_schema=None, site_archive=None, check_sha
         if urlsplit(redirect).path != API+"/health":
             raise RuntimeError("The canonical health redirect left the pilot API path.")
         call(client, "GET", "/projects")
-        for path in ("/auth/me", "/me/profile", "/me/teams", "/admin/feedback"):
+        for path in ("/auth/me", "/me/profile", "/me/teams", "/admin/feedback",
+                     "/admin/users", "/admin/projects", "/admin/articles"):
             guest = call(client, "GET", path, 401)
             if "application/json" not in guest.headers["content-type"] or "www-authenticate" in guest.headers:
                 raise RuntimeError(f"{path}: expected the application to reject an anonymous session.")

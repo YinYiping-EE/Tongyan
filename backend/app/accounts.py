@@ -66,7 +66,7 @@ def login(data: Credentials, response: Response, db: Session = Depends(db_sessio
         valid = hasher.verify(user["password_hash"] if user else dummy_hash, data.password)
     except VerifyMismatchError:
         valid = False
-    if user and user.locked_until and user.locked_until > now:
+    if user and (user.suspended_at or (user.locked_until and user.locked_until > now)):
         raise HTTPException(401, "登录失败，请稍后重试")
     if not user or not valid:
         if user:
@@ -91,7 +91,7 @@ def identity(request: Request, db: Session = Depends(db_session)):
     except jwt.InvalidTokenError:
         raise HTTPException(401, "请先登录")
     user = row(db, """SELECT u.id,u.username,u.is_admin FROM sessions s JOIN users u ON u.id=s.user_id
-        WHERE s.id=:s AND s.expires_at>now()""", s=claims["sid"])
+        WHERE s.id=:s AND s.expires_at>now() AND u.suspended_at IS NULL""", s=claims["sid"])
     if not user:
         raise HTTPException(401, "会话已结束")
     if request.method not in {"GET","HEAD"} and not hmac.compare_digest(

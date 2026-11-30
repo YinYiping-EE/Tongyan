@@ -94,14 +94,14 @@ def feedback_queue(status: Literal["open","resolved"] = "open",
     return {"items":[dict(report) for report in reports[:20]],"has_more":len(reports)>20}
 
 
-def hide_target(db, kind, target, actor):
+def set_target_hidden(db, kind, target, actor, *, hidden):
     if kind not in {"project","article"}:
         raise RecruitmentError(422,"INVALID_MODERATION_ACTION","资料链接由团队维护，可结案或要求修改")
     table = "projects" if kind == "project" else "articles"
-    updated = row(db,f"""UPDATE {table} SET hidden_at=clock_timestamp()
-        WHERE id=:id AND hidden_at IS NULL RETURNING id""",id=target)
+    updated = row(db,f"""UPDATE {table} SET hidden_at=CASE WHEN :hidden THEN clock_timestamp() ELSE NULL END
+        WHERE id=:id AND (hidden_at IS NOT NULL) <> :hidden RETURNING id""",id=target,hidden=hidden)
     if updated:
-        log_moderation(db,actor,kind,target,"hidden","hidden")
+        log_moderation(db,actor,kind,target,"hidden" if hidden else "restored","hidden" if hidden else "restored")
 
 
 @router.post("/admin/feedback/{feedback_id}/resolve")
@@ -114,7 +114,7 @@ def resolve(feedback_id: int, data: ResolutionInput, user=Depends(admin_identity
         raise RecruitmentError(409,"FEEDBACK_RESOLVED","反馈已处理")
     if data.action == "hide":
         kind = next(kind for kind in REPORT_SOURCES if report[f"{kind}_id"] is not None)
-        hide_target(db,kind,report[f"{kind}_id"],user["id"])
+        set_target_hidden(db,kind,report[f"{kind}_id"],user["id"],hidden=True)
     updated = row(db, """UPDATE feedback SET status='resolved',resolution_action=:action,
         resolution=:resolution,handled_by=:u,handled_at=clock_timestamp() WHERE id=:id RETURNING *""",
         id=feedback_id,u=user["id"],**data.model_dump())
@@ -127,7 +127,7 @@ def resolve(feedback_id: int, data: ResolutionInput, user=Depends(admin_identity
 def hide_project(target_id: int, user=Depends(admin_identity), db: Session = Depends(db_session)):
     if not row(db,"SELECT id FROM projects WHERE id=:id",id=target_id):
         raise RecruitmentError(404,"PROJECT_NOT_FOUND","项目不存在")
-    hide_target(db,"project",target_id,user["id"])
+    set_target_hidden(db,"project",target_id,user["id"],hidden=True)
     db.commit()
 
 
@@ -135,7 +135,23 @@ def hide_project(target_id: int, user=Depends(admin_identity), db: Session = Dep
 def hide_article(target_id: int, user=Depends(admin_identity), db: Session = Depends(db_session)):
     if not row(db,"SELECT id FROM articles WHERE id=:id",id=target_id):
         raise RecruitmentError(404,"ARTICLE_NOT_FOUND","文章不存在")
-    hide_target(db,"article",target_id,user["id"])
+    set_target_hidden(db,"article",target_id,user["id"],hidden=True)
+    db.commit()
+
+
+@router.post("/admin/projects/{target_id}/restore", status_code=204)
+def restore_project(target_id: int, user=Depends(admin_identity), db: Session = Depends(db_session)):
+    if not row(db,"SELECT id FROM projects WHERE id=:id",id=target_id):
+        raise RecruitmentError(404,"PROJECT_NOT_FOUND","项目不存在")
+    set_target_hidden(db,"project",target_id,user["id"],hidden=False)
+    db.commit()
+
+
+@router.post("/admin/articles/{target_id}/restore", status_code=204)
+def restore_article(target_id: int, user=Depends(admin_identity), db: Session = Depends(db_session)):
+    if not row(db,"SELECT id FROM articles WHERE id=:id",id=target_id):
+        raise RecruitmentError(404,"ARTICLE_NOT_FOUND","文章不存在")
+    set_target_hidden(db,"article",target_id,user["id"],hidden=False)
     db.commit()
 
 

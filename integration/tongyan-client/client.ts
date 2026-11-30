@@ -322,6 +322,16 @@ export function createTongyanClient(options: ClientOptions = {}) {
       notices: () => send<T.ItemList<T.ModerationNotice>>('GET','/me/moderation-notices'),
     },
     admin: {
+      users: (filters: T.AdminListFilter<T.AdminUserState> = {}) =>
+        send<T.Page<T.AdminUser>>('GET',withQuery('/admin/users',filters)),
+      accountStatus: (id: RecordId, suspended: boolean) =>
+        send<void>('PUT',`/admin/users/${id}/status`,{suspended}),
+      projects: (filters: T.AdminListFilter<T.AdminProjectState> = {}) =>
+        send<T.Page<T.AdminProject>>('GET',withQuery('/admin/projects',filters)),
+      project: (id: RecordId) => send<T.AdminProjectDetail>('GET',`/admin/projects/${id}`),
+      articles: (filters: T.AdminListFilter<T.AdminArticleState> = {}) =>
+        send<T.Page<T.AdminArticle>>('GET',withQuery('/admin/articles',filters)),
+      article: (id: RecordId) => send<T.AdminArticleDetail>('GET',`/admin/articles/${id}`),
       clubs: () => send<T.ItemList<T.AdminClub>>('GET','/admin/clubs'),
       createClub: (club:T.ClubInput) => send<T.Club>('POST','/admin/clubs',club),
       clubStatus: (id:RecordId,active:boolean) =>
@@ -341,6 +351,8 @@ export function createTongyanClient(options: ClientOptions = {}) {
         send<T.Feedback>('POST',`/admin/feedback/${id}/resolve`,{action,resolution}),
       hideProject: (id:RecordId) => send<void>('POST',`/admin/projects/${id}/hide`),
       hideArticle: (id:RecordId) => send<void>('POST',`/admin/articles/${id}/hide`),
+      restoreProject: (id:RecordId) => send<void>('POST',`/admin/projects/${id}/restore`),
+      restoreArticle: (id:RecordId) => send<void>('POST',`/admin/articles/${id}/restore`),
       audit: (page=1) => send<T.Page<T.AuditRecord>>('GET',withQuery('/admin/audit',{page})),
       issueInvite: () => send<{invite_code:string}>('POST','/admin/signup-codes'),
     },

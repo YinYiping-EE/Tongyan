@@ -31,7 +31,7 @@ function returnAddress() {
   if (!value) return null
   try {
     const address = new URL(value, location.href)
-    const pages = ['index.html', 'projects.html', 'publish.html', 'apply.html', 'team.html', 'library.html', 'feedback.html', 'manage.html', 'match.html']
+    const pages = ['index.html', 'projects.html', 'publish.html', 'apply.html', 'team.html', 'library.html', 'feedback.html', 'manage.html', 'match.html', 'admin.html']
     const allowed = pages.some((page) => address.pathname === new URL('./' + page, location.href).pathname)
     if (address.origin !== location.origin || address.username || address.password ||
         !allowed) return null
@@ -270,6 +270,7 @@ function workBody(draft) {
       ${pageLink('match.html', t('按条件匹配', 'Match by criteria'), {}, 'text-button')}
       ${pageLink('manage.html', t('社团维护', 'Club maintenance'), {}, 'text-button')}
       ${pageLink('guide.html', t('试用指南', 'Pilot guide'), {}, 'text-button')}
+      ${account.is_admin ? pageLink('admin.html', t('管理员面板', 'Admin console'), {}, 'text-button') : ''}
     </nav>
     <div class="work-body">${({ actions: myActionItems, saved: savedProjects, profile: () => profileForm(draft),
       applications: myApplications, teams: myTeams, manage: myProjects }[tab])()}</div>

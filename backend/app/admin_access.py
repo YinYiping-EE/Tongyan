@@ -13,10 +13,10 @@ def main():
     args = parser.parse_args()
     with engine.begin() as conn:
         user_id = conn.execute(text("""UPDATE users SET is_admin=:enabled
-            WHERE username=:username RETURNING id"""),
+            WHERE username=:username AND (NOT :enabled OR suspended_at IS NULL) RETURNING id"""),
             {"enabled":args.action == "grant","username":args.username.lower()}).scalar_one_or_none()
     if user_id is None:
-        parser.exit(1, "Account does not exist. Register the account before assigning access.\n")
+        parser.exit(1, "Account does not exist or is suspended. Register or restore it before granting access.\n")
     print(f"{args.action}: user {user_id}")
 
 
