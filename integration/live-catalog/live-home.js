@@ -1,5 +1,5 @@
 import { api, beijingDate, directions, escape, isUnauthorized, linkTo, pageLink,
-  projectCategories, projectStatus, readId, t } from './live-ui.js'
+  projectCategories, projectStatus, queueExperienceQuestion, readId, t, takeExperienceQuestion } from './live-ui.js'
 import { guideTopics } from './guide-content.js'
 import { mentionedSkills } from './skill-tags.js'
 
@@ -185,6 +185,56 @@ function goToSignIn() {
   location.assign(linkTo('workspace.html', { return: homepage + location.search }))
 }
 
+const accountPanel = document.getElementById('home-ai-account')
+const accountEntry = document.querySelector('.header-status .workspace-link')
+let accountQuota
+let quotaVersion = 0
+let accountLoading = true
+
+function renderAccount() {
+  const account = api.auth.account()
+  accountEntry.hidden = Boolean(account)
+  const label = accountLoading ? t('正在检查登录状态', 'Checking sign-in') : t('登录 / 注册', 'Sign in')
+  accountEntry.querySelector('span').textContent = label
+  accountEntry.setAttribute('aria-label', label)
+  accountEntry.href = linkTo('workspace.html', { return: location.pathname + location.search })
+  accountPanel.hidden = !account
+  if (!account) {
+    accountPanel.replaceChildren()
+    return
+  }
+  const wasOpen = accountPanel.querySelector('details')?.open
+  const reset = accountQuota
+    ? t('北京时间每天 00:00 重置', 'Resets daily at 00:00 China time') : ''
+  const quota = accountQuota ? `<div class="home-ai-quota">
+    <span>${t('今日 AI', 'AI today')} ${accountQuota.used}/${accountQuota.limit}</span>
+    <progress aria-label="${t('今日 AI 额度使用量', 'AI allowance used today')}" max="${accountQuota.limit}"
+      value="${accountQuota.used}"></progress>
+  </div>` : ''
+  accountPanel.innerHTML = `${quota}<details class="home-account-menu" ${wasOpen ? 'open' : ''}>
+    <summary title="${escape(account.username)}">${escape(account.username)}</summary>
+    <div class="home-account-actions">
+      ${accountQuota ? `<p>${t(`剩余 ${accountQuota.remaining} 次`, `${accountQuota.remaining} remaining`)} · ${reset}</p>`
+        : `<p>${t('正在读取今日额度，或暂时无法读取。', 'Daily allowance is loading or temporarily unavailable.')}</p>`}
+      ${pageLink('workspace.html', t('打开工作台', 'Open workspace'), {}, 'text-button')}
+      <button type="button" class="text-button" data-home-sign-out>${t('退出登录', 'Sign out')}</button>
+    </div>
+  </details>`
+}
+
+async function refreshQuota() {
+  if (!api.auth.account()) return
+  const version = ++quotaVersion
+  try {
+    const quota = await api.auth.aiQuota()
+    if (version === quotaVersion) accountQuota = quota
+  } catch {
+    if (version === quotaVersion) accountQuota = undefined
+  } finally {
+    if (version === quotaVersion) renderAccount()
+  }
+}
+
 const focusTerms = {
   ai: /人工智能|机器学习|计算机视觉|\b(?:ai|machine learning|computer vision)\b/i,
   web: /网页|网站|前端|后端|软件开发|\b(?:web|frontend|backend)\b/i,
@@ -285,6 +335,7 @@ const experienceOutput = document.getElementById('ai-response')
 const experienceInput = document.getElementById('ai-input')
 const askButton = document.getElementById('ask-button')
 const sourceParams = new URLSearchParams(location.search)
+const libraryOnly = sourceParams.get('library_only') === '1'
 const projectContext = readId(sourceParams.get('about'))
 const articleContext = readId(sourceParams.get('about_article'))
 const articleRevision = readId(sourceParams.get('about_revision'))
@@ -394,8 +445,7 @@ function guideAnswer(question) {
 
 function experienceExcerpts(items, canFollowUp = true, verified = false) {
   return `<ul class="experience-results">${items.map((item) => `<li>
-    <h3><a class="experience-title" href="${escape(linkTo('library.html', { id: item.id, revision: item.revision })
-      + (verified ? '#' + new URLSearchParams({ quote: item.excerpt }) : ''))}">${escape(item.title)}</a></h3>
+    <h3><a class="experience-title" href="${escape(experienceSource(item, verified))}">${escape(item.title)}</a></h3>
     <p>${escape(item.excerpt)}</p>
     <p class="article-meta">${escape(item.source)} · v${item.revision} · ${beijingDate(item.updated_at)}</p>
     ${canFollowUp && !(currentContext?.kind === 'article' && currentContext.id === item.id)
@@ -405,28 +455,42 @@ function experienceExcerpts(items, canFollowUp = true, verified = false) {
   </li>`).join('')}</ul>`
 }
 
+function experienceSource(item, verified = true) {
+  return linkTo('library.html', { id: item.id, revision: item.revision })
+    + (verified ? '#' + new URLSearchParams({ quote: item.excerpt }) : '')
+}
+
 function modelExtracts(state) {
-  if (!state.result.model_available || !api.auth.account()) return ''
+  if (!state.result.model_available) return ''
+  if (!api.auth.account()) return `<button type="button" class="text-button" data-sign-in-to-answer>
+    ${t('登录后回答这个问题', 'Sign in to get an answer')}</button>`
   const itemList = (items, canFollowUp) => `<h3 data-model-heading tabindex="-1">${t('已核对的原文引文', 'Verified excerpts')}</h3>
       ${experienceExcerpts(items, canFollowUp, true)}`
   if (state.modelItems?.length) {
-    return itemList(state.modelItems)
+    const summaries = state.modelItems.filter((item) => item.summary)
+    if (!summaries.length) return `<p>${t('暂时无法整理出直接回答，可查看核对过的引文。',
+      'An answer could not be composed. The verified excerpts are available below.')}</p>${itemList(state.modelItems)}`
+    return `<h3 data-model-heading tabindex="-1">${t('同研回答', 'Tongyan answer')}</h3>
+      <ol class="experience-answer">${summaries.map((item, index) => `<li>${escape(item.summary)}
+        <a class="experience-title" href="${escape(experienceSource(item))}">${t(`原文 ${index + 1}`, `Source ${index + 1}`)}</a></li>`).join('')}</ol>
+      <details><summary>${t('查看引文与版本', 'View excerpts and versions')}</summary>
+        ${experienceExcerpts(state.modelItems, true, true)}</details>`
   }
-  const hasSources = state.result.items.length > 0
   const official = /报名|截止|官方通知|registrat|deadline/i.test(state.question)
   const empty = state.articleId
     ? t('这篇文章中没有找到能回答此问题的原文。可结束追问后搜索全部经验。',
       'No passage in this article answers the question. Clear the article scope to search the library.')
     : t('经验库中没有找到能回答此问题的原文。可补充具体任务，或查看相关资料。',
       'No passage in the library answers the question. Add a specific task or browse related articles.')
-  const status = state.modelError === 'HTTP_429'
+  const status = state.modelError === 'AI_DAILY_LIMIT'
+    ? t('今日 AI 额度已用完，北京时间零点重置。', 'Today’s AI allowance is used up. It resets at midnight China time.')
+    : state.modelError === 'HTTP_429'
     ? t('AI 请求较多，请稍后重试。', 'AI is busy. Please try again shortly.')
     : state.modelError ? t('回答未完成，可以重试。', 'The answer was interrupted. You can try again.')
       : state.modelItems ? empty : ''
   const busy = state.modelStage === 'extracting' ? t('正在核验引用…', 'Verifying excerpts…')
     : t('正在检索经验库…', 'Searching the library…')
-  const action = hasSources || state.articleId ? t('用 AI 查找原文依据', 'Find supporting passages with AI')
-    : t('用 AI 检索经验库', 'Search the library with AI')
+  const action = t('重新回答', 'Try answering again')
   return `${status ? `<p role="status">${status}</p>` : ''}
     ${state.modelItems && official ? `<p>${t('校内报名和截止时间以学校发布的正式通知为准。',
       'Check official university notices for registration and deadlines.')}</p>` : ''}
@@ -438,10 +502,10 @@ function modelExtracts(state) {
 function renderExperience() {
   if (!experience) return
   const { result, failed, question } = experience
-  const guide = !experience.articleId && (failed || result?.kind === 'articles') ? guideAnswer(question) : ''
+  const guide = !libraryOnly && !experience.articleId && (failed || result?.kind === 'articles') ? guideAnswer(question) : ''
   const title = result?.kind === 'recruitment' ? t('项目招募信息', 'Recruitment details')
     : guide ? t('试用指南答疑', 'Pilot guide answers')
-      : result?.kind === 'articles' ? t('经验库检索结果', 'Experience library results') : t('查询结果', 'Search results')
+      : result?.kind === 'articles' ? t('经验库答疑', 'Experience library Q&A') : t('查询结果', 'Search results')
   const libraryLink = pageLink('library.html', t('浏览经验库', 'Browse the library'))
   let content = `<p>${t('正在查询…', 'Searching…')}</p>`
   if (failed) {
@@ -503,13 +567,14 @@ async function extractExperience(focusButton = false) {
       const keepFocus = document.activeElement?.matches('[data-extract-experience]')
       renderExperience()
       if (keepFocus) experienceOutput.querySelector('[data-extract-experience]')?.focus({ preventScroll: true })
-    }, controller.signal, state.articleId)
+    }, controller.signal, state.articleId, libraryOnly)
     state.modelItems = items
   } catch (error) {
     if (focusButton && isUnauthorized(error) && experience === state && !experienceOutput.hidden) goToSignIn()
     else state.modelError = error?.code || 'ANSWER_INCOMPLETE'
   } finally {
     clearTimeout(timeout)
+    refreshQuota()
     state.modelController = null
     state.modelPending = []
     if (experience === state && !experienceOutput.hidden) {
@@ -538,7 +603,8 @@ async function searchExperience(question, projectId = null, recruitmentOnly = fa
   const timeout = setTimeout(() => controller.abort(), 8000)
   try {
     const previousProject = currentContext?.kind === 'project' ? currentContext.id : undefined
-    const result = await api.knowledge.search(question, projectId, controller.signal, previousProject, articleId, currentContext?.role?.id)
+    const result = await api.knowledge.search(question, projectId, controller.signal, previousProject, articleId,
+      currentContext?.role?.id, libraryOnly && !recruitmentOnly)
     experience.result = recruitmentOnly && result.kind === 'articles' ? { kind: 'unavailable' } : result
     if (result.kind === 'recruitment') {
       const role = result.role_ids?.length === 1
@@ -560,7 +626,7 @@ async function searchExperience(question, projectId = null, recruitmentOnly = fa
   }
   const state = experience
   if (!projectId && !recruitmentOnly && state.result?.kind === 'articles' && state.result.model_available
-      && (articleId || !guideAnswer(question))) {
+      && (articleId || libraryOnly || !guideAnswer(question))) {
     if ((api.auth.account() || await accountReady) && experience === state && !experienceOutput.hidden
         && state.modelItems === undefined && !state.modelError) extractExperience()
   }
@@ -572,6 +638,14 @@ document.addEventListener('tongyan:search-experience', (event) => {
 })
 
 experienceOutput.addEventListener('click', (event) => {
+  if (event.target.closest('[data-sign-in-to-answer]')) {
+    const target = new URL(linkTo('index.html', { mode: 'knowledge' }), location.href)
+    if (libraryOnly) target.searchParams.set('library_only', '1')
+    if (experience.articleId) target.searchParams.set('about_article', experience.articleId)
+    if (queueExperienceQuestion(experience.question)) target.searchParams.set('ask', '1')
+    location.assign(linkTo('workspace.html', { return: target.pathname + target.search }))
+    return
+  }
   if (event.target.closest('[data-retry-experience]') && experience?.failed) {
     experienceInput.value = experience.question
     experienceInput.focus()
@@ -612,13 +686,36 @@ contextRow.addEventListener('click', (event) => {
 })
 
 const accountReady = (async () => {
-  if (!await api.auth.restoreSession()) return false
+  const account = await api.auth.restoreSession()
+  accountLoading = false
+  renderAccount()
+  if (!account) return false
+  refreshQuota()
   if (experience?.result?.model_available && !experienceOutput.hidden) renderExperience()
   const { items } = await api.favorites.list()
   favorites = new Set(items.map((item) => item.project_id))
   syncFavoriteButtons()
   return true
-})().catch((error) => isUnauthorized(error) ? false : null)
+})().catch((error) => {
+  accountLoading = false
+  renderAccount()
+  return isUnauthorized(error) ? false : null
+})
+
+accountPanel.addEventListener('click', async (event) => {
+  const button = event.target.closest('[data-home-sign-out]')
+  if (!button) return
+  button.disabled = true
+  try {
+    await api.auth.logout()
+    location.reload()
+  } catch {
+    button.disabled = false
+    notify(t('暂时无法退出登录，请重试。', 'Could not sign out. Try again.'))
+  }
+})
+document.addEventListener('visibilitychange', () => { if (!document.hidden) refreshQuota() })
+renderAccount()
 
 async function toggleFavorite(id) {
   if (pendingFavorites.has(id)) return
@@ -648,7 +745,7 @@ async function toggleFavorite(id) {
 
 const keys = Object.keys(sections)
 document.getElementById('home-next-projects').addEventListener('click', nextProjects)
-document.addEventListener('tongyan:languagechange', () => { keys.forEach(render); renderContext(); renderExperience() })
+document.addEventListener('tongyan:languagechange', () => { keys.forEach(render); renderContext(); renderExperience(); renderAccount() })
 document.addEventListener('click', (event) => {
   const button = event.target.closest('[data-home-retry]')
   if (button) load(button.dataset.homeRetry)
@@ -658,7 +755,14 @@ document.addEventListener('click', (event) => {
 window.addEventListener('pageshow', (event) => { if (event.persisted) location.reload() })
 keys.forEach(load)
 if (articleContext) openArticleContext()
-else if (projectContext) {
+const pendingQuestion = sourceParams.get('ask') === '1' && takeExperienceQuestion()
+if (pendingQuestion) {
+  const target = new URL(location.href)
+  target.searchParams.delete('ask')
+  history.replaceState(history.state, '', target)
+  experienceInput.value = pendingQuestion
+  searchExperience(pendingQuestion)
+} else if (projectContext && !articleContext) {
   const question = t('这个项目的岗位、名额和截止时间是什么？', 'What are the roles, remaining places and deadline for this project?')
   experienceInput.value = question
   searchExperience(question, projectContext)

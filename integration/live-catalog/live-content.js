@@ -1,5 +1,5 @@
-import { api, beijingDate, directions, drawPage, escape, isUnauthorized, pageLink, projectStatus,
-  readId, reportLink, requestError, setupPage, signInLink, t } from './live-ui.js'
+import { api, beijingDate, directions, drawPage, escape, isUnauthorized, linkTo, pageLink, projectStatus,
+  queueExperienceQuestion, readId, reportLink, requestError, setupPage, signInLink, t } from './live-ui.js'
 import { articleSource, createArticleDesk, plainBody } from './article-desk.js'
 
 const root = document.querySelector('#work-root')
@@ -98,6 +98,16 @@ function list() {
   </nav>`
 }
 
+function askLibrary() {
+  return `<form class="work-panel work-form" data-library-question>
+    <label class="field">${t('向经验库提问', 'Ask the experience library')}
+      <input name="question" required maxlength="500" placeholder="${t('例如：第一次提交前端 PR，先检查什么？',
+        'For example: What should I check before my first frontend PR?')}">
+    </label>
+    <div class="work-shortcuts"><button class="primary-button" type="submit">${t('提问', 'Ask')}</button></div>
+  </form>`
+}
+
 function clubDetail(club) {
   return `<section class="work-panel"><p class="work-note">${escape(directionLabel(club.direction))}</p>
     ${plainBody(club.description)}</section>
@@ -157,7 +167,7 @@ function draw() {
       ${pageLink(pageName, t('浏览经验', 'Browse articles'), {}, 'text-button')}
       ${pageLink(pageName, t('我的文章', 'My articles'), { view: 'mine' }, 'text-button')}
       ${account?.is_admin ? pageLink(pageName, t('文章审核', 'Article review'), { view: 'review' }, 'text-button') : ''}
-    </nav>` + body
+    </nav>` + (!desk && !id ? askLibrary() : '') + body
   }
   if (partner) partner.hidden = !!id
   drawPage(root, heading(), body, notice)
@@ -236,10 +246,26 @@ root.addEventListener('click', (event) => {
   if (event.target.closest('[data-submit-version]')) save('submit')
 })
 root.addEventListener('submit', (event) => {
+  if (event.target.hasAttribute('data-library-question')) {
+    event.preventDefault()
+    const field = event.target.elements.question
+    const question = field.value.trim()
+    if (!question || !queueExperienceQuestion(question)) {
+      field.setCustomValidity(question ? t('暂时无法带着问题打开答疑。', 'Could not carry the question to the answer page.')
+        : t('请填写你的问题。', 'Enter your question.'))
+      field.reportValidity()
+      return
+    }
+    location.assign(linkTo('index.html', { mode: 'knowledge', library_only: '1', ask: '1' }))
+    return
+  }
   const action = event.target.dataset.deskAction
   if (!action) return
   event.preventDefault()
   save(action, event.target)
+})
+root.addEventListener('input', (event) => {
+  if (event.target.form?.hasAttribute('data-library-question')) event.target.setCustomValidity('')
 })
 draw()
 load()

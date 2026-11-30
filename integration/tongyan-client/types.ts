@@ -6,6 +6,13 @@ export interface Account {
   is_admin: boolean
 }
 
+export interface AiQuota {
+  used: number
+  limit: number
+  remaining: number
+  resets_at: string
+}
+
 export interface ActionItems {
   invitations: { id:number; title:string; role_name:string; expires_at:string; confirmation_deadline?:string }[]
   reviews: { project_id:number; title:string; pending_count:number; first_application_id:number }[]
@@ -381,7 +388,7 @@ export interface ArticleSummary extends SourceArticle {
 export interface ArticleDetail extends ArticleSummary { body: string }
 export interface ArticleExcerpt extends ArticleSummary { excerpt: string }
 export type KnowledgeExcerpt = Pick<SourceArticle, 'id' | 'revision' | 'title' | 'source' | 'updated_at'>
-  & { excerpt: string }
+  & { excerpt: string; summary?: string }
 export type KnowledgeUpdate = {kind:'progress'; stage:'searching'|'extracting'}
   | {kind:'item'; item:KnowledgeExcerpt}
 export interface RecruitmentFacts {

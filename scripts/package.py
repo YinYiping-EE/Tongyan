@@ -101,6 +101,8 @@ def switch_to_live_module(content, page, module):
 def live_home_markup(html):
     replacements = (
         ('<body>', '<body data-live-home>'),
+        ('<span class="status-dot"></span><span class="prototype-label">交互原型</span>',
+         '<div id="home-ai-account" class="home-ai-account" hidden></div>'),
         ('<span class="count-badge" id="project-count">3 个示例项目</span>',
          '<span class="count-badge" id="project-count" hidden></span>'),
         ('<a class="text-button" href="./projects.html">浏览项目库<span data-icon="arrow-right"></span></a>',

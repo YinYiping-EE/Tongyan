@@ -25,6 +25,25 @@ export function linkTo(page, params = {}) {
   return './' + page + '?' + new URLSearchParams({ ...params, lang: i18n.language })
 }
 
+export function queueExperienceQuestion(question) {
+  try {
+    sessionStorage.setItem('tongyan-experience-question', question)
+    return true
+  } catch {
+    return false
+  }
+}
+
+export function takeExperienceQuestion() {
+  try {
+    const question = sessionStorage.getItem('tongyan-experience-question')
+    sessionStorage.removeItem('tongyan-experience-question')
+    return question?.trim().slice(0, 500)
+  } catch {
+    return undefined
+  }
+}
+
 export function showMessage(element, text, error = false) {
   element.setAttribute('role', error ? 'alert' : 'status')
   element.classList.toggle('error', error)

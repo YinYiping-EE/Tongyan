@@ -91,8 +91,11 @@ export function createTongyanClient(options: ClientOptions = {}) {
     return readJson<Result>(await receive(method,path,body,signal,clearOn401))
   }
 
-  async function streamAnswer(question:string, onUpdate:(event:T.KnowledgeUpdate)=>void, signal?:AbortSignal, articleId?:number) {
-    const response = await receive('POST','/knowledge/answer',{question,context_article_id:articleId},signal,true,'text/event-stream')
+  async function streamAnswer(question:string, onUpdate:(event:T.KnowledgeUpdate)=>void, signal?:AbortSignal,
+                              articleId?:number, libraryOnly=false) {
+    const response = await receive('POST','/knowledge/answer',{
+      question, context_article_id:articleId, compose:true, library_only:libraryOnly || undefined,
+    },signal,true,'text/event-stream')
     if (!response.ok || !response.headers.get('content-type')?.startsWith('text/event-stream')) {
       return readJson<T.ItemList<T.KnowledgeExcerpt>>(response)
     }
@@ -130,7 +133,8 @@ export function createTongyanClient(options: ClientOptions = {}) {
               && Number.isFinite(Date.parse(data.updated_at))) {
             source = data
           } else if (event === 'delta' && source && typeof data.excerpt === 'string' && data.excerpt && items.length < 2) {
-            const item = {...source,excerpt:data.excerpt}
+            const item = {...source,excerpt:data.excerpt,
+              ...(typeof data.summary === 'string' && data.summary.trim() && data.summary.length <= 240 ? {summary:data.summary} : {})}
             items.push(item)
             source = null
             onUpdate({kind:'item',item})
@@ -168,6 +172,7 @@ export function createTongyanClient(options: ClientOptions = {}) {
   return {
     auth: {
       account, restoreSession,
+      aiQuota: () => send<T.AiQuota>('GET','/auth/ai-quota'),
       register: (credentials:T.Credentials,invite_code:string) =>
         send<{id:number;username:string}>('POST','/auth/register',{...credentials,invite_code},undefined,false),
       async login(credentials:T.Credentials) {
@@ -282,10 +287,10 @@ export function createTongyanClient(options: ClientOptions = {}) {
     },
     knowledge: {
       search: (question: string, projectId: number | null, signal?: AbortSignal,
-               contextProjectId?: number, articleId?: number, contextRoleId?: number) =>
+               contextProjectId?: number, articleId?: number, contextRoleId?: number, libraryOnly=false) =>
         send<T.KnowledgeResult>('POST','/knowledge/search',{
           question, project_id: projectId, context_project_id: contextProjectId, context_article_id: articleId,
-          context_role_id: contextRoleId,
+          context_role_id: contextRoleId, library_only: libraryOnly || undefined,
         },signal),
       answer: (question: string, signal?: AbortSignal, articleId?: number) =>
         send<T.ItemList<T.KnowledgeExcerpt>>('POST','/knowledge/answer',{question,context_article_id:articleId},signal),
