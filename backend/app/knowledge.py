@@ -4,7 +4,7 @@ import logging
 import re
 from contextlib import suppress
 from dataclasses import dataclass, field
-from typing import NotRequired, TypedDict
+from typing import Literal, NotRequired, TypedDict
 from unicodedata import normalize
 
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -59,8 +59,10 @@ OTHER_PROJECT = re.compile(r"另一个|另外的|其他项目|别的项目|\b(?:
 
 
 class ArticleQuestion(ExperienceQuestion):
+    question: str = Field(default="", max_length=500)
     context_article_id: int | None = Field(default=None, ge=1, le=9223372036854775807)
     library_only: bool = False
+    lang: Literal["zh", "en"] = "zh"
 
 
 class AnswerQuestion(ArticleQuestion):
@@ -91,7 +93,16 @@ class AnswerContext:
 
 def article_results(db, question, article_id, *, for_model=False):
     if article_id is None:
-        items = search_published_excerpts(db, question, for_model=for_model)
+        if question:
+            items = search_published_excerpts(db, question, for_model=for_model)
+        else:
+            articles = db.execute(text(f"""SELECT {PUBLIC_FIELDS},v.body {PUBLIC_SOURCE}
+                WHERE {PUBLIC_ARTICLE} ORDER BY v.updated_at DESC,a.id DESC LIMIT 3""")).mappings()
+            items = []
+            for article in articles:
+                item = dict(article)
+                item["excerpt"] = relevant_excerpt(item.pop("body"), [], for_model=for_model)
+                items.append(item)
         result = {"kind": "articles", "items": items}
     else:
         article = row(db, f"""SELECT {PUBLIC_FIELDS},v.body {PUBLIC_SOURCE}
@@ -101,7 +112,7 @@ def article_results(db, question, article_id, *, for_model=False):
         item = dict(article)
         patterns, _ = search_patterns(question)
         item["excerpt"] = relevant_excerpt(item.pop("body"), patterns, for_model=for_model)
-        items = [item] if for_model or any(re.search(pattern, item["excerpt"], re.I) for pattern in patterns) else []
+        items = [item] if not question or for_model or any(re.search(pattern, item["excerpt"], re.I) for pattern in patterns) else []
         result = {"kind": "articles", "items": items,
                   "article_context": {"id": item["id"], "title": item["title"], "revision": item["revision"]}}
     if model_key() and (items or article_id is not None or indexed_content_available(db, article_id)):
@@ -122,7 +133,7 @@ def search(data: KnowledgeQuestion, db: Session = Depends(db_session)):
 
 
 def resolve_question(data: KnowledgeQuestion, db: Session, *, for_model=False):
-    if data.library_only:
+    if not data.question or data.library_only:
         return article_results(db, data.question, data.context_article_id, for_model=for_model)
     if data.context_article_id is not None and data.project_id is None:
         return article_results(db, data.question, data.context_article_id, for_model=for_model)
@@ -178,6 +189,10 @@ def answer(data: AnswerQuestion, request: Request, user=Depends(identity), db: S
     indexed = articles and indexed_content_available(db, data.context_article_id)
     db.rollback()
     question = redact(normalize("NFKC", data.question)).replace(REDACTION, " ").strip()
+    if not data.question:
+        question = ("What practical steps from the supplied material can a beginner take first? "
+                    "Mention when each step applies." if data.lang == "en"
+                    else "根据给出的经验文章，新手可以先做哪两件具体的事？请说明每条建议适合什么场景。")
     query = question if indexed else ""
     state: AnswerState = {"question": question, "article_id": data.context_article_id,
                           "query": query, "sources": sources, "compose": data.compose, "items": []}

@@ -264,8 +264,10 @@ def test_library_answers_are_grounded_and_count_once_toward_daily_allowance(monk
     request(author, "POST", version + "/submit")
     request(admin, "POST", version + "/review", json={"decision": "publish", "note": "已核对"})
     supported, quote_answers = [1], []
+    seen_questions = []
 
     def model_reply(key, run, prompt, context, max_tokens):
+        seen_questions.append(context["question"])
         if prompt == knowledge_model.VERIFY_PROMPT:
             assert context["candidates"] == [{"id": 1, "quote": quote, "summary": summary}]
             return {"supported": supported, "quote_answers": quote_answers}
@@ -296,6 +298,11 @@ def test_library_answers_are_grounded_and_count_once_toward_daily_allowance(monk
     item, = request(reader, "POST", "/knowledge/answer", json=query)["items"]
     assert item["summary"] == quote
     assert request(reader, "GET", quota_path)["used"] == 1
+    blank = {**query, "question": "   "}
+    search = {key: value for key, value in blank.items() if key != "compose"}
+    assert request(author, "POST", "/knowledge/search", json=search)["model_available"]
+    starter, = request(author, "POST", "/knowledge/answer", json=blank)["items"]
+    assert starter["summary"] == quote and "新手" in seen_questions[-1]
 
 
 def test_knowledge_answer_stream_sends_only_verified_excerpts(monkeypatch):

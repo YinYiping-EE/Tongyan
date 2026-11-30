@@ -143,6 +143,11 @@ def test_flexible_matching_shows_low_scoring_roles_with_time_and_direction_gaps(
         assert items[0]["ranking_score"] == pytest.approx(32.5 / 75)
         strict = request(student, "POST", path, json={**query, "limit_hours": True})
         assert all(item["min_hours"] <= .5 for item in strict["items"])
+        unspecified = request(student, "POST", path, json={**query, "weekly_hours": None})
+        assert unspecified["weekly_hours"] is None and unspecified["method"] == "recommendation-points-v1"
+        item = unspecified["items"][0]
+        assert item["project_id"] == related["id"] and item["ranking_score"] == 1.0
+        assert "time_points" not in item
 
 
 def test_semantic_matching_reranks_only_eligible_roles(monkeypatch):

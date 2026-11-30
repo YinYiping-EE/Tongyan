@@ -39,7 +39,6 @@ class MatchInput(Form):
 class MatchPreviewInput(MatchInput):
     skills: list[Short] = Field(default_factory=list, max_length=50)
     directions: list[Short] = Field(default_factory=list, max_length=20)
-    weekly_hours: float = Field(ge=.5, le=40)
 
 
 class SemanticMatchInput(MatchInput):
@@ -51,7 +50,9 @@ def match_criteria(db: Session, data: MatchInput, user_id: int):
     skills = data.skills if data.skills is not None else (profile.skills if profile else [])
     directions = data.directions if data.directions is not None else ([profile.interest] if profile else [])
     hours = data.weekly_hours if data.weekly_hours is not None else (profile.weekly_hours if profile else None)
-    if hours is None:
+    if data.flexible and "weekly_hours" in data.model_fields_set and data.weekly_hours is None:
+        hours = None
+    if hours is None and not data.flexible:
         raise RecruitmentError(422,"AVAILABILITY_REQUIRED","请填写每周可投入时间")
     return dict(skills=skills, directions=directions, hours=hours, beginners=data.beginners,
                 limit_directions=data.limit_directions, flexible=data.flexible,
@@ -97,7 +98,7 @@ def recommend_semantic(data: SemanticMatchInput, user=Depends(identity), db: Ses
     versions = {item["role_id"]: item["recruitment_revision"] for item in items}
     scored = []
     unscored = []
-    rule_weight = .75 if data.flexible else .65
+    rule_weight = rule_score_weight(data.flexible, criteria["hours"])
     for item in current:
         role_id = item["role_id"]
         if role_id in scores and versions[role_id] == item["recruitment_revision"]:
@@ -128,9 +129,17 @@ def interpret_intent(data: IntentInput, user=Depends(identity), db: Session = De
 
 @router.post("/recommendations/preview")
 def preview(data: MatchPreviewInput, db: Session = Depends(db_session)):
+    if data.weekly_hours is None and not data.flexible:
+        raise RecruitmentError(422, "AVAILABILITY_REQUIRED", "请填写每周可投入时间")
     items = rank_roles(db, data.skills, data.directions, data.weekly_hours, data.beginners,
                        data.limit_directions, flexible=data.flexible, limit_hours=data.limit_hours)
     return match_result(db, items, data.weekly_hours)
+
+
+def rule_score_weight(flexible, hours):
+    if not flexible:
+        return .65
+    return 2 / 3 if hours is None else .75
 
 
 def rank_roles(db, skills, directions, hours, beginners, limit_directions, *, user_id=None, limit=RESULT_LIMIT,
@@ -140,7 +149,7 @@ def rank_roles(db, skills, directions, hours, beginners, limit_directions, *, us
     score = ""
     select_model = ""
     order = "score DESC"
-    rule_weight = .75 if flexible else .65
+    rule_weight = rule_score_weight(flexible, hours)
     vector_weight = 1 - rule_weight
     if inspect_index or query_vector is not None:
         vector_join = """LEFT JOIN recruitment_role_vectors e ON e.role_id=r.id
@@ -184,7 +193,7 @@ def rank_roles(db, skills, directions, hours, beginners, limit_directions, *, us
             ) tags
             WHERE p.status='published' AND p.hidden_at IS NULL AND p.deadline>statement_timestamp()
                 AND r.is_open AND r.remaining_capacity>0
-                AND ((:flexible AND NOT :limit_hours) OR r.min_hours<=:hours)
+                AND (CAST(:hours AS numeric) IS NULL OR (:flexible AND NOT :limit_hours) OR r.min_hours<=:hours)
                 AND (NOT :beginners OR r.accepts_beginners) AND p.owner_id IS DISTINCT FROM :user
                 AND (NOT :limit_directions OR cardinality(CAST(:directions AS text[]))=0
                      OR lower(trim(p.direction))=ANY(CAST(:directions AS text[])))
@@ -203,11 +212,13 @@ def rank_roles(db, skills, directions, hours, beginners, limit_directions, *, us
                      ELSE coverage*30 END AS skill_points,
                 CASE WHEN cardinality(CAST(:directions AS text[]))=0 THEN 10
                      ELSE direction_overlap*20 END AS direction_points,
-                CASE WHEN min_hours<=:hours THEN 25
+                CASE WHEN CAST(:hours AS numeric) IS NULL THEN NULL
+                     WHEN min_hours<=:hours THEN 25
                      ELSE -least(25, (min_hours-:hours)*5) END AS time_points
             FROM candidates
         ), scores AS (
-            SELECT *,CASE WHEN :flexible THEN greatest(0,(skill_points+direction_points+time_points)/75.0)
+            SELECT *,CASE WHEN :flexible THEN greatest(0,(skill_points+direction_points+coalesce(time_points,0))
+                                  / CASE WHEN time_points IS NULL THEN 50.0 ELSE 75.0 END)
                           ELSE coverage*0.7+direction_overlap*0.3 END AS score FROM points
         ), ranked AS (
             SELECT *,row_number() OVER (PARTITION BY project_id ORDER BY {order},role_id) AS place
@@ -230,7 +241,7 @@ def rank_roles(db, skills, directions, hours, beginners, limit_directions, *, us
 def match_result(db, items, hours, method=RANKING_VERSION):
     items = items[:RESULT_LIMIT]
     by_direction = preparation_articles(db,{item["direction"] for item in items}) if items else {}
-    points = bool(items and items[0].get("time_points") is not None)
+    points = bool(items and items[0].get("skill_points") is not None)
     semantic = method in {INDEX_VERSION, SEMANTIC_VERSION}
     if points:
         method = POINTS_VERSION + ("-semantic" if semantic else "")
@@ -243,7 +254,7 @@ def match_result(db, items, hours, method=RANKING_VERSION):
     ]}
     if points:
         for item in result["items"]:
-            item["ranking_score"] = item.get("semantic_score", float(item["score"]) * (.75 if semantic else 1))
+            item["ranking_score"] = item.get("semantic_score", float(item["score"]) * (rule_score_weight(True, hours) if semantic else 1))
         result["low_confidence"] = all(item["ranking_score"] < LOW_RECOMMENDATION_SCORE for item in result["items"])
     return result
 
