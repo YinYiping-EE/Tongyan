@@ -207,11 +207,18 @@ def revise_recruitment(project_id: int, data: ProjectRevision, user=Depends(iden
         raise RecruitmentError(409,"PROJECT_STATE","当前项目不能修改招募条件")
     if data.revision != project.recruitment_revision:
         raise RecruitmentError(409,"RECRUITMENT_REVISION_CONFLICT","招募条件已有更新，请刷新后重试")
+    if data.club_id != project.club_id:
+        require_club_permission(db,data.club_id,user["id"])
+    result = write_project_revision(db, project, data, user["id"])
+    db.commit()
+    return result
+
+
+def write_project_revision(db, project, data, actor_id, *, clear_summary=False):
+    project_id = project.id
     if data.ends_at < project.ends_at and row(db, """SELECT id FROM team_tasks
         WHERE project_id=:p AND deadline>:end AND status<>'completed' LIMIT 1""", p=project_id,end=data.ends_at):
         raise RecruitmentError(409,"PROJECT_END_CONFLICT","项目结束时间不能早于未完成任务的截止时间")
-    if data.club_id != project.club_id:
-        require_club_permission(db,data.club_id,user["id"])
     roles = db.execute(text(f"""SELECT id,capacity,remaining_capacity FROM {ROLES_WITH_REMAINING} r
         WHERE project_id=:p"""),{"p":project_id}).mappings()
     occupied = {role.id:role.capacity-role.remaining_capacity for role in roles}
@@ -222,22 +229,24 @@ def revise_recruitment(project_id: int, data: ProjectRevision, user=Depends(iden
         if role.id is not None and role.capacity < occupied[role.id]:
             raise RecruitmentError(409,"CAPACITY_BELOW_MEMBERS","岗位名额不能小于已确认成员数")
 
+    revision_bump = int(project.status != "draft")
     saved = row(db, """UPDATE projects SET title=:title,category=:category,direction=:direction,
-        club_id=:club_id,summary=coalesce(:summary,summary),goal=:goal,expected_output=:expected_output,
+        club_id=:club_id,summary=CASE WHEN :clear_summary THEN :summary ELSE coalesce(:summary,summary) END,
+        goal=:goal,expected_output=:expected_output,
         starts_at=:starts_at,ends_at=:ends_at,
-        deadline=:deadline,recruitment_revision=recruitment_revision+1 WHERE id=:p RETURNING *""",
-        p=project_id,**data.model_dump(exclude={"roles","revision"}))
+        deadline=:deadline,recruitment_revision=recruitment_revision+:bump WHERE id=:p RETURNING *""",
+        p=project_id,bump=revision_bump,clear_summary=clear_summary,
+        **data.model_dump(include=set(ProjectFields.model_fields)))
     updates = [role.model_dump() for role in data.roles if role.id is not None]
     if updates:
         db.execute(text("""UPDATE recruitment_roles SET name=:name,capacity=:capacity,min_hours=:min_hours,
             accepts_beginners=:accepts_beginners,prerequisites=:prerequisites,responsibilities=:responsibilities,
             required_skills=:required_skills,is_open=:is_open WHERE id=:id"""),updates)
     insert_roles(db,project_id,[role for role in data.roles if role.id is None])
-    archive_recruitment(db,project_id,user["id"])
-    record_event(db,project_id,user["id"],"recruitment_revised")
-    result = attach_roles(db,[saved])[0]
-    db.commit()
-    return result
+    if revision_bump:
+        archive_recruitment(db,project_id,actor_id)
+        record_event(db,project_id,actor_id,"recruitment_revised")
+    return attach_roles(db,[saved])[0]
 
 
 @router.get("/{project_id}/recruitment/history")

@@ -4,6 +4,7 @@ import os
 import re
 import secrets
 from datetime import datetime, timedelta, timezone
+from typing import Annotated
 from uuid import uuid4
 
 import jwt
@@ -29,9 +30,10 @@ if REUSABLE_INVITE_SHA256 and not re.fullmatch(r"[0-9a-f]{64}", REUSABLE_INVITE_
     raise RuntimeError("TONGYAN_REUSABLE_INVITE_SHA256 must be a lowercase SHA-256 digest")
 hasher = PasswordHasher(time_cost=2, memory_cost=19456, parallelism=1, type=Type.ID)
 dummy_hash = hasher.hash(secrets.token_hex(20))
+Username = Annotated[str, Field(pattern=r"^[a-zA-Z0-9_]{6,24}$")]
 
 class Credentials(BaseModel):
-    username: str = Field(pattern=r"^[a-zA-Z0-9_]{6,24}$")
+    username: Username
     password: str = Field(min_length=8, max_length=64)
 
 class Registration(Credentials):

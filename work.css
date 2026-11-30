@@ -504,6 +504,22 @@ body[data-page="admin"] .work-main { padding-top: 24px; }
 .admin-confirm-buttons { justify-content: flex-end; margin-top: 12px; }
 .admin-confirm .admin-danger { background: #a73c34; border-color: #a73c34; }
 .admin-confirm .admin-danger:hover { background: #88312c; }
+.admin-edit-form { display: grid; gap: 15px; }
+.admin-edit-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 13px 14px; }
+.admin-edit-form :is(input, select, textarea) { min-width: 0; }
+.admin-edit-form textarea { min-height: 78px; }
+.admin-edit-form textarea[name="body"] { min-height: 260px; }
+.admin-edit-note { margin: 0; color: #486580; line-height: 1.65; font-size: .875rem; }
+.admin-profile-fields { display: grid; gap: 14px; margin: 0; padding: 13px; border: 1px solid var(--line); border-radius: 8px; min-width: 0; }
+.admin-profile-fields[hidden] { display: none; }
+.admin-profile-fields legend { padding: 0 5px; font-size: .875rem; font-weight: 650; }
+.admin-edit-roles-title { margin: 5px 0 -6px; font-size: 1rem; }
+.admin-role-editor { margin-bottom: 10px; padding: 0 12px; border: 1px solid var(--line); border-radius: 8px; }
+.admin-role-editor[open] { padding-bottom: 12px; }
+.admin-role-editor > summary { display: list-item; align-content: center; padding: 8px 0; }
+.admin-role-editor .field { margin-bottom: 11px; }
+.admin-edit-checks { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 11px; }
+.admin-edit-form .check-option { width: fit-content; min-height: 44px; }
 
 @media (max-width: 660px) {
   .admin-heading { align-items: flex-start; gap: 6px; flex-direction: column; margin-bottom: 16px; }
@@ -520,4 +536,7 @@ body[data-page="admin"] .work-main { padding-top: 24px; }
   .admin-mobile-label { display: inline-block; margin-inline-end: 6px; color: #486580; font-size: .78rem; }
   .admin-pager { padding-inline: 14px; }
   .admin-drawer-heading, .admin-drawer-body, .admin-drawer-actions { padding-inline: 16px; }
+}
+@media (max-width: 460px) {
+  .admin-edit-grid { grid-template-columns: minmax(0, 1fr); }
 }

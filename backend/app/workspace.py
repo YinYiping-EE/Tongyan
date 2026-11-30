@@ -28,8 +28,7 @@ def get_profile(user=Depends(identity), db: Session = Depends(db_session)):
     return dict(profile) if profile else None
 
 
-@router.put("/profile")
-def save_profile(data: Profile, user=Depends(identity), db: Session = Depends(db_session)):
+def write_profile(db, user_id, data):
     fields = data.model_dump()
     fields["contact"] = data.contact or None
     profile = row(db, """INSERT INTO profiles(user_id, display_name, skills, interest, weekly_hours, experience,
@@ -43,9 +42,16 @@ def save_profile(data: Profile, user=Depends(identity), db: Session = Depends(db
             share_contact=coalesce(:share_contact,profiles.share_contact)
                 AND (CASE WHEN :contact_supplied THEN excluded.contact ELSE profiles.contact END) IS NOT NULL,
             updated_at=clock_timestamp()
-        RETURNING *""", u=user["id"], contact_supplied="contact" in data.model_fields_set, **fields)
-    db.commit()
+        RETURNING *""", u=user_id, contact_supplied="contact" in data.model_fields_set, **fields)
     return dict(profile)
+
+
+@router.put("/profile")
+def save_profile(data: Profile, user=Depends(identity), db: Session = Depends(db_session)):
+    row(db, "SELECT id FROM users WHERE id=:id FOR NO KEY UPDATE", id=user["id"])
+    profile = write_profile(db, user["id"], data)
+    db.commit()
+    return profile
 
 
 @router.get("/action-items")

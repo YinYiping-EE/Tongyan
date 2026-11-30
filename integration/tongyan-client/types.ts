@@ -438,6 +438,27 @@ export interface AdminUser {
   display_name: string | null
   suspended_at: string | null
   state: AdminUserState
+  ai_daily_limit: number | null
+  ai_used: number
+  ai_limit: number
+}
+export interface AdminUserDetail extends AdminUser {
+  profile: Profile | null
+  ai_default: number
+  usage_date: string
+}
+export interface AdminAccountEdit {
+  username: string
+  expected_username: string
+  profile?: ProfileInput
+  profile_updated_at: string | null
+}
+export interface AdminQuotaEdit {
+  daily_limit: number | null
+  expected_limit: number | null
+  used?: number
+  expected_used?: number
+  usage_date?: string
 }
 export interface AdminProject {
   id: number
@@ -458,6 +479,16 @@ export interface AdminProjectDetail extends AdminProject {
   starts_at: string
   ends_at: string
   roles: Role[]
+  club_id: number | null
+  status: ProjectStatus
+  recruitment_revision: number
+  draft_token: string | null
+}
+export interface AdminProjectEdit extends Omit<RecruitmentRevisionInput, 'summary'> {
+  summary: string | null
+  status: ProjectStatus
+  expected_status: ProjectStatus
+  draft_token: string | null
 }
 export interface AdminArticle {
   id: number
@@ -474,6 +505,14 @@ export interface AdminArticle {
 }
 export interface AdminArticleDetail extends AdminArticle {
   versions: (Omit<ArticleVersion, 'article_id' | 'reviewer_id' | 'created_at'> & { source_url: string | null })[]
+}
+export interface AdminArticleEdit {
+  content: ArticleInput
+  version_id: number
+  latest_version_id: number
+  published_version_id: number | null
+  version_updated_at: string
+  decision: 'draft' | 'publish'
 }
 
 export type FeedbackTarget = 'project' | 'article' | 'resource'

@@ -205,11 +205,15 @@ def edit_version(version_id: int, data: ArticleInput, user=Depends(identity), db
     _,version = version_for_author_update(db,version_id,user["id"])
     if version.status != "draft":
         raise RecruitmentError(409,"ARTICLE_VERSION_STATE","仅草稿可编辑，退回后请创建修订版本")
-    updated = row(db, """UPDATE article_versions SET title=:title,direction=:direction,stage=:stage,
-        body=:body,source=:source,source_url=:source_url,"authorization"=:authorization,
-        updated_at=clock_timestamp() WHERE id=:v RETURNING *""",v=version_id,**data.model_dump(mode="json"))
+    updated = write_article_version(db, version_id, data)
     db.commit()
     return dict(updated)
+
+
+def write_article_version(db, version_id, data):
+    return row(db, """UPDATE article_versions SET title=:title,direction=:direction,stage=:stage,
+        body=:body,source=:source,source_url=:source_url,"authorization"=:authorization,
+        updated_at=clock_timestamp() WHERE id=:v RETURNING *""",v=version_id,**data.model_dump(mode="json"))
 
 
 @router.post("/article-versions/{version_id}/submit")
@@ -253,14 +257,19 @@ def review(version_id: int, data: ReviewInput, user=Depends(admin_identity),
     publish = data.decision == "publish"
     status = "published" if publish else "returned"
     if publish:
-        if article.published_version_id is not None:
-            db.execute(text("UPDATE article_versions SET status='superseded' WHERE id=:v"),
-                       {"v":article.published_version_id})
-        db.execute(text("UPDATE articles SET published_version_id=:v,hidden_at=NULL WHERE id=:a"),
-                   dict(v=version_id,a=article.id))
+        set_public_version(db, article, version_id, restore_visibility=True)
     saved = row(db, """UPDATE article_versions SET status=:s, review_note=:n,reviewer_id=:u,
                   updated_at=clock_timestamp() WHERE id=:v RETURNING *""",
                 s=status,n=data.note,u=user["id"],v=version_id)
     log_moderation(db,user["id"],"article_version",version_id,"reviewed",status)
     db.commit()
     return dict(saved)
+
+
+def set_public_version(db, article, version_id, *, restore_visibility=False):
+    if article.published_version_id is not None:
+        db.execute(text("UPDATE article_versions SET status='superseded' WHERE id=:v"),
+                   {"v":article.published_version_id})
+    db.execute(text("""UPDATE articles SET published_version_id=:v,
+        hidden_at=CASE WHEN :restore THEN NULL ELSE hidden_at END WHERE id=:a"""),
+               dict(v=version_id,a=article.id,restore=restore_visibility))

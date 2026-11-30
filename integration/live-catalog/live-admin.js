@@ -2,6 +2,7 @@ import {
   api, beijingDate, directions, escape, isUnauthorized, linkTo, pageLink, projectStatus,
   requestError, setupPage, showMessage, signInLink, t,
 } from './live-ui.js'
+import { editors, roleEditor } from './admin-editors.js'
 
 const root = document.querySelector('#work-root')
 const params = new URLSearchParams(location.search)
@@ -14,17 +15,21 @@ const labels = {
 const lists = {
   users: {
     label: ['用户', 'Users'], search: ['用户名、显示名称或 ID', 'Username, display name or ID'],
-    states: ['active', 'suspended', 'admin'], detail: async (item) => item,
+    states: ['active', 'suspended', 'admin'], detail: (item) => api.admin.user(item.id),
     columns: [
       { label: ['账号', 'Account'], value: (item) => recordName(item.username, item.id, item.display_name) },
       { label: ['身份', 'Role'], value: (item) => item.is_admin ? t(...labels.admin) : t('成员', 'Member') },
       { label: ['账号状态', 'Status'], value: (item) => badge(item.suspended_at ? 'suspended' : 'active') },
+      { label: ['AI 今日已用 / 上限', 'AI used / limit'], value: (item) => `${item.ai_used} / ${item.ai_limit}` },
     ],
   },
   projects: {
     label: ['项目', 'Projects'], search: ['项目标题、发起人或 ID', 'Project title, owner or ID'],
     states: ['published', 'draft', 'paused', 'ended', 'closed', 'full', 'hidden'],
-    detail: (item) => api.admin.project(item.id),
+    detail: async (item) => {
+      const [project, clubs] = await Promise.all([api.admin.project(item.id), api.admin.clubs()])
+      return { ...project, clubs: clubs.items }
+    },
     columns: [
       { label: ['项目名称', 'Project'], value: (item) => recordName(item.title, item.id, direction(item)) },
       { label: ['发起人', 'Owner'], value: (item) => escape(item.owner_name) },
@@ -250,7 +255,26 @@ function userDetail(item) {
     [t('显示名称', 'Display name'), escape(item.display_name || t('未填写', 'Not set'))],
     [t('账号状态', 'Account status'), badge(item.suspended_at ? 'suspended' : 'active')],
     [t('身份', 'Role'), item.is_admin ? t(...labels.admin) : t('成员', 'Member')],
-  ]) + (item.is_admin ? `<p class="work-note">${t('管理员账号由服务器维护。', 'Administrator accounts are managed on the server.')}</p>` : '')
+    [t('AI 今日已用', 'AI used today'), escape(item.ai_used)],
+    [t('AI 每日上限', 'Daily AI limit'), escape(item.ai_daily_limit === null
+      ? t(`${item.ai_limit} 次（系统默认）`, `${item.ai_limit} (system default)`) : item.ai_limit)],
+  ])
+}
+
+function editorButtons(entry) {
+  const keys = { users: ['account', 'quota'], projects: ['project'], articles: entry.version ? ['article'] : [] }[view]
+  return keys.map((key, index) => `<button type="button" data-editor="${key}"
+    class="${index === 0 ? 'primary-button' : 'secondary-button'}">${t(...editors[key].label)}</button>`).join('')
+}
+
+function editorFooter(key, item, version) {
+  const publish = key === 'article' && (!item.pending_version_id || item.pending_version_id === version.id)
+  return `<div class="work-feedback" role="status" data-action-notice></div>
+    <button type="button" class="secondary-button" data-cancel-editor>${t('取消', 'Cancel')}</button>
+    <button type="submit" form="admin-edit-form" value="draft" class="${publish ? 'secondary-button' : 'primary-button'}">
+      ${key === 'article' ? t('保存为草稿', 'Save as draft') : t('保存修改', 'Save changes')}</button>
+    ${publish ? `<button type="submit" form="admin-edit-form" value="publish" class="primary-button">
+      ${t('发布修订', 'Publish revision')}</button>` : ''}`
 }
 
 function actions(item) {
@@ -307,6 +331,8 @@ function drawDetail(focusSelector) {
   const entry = state.detail
   if (!entry || !dialog) return
   const item = entry.item
+  const editor = entry.editor && editors[entry.editor]
+  const version = item?.versions?.find((candidate) => candidate.id === entry.version)
   const details = item ? { users: userDetail, projects: projectDetail, articles: articleDetail }[view](item)
     : `<p role="${entry.error ? 'alert' : 'status'}" class="admin-empty">${escape(entry.error ??
       t('正在加载详情…', 'Loading record…'))}</p>`
@@ -317,12 +343,16 @@ function drawDetail(focusSelector) {
       ? pageLink('library.html', t('查看公开页', 'Open public page'), { id: item.id }, 'text-button') : '') : ''
   dialog.innerHTML = `<header class="admin-drawer-heading">
     <div><span class="admin-record-meta">${t(...list.label)} · #${entry.row.id}</span>
-      <h2 id="admin-detail-title">${escape(title(item ?? entry.row))}</h2></div>
+      <h2 id="admin-detail-title">${editor ? t(...editor.label) : escape(title(item ?? entry.row))}</h2>
+      ${editor ? `<p class="admin-record-meta">${escape(version?.title ?? title(item))}
+        ${version ? ' · v' + version.revision : ''}</p>` : ''}</div>
     <button class="text-button" type="button" data-close autofocus>${t('关闭', 'Close')}</button>
-  </header><div class="admin-drawer-body">${details}</div>
-  ${available.length || publicLink ? `<footer class="admin-drawer-actions">
-    <div class="work-feedback" role="status" data-action-notice></div>${actionForm(available)}
-    ${!entry.action ? publicLink : ''}</footer>` : ''}`
+  </header><div class="admin-drawer-body">
+    ${editor ? `<form class="admin-edit-form" method="post" id="admin-edit-form">${editor.body(item, version)}</form>` : details}
+  </div>
+  ${item ? `<footer class="admin-drawer-actions">
+    ${editor ? editorFooter(entry.editor, item, version) : `<div class="work-feedback" role="status" data-action-notice></div>
+      ${!entry.action ? editorButtons(entry) : ''}${actionForm(available)}${!entry.action ? publicLink : ''}`}</footer>` : ''}`
   if (!dialog.open) dialog.showModal()
   if (focusSelector) dialog.querySelector(focusSelector)?.focus()
 }
@@ -353,13 +383,24 @@ async function confirmAction(form) {
     form.elements.note.focus()
     return
   }
-  const buttons = root.querySelectorAll('.admin-drawer button, .admin-drawer select, .admin-drawer textarea')
+  await saveMutation(() => chosen.run(note), detail, notice)
+}
+
+async function saveMutation(run, detail, notice) {
+  const dialog = root.querySelector('.admin-drawer')
+  const buttons = [...dialog.querySelectorAll('button')].filter((button) => !button.disabled)
+  const body = dialog.querySelector('.admin-drawer-body')
   state.saving = true
-  buttons.forEach((button) => { button.disabled = true })
   showMessage(notice, t('正在保存…', 'Saving…'))
   try {
-    await chosen.run(note)
-    root.querySelector('.admin-drawer').close()
+    const pending = run()
+    buttons.forEach((button) => { button.disabled = true })
+    body.inert = true
+    await pending
+    if (detail.editor === 'account' && detail.item.username === api.auth.account()?.username) {
+      await api.auth.restoreSession().catch(() => {})
+    }
+    dialog.close()
     await loadList()
     if (state.access === 'allowed') {
       showMessage(root.querySelector('[data-notice]'), t('操作已保存。', 'Change saved.'))
@@ -371,6 +412,7 @@ async function confirmAction(form) {
       t('操作失败，请重试或重新打开该记录核对状态。', 'Could not save. Retry or reopen the record to check its status.')), true)
   } finally {
     state.saving = false
+    body.inert = false
     buttons.forEach((button) => { button.disabled = false })
   }
 }
@@ -378,7 +420,7 @@ async function confirmAction(form) {
 root.addEventListener('click', (event) => {
   const button = event.target.closest('button')
   if (!button || state.saving) return
-  const { open, action, cancel, close, retry } = button.dataset
+  const { open, action, cancel, close, retry, editor, cancelEditor, addRole, removeRole } = button.dataset
   if (open) {
     const row = state.result?.items.find((item) => item.id === Number(open))
     if (row) void openDetail(row)
@@ -387,6 +429,20 @@ root.addEventListener('click', (event) => {
   } else if (retry !== undefined) {
     if (state.access === 'allowed') void loadList()
     else void start()
+  } else if (editor || cancelEditor !== undefined) {
+    const previous = state.detail.editor
+    state.detail.editor = editor ?? null
+    drawDetail(editor ? '#admin-edit-form :is(input,textarea,select)' : `[data-editor="${previous}"]`)
+  } else if (addRole !== undefined || removeRole !== undefined) {
+    const list = root.querySelector('[data-role-list]')
+    if (addRole !== undefined && list.children.length < 50) {
+      list.insertAdjacentHTML('beforeend', roleEditor())
+      list.lastElementChild.querySelector('[name="role_name"]').focus()
+    } else if (removeRole !== undefined) {
+      button.closest('[data-role]').remove()
+      root.querySelector('[data-add-role]').focus()
+    }
+    root.querySelector('[data-add-role]').disabled = list.children.length >= 50
   } else if (action || cancel !== undefined) {
     const previous = state.detail.action
     state.detail.action = action ?? null
@@ -395,6 +451,10 @@ root.addEventListener('click', (event) => {
 })
 
 root.addEventListener('change', (event) => {
+  if (event.target.matches('[data-profile-toggle]')) {
+    const fields = root.querySelector('[data-profile-fields]')
+    fields.hidden = fields.disabled = !event.target.checked
+  }
   if (!event.target.matches('[data-version]')) return
   state.detail.version = Number(event.target.value)
   state.detail.action = null
@@ -402,10 +462,24 @@ root.addEventListener('change', (event) => {
 })
 
 root.addEventListener('submit', (event) => {
+  if (event.target.matches('#admin-edit-form')) {
+    event.preventDefault()
+    const detail = state.detail
+    if (state.saving || !detail?.editor) return
+    const version = detail.item.versions?.find((candidate) => candidate.id === detail.version)
+    const run = () => editors[detail.editor].save(detail.item, event.target, version, event.submitter?.value ?? 'draft')
+    void saveMutation(run, detail, root.querySelector('[data-action-notice]'))
+    return
+  }
   if (!event.target.matches('[data-confirm]')) return
   event.preventDefault()
   void confirmAction(event.target)
 })
+
+root.addEventListener('invalid', (event) => {
+  const role = event.target.closest('[data-role]')
+  if (role) role.open = true
+}, true)
 
 root.addEventListener('cancel', (event) => {
   if (state.saving) event.preventDefault()

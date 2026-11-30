@@ -324,14 +324,23 @@ export function createTongyanClient(options: ClientOptions = {}) {
     admin: {
       users: (filters: T.AdminListFilter<T.AdminUserState> = {}) =>
         send<T.Page<T.AdminUser>>('GET',withQuery('/admin/users',filters)),
+      user: (id: RecordId) => send<T.AdminUserDetail>('GET',`/admin/users/${id}`),
+      editUser: (id: RecordId, data: T.AdminAccountEdit) =>
+        send<void>('PUT',`/admin/users/${id}`,data),
+      editQuota: (id: RecordId, data: T.AdminQuotaEdit) =>
+        send<void>('PUT',`/admin/users/${id}/ai-quota`,data),
       accountStatus: (id: RecordId, suspended: boolean) =>
         send<void>('PUT',`/admin/users/${id}/status`,{suspended}),
       projects: (filters: T.AdminListFilter<T.AdminProjectState> = {}) =>
         send<T.Page<T.AdminProject>>('GET',withQuery('/admin/projects',filters)),
       project: (id: RecordId) => send<T.AdminProjectDetail>('GET',`/admin/projects/${id}`),
+      editProject: (id: RecordId, data: T.AdminProjectEdit) =>
+        send<void>('PUT',`/admin/projects/${id}`,data),
       articles: (filters: T.AdminListFilter<T.AdminArticleState> = {}) =>
         send<T.Page<T.AdminArticle>>('GET',withQuery('/admin/articles',filters)),
       article: (id: RecordId) => send<T.AdminArticleDetail>('GET',`/admin/articles/${id}`),
+      editArticle: (id: RecordId, data: T.AdminArticleEdit) =>
+        send<void>('PUT',`/admin/articles/${id}`,data),
       clubs: () => send<T.ItemList<T.AdminClub>>('GET','/admin/clubs'),
       createClub: (club:T.ClubInput) => send<T.Club>('POST','/admin/clubs',club),
       clubStatus: (id:RecordId,active:boolean) =>
