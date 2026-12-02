@@ -66,8 +66,14 @@ class ArticleQuestion(ExperienceQuestion):
     lang: Literal["zh", "en"] = "zh"
 
 
+class PreviousTurn(ExperienceQuestion):
+    question: str = Field(default="", max_length=500)
+    answer: str = Field(min_length=1, max_length=600)
+
+
 class AnswerQuestion(ArticleQuestion):
     compose: bool = False
+    previous_turn: PreviousTurn | None = None
 
 
 class KnowledgeQuestion(ArticleQuestion):
@@ -190,7 +196,8 @@ def answer(data: AnswerQuestion, request: Request, user=Depends(identity), db: S
            run: ModelRun = Depends(answer_model_run)):
     streaming = "text/event-stream" in request.headers.get("accept", "")
     key = model_key()
-    result = resolve_question(KnowledgeQuestion(**data.model_dump(exclude={"compose"})), db, for_model=True) if key else None
+    lookup = KnowledgeQuestion(**data.model_dump(exclude={"compose", "previous_turn"}))
+    result = resolve_question(lookup, db, for_model=True) if key else None
     articles = result is not None and result["kind"] == "articles"
     sources = result["items"] if articles else []
     indexed = articles and indexed_content_available(db, data.context_article_id)
@@ -201,6 +208,14 @@ def answer(data: AnswerQuestion, request: Request, user=Depends(identity), db: S
                     "Mention when each step applies." if data.lang == "en"
                     else "根据给出的经验文章，新手可以先做哪两件具体的事？请说明每条建议适合什么场景。")
     query = question if indexed else ""
+    if data.compose and data.previous_turn and question and data.question:
+        previous = data.previous_turn
+        topic = redact(normalize("NFKC", previous.question))
+        answer = redact(normalize("NFKC", previous.answer))
+        if indexed:
+            query = "\n".join(part for part in (question, topic or answer[:160]) if part)
+        question = json.dumps({"current_question": question, "previous_question": topic,
+                               "previous_answer": answer}, ensure_ascii=False)
     fallback = ""
     if key and data.compose and data.allow_general and (articles or data.context_article_id is not None):
         if question and data.question:

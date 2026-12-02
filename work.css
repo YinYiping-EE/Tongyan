@@ -65,6 +65,40 @@ body[data-page] .page-footer,body[data-page] .page-footer>span:first-child{color
   overflow-wrap: anywhere;
 }
 .experience-panel .experience-general-answer { margin-bottom: 15px; white-space: pre-line; }
+.experience-panel .experience-source-note {
+  color: #50677a;
+  font-size: 13px;
+  margin: 0 0 14px;
+}
+.experience-progress { color: #365773; }
+.experience-previous { margin-bottom: 14px; }
+.experience-previous p { white-space: pre-line; overflow-wrap: anywhere; }
+.experience-previous strong { overflow-wrap: anywhere; }
+.experience-followup {
+  border-top: 1px solid var(--line);
+  margin-top: 8px;
+  padding-top: 16px;
+}
+.experience-followup label { display: block; font-weight: 650; margin-bottom: 7px; }
+.experience-followup-controls { display: flex; align-items: flex-end; gap: 10px; }
+.experience-followup textarea {
+  flex: 1;
+  min-width: 0;
+  resize: vertical;
+  border: 1px solid #b9cad8;
+  border-radius: 10px;
+  padding: 10px 12px;
+  color: var(--ink);
+  background: white;
+  line-height: 1.6;
+}
+.experience-followup textarea::placeholder { color: #52687c; }
+.experience-followup button { min-height: 44px; flex-shrink: 0; }
+@media (max-width: 520px) {
+  .experience-followup-controls { flex-direction: column; align-items: stretch; }
+  .experience-followup textarea { width: 100%; font-size: 16px; }
+  .experience-followup button { align-self: flex-end; }
+}
 .experience-citation {
   display: inline-flex;
   align-items: center;

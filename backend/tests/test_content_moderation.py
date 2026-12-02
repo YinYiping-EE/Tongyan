@@ -337,6 +337,13 @@ def test_answer_without_library_evidence_is_labeled_and_keeps_one_quota_charge(m
               for frame in response.text.strip().split("\n\n")]
     assert frames == [("progress", {"stage": "answering"}), ("general", {"text": answer}), ("done", {})]
     assert len(prompts) == 1 and request(reader, "GET", "/auth/ai-quota")["used"] == 1
+    followup = {"question": "我该先问谁", "compose": True, "allow_general": True,
+                "previous_turn": {"question": query["question"], "answer": answer}}
+    reply_to_turn = request(account(), "POST", "/knowledge/answer", json=followup)
+    assert reply_to_turn == {"items": [], "general_answer": answer}
+    context = json.loads(prompts[-1])
+    assert context["current_question"] == followup["question"] and context["previous_answer"] == answer
+    assert "报名截止" in context["previous_question"]
 
 
 def test_knowledge_answer_stream_sends_only_verified_excerpts(monkeypatch):

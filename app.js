@@ -105,12 +105,13 @@
       button.setAttribute('aria-pressed', String(selected));
     });
     $('#ask-label').textContent = mode === 'projects' ? '开始探索' : '提问同研';
-    $('#composer-label-text').textContent = mode === 'projects' ? '描述你的基础与时间'
-      : liveHome ? '输入项目名称或经验问题' : '输入项目名称与问题';
+    $('#composer-label-text').textContent = mode === 'projects'
+      ? (liveHome ? '你想做什么项目？' : '描述你的基础与时间')
+      : liveHome ? '你想问同研什么？' : '输入项目名称与问题';
     if (liveHome) {
       $('#ai-form').dataset.assistantMode = mode;
       $('#ai-note').lastChild.textContent = mode === 'projects'
-        ? '按方向、可投入时间和新手条件筛选项目库' : '查询项目招募和经验出处';
+        ? '可以说说兴趣或技能，每周投入时间选填。' : '可直接提问。登录后获取 AI 解答，回答下方可以继续追问。';
       if (mode === 'projects') $('#ai-response').hidden = true;
     }
     renderPrompts();
