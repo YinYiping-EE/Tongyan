@@ -17,12 +17,7 @@ const weekdays = '(?:工作日|周一(?:至|到)周五)'
 const dayPrefix = new RegExp(`(?:(${weekend}|${weekdays})\\s*[,，]?\\s*)?(${perDay})${periodEnd}`)
 const weekdayScope = new RegExp(weekdays)
 const dailySuffix = /^\s*(?:\/\s*[天日]|(?:per day|a day|daily)\b)/i
-const scheduleHint = new RegExp(`${week}|${weekend}|${weekdays}|每天|每日|每晚|每月|/\\s*[周日天月]|\\b(?:${weeklyEnglish}|daily|monthly|per day|a day|per month|a month)\\b|/\\s*(?:week|wk)\\b`, 'i')
 const hardLimit = /只有|只能|最多|不超过|不多于|至多|上限|\b(?:only|at most|up to)\b/i
-
-export function mentionsSchedule(description) {
-  return scheduleHint.test(description)
-}
 
 function numeric(word) {
   if (word === '半' || word === 'half') return 0.5

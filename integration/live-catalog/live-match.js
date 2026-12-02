@@ -17,8 +17,6 @@ let semanticResult
 let semanticController
 let showSemantic = false
 let semanticUnavailable = false
-let homeDescription
-let homeIntent
 let criteria = fromHome ? {
   skills: skillTags((promptInput.get('skills') ?? '').slice(0, 1000)).slice(0, 50).join(', '),
   directions: (promptInput.get('directions') ?? '').split(',').filter((item) => Object.hasOwn(directions, item)),
@@ -26,7 +24,7 @@ let criteria = fromHome ? {
   limitHours: promptInput.get('limit_hours') === '1',
   beginners: promptInput.get('beginners') === '1',
 } : { skills: '', directions: [], hours: '', beginners: false }
-criteria.interests = ''
+criteria.description = ''
 
 function takeDescription() {
   try {
@@ -55,9 +53,9 @@ function criteriaForm() {
           <label class="field">${t('每周可投入时间（选填，小时）', 'Available hours per week (optional)')}
             <input type="number" name="hours" min="0.5" max="40" step="any" value="${escape(criteria.hours)}">
           </label>
-          ${api.auth.account() ? `<label class="field wide">${t('想做的工作（可选）', 'Work interests (optional)')}
-            <textarea name="interests" rows="2" maxlength="403">${escape(criteria.interests)}</textarea>
-            <small>${t('每行填写一项，用于 AI 语义排序。', 'One interest per line, used for AI ranking.')}</small>
+          ${api.auth.account() || fromHome ? `<label class="field wide">${t('想做的工作（可选）', 'Work interests (optional)')}
+            <textarea name="description" rows="2" maxlength="500">${escape(criteria.description)}</textarea>
+            <small>${t('用自己的话描述任务，登录后可用于 AI 语义排序。', 'Describe the work in your own words. Sign in to use it for AI ranking.')}</small>
           </label>` : ''}
         </div>
         <label class="check-option"><input type="checkbox" name="limit_hours" ${criteria.limitHours ? 'checked' : ''}>
@@ -130,7 +128,18 @@ function signedPoints(value) {
 }
 
 function semanticControls() {
-  if (!result.model_available && !semanticResult && !submittedCriteria?.interests?.length) return ''
+  if (!api.auth.account()) {
+    if (!submittedCriteria?.description) return ''
+    const { skills, directions: areas, weekly_hours: hours, limit_hours: limit, beginners } = submittedCriteria
+    const input = new URLSearchParams({ skills: skills.join(','), directions: areas.join(',') })
+    if (hours != null) input.set('hours', hours)
+    if (hours === promptHours && promptMaxHours > hours) input.set('hours_max', promptMaxHours)
+    if (limit) input.set('limit_hours', '1')
+    if (beginners) input.set('beginners', '1')
+    return pageLink('workspace.html', t('登录后按描述匹配', 'Sign in to match by description'),
+      { return: location.pathname + location.search + '#' + input }, 'text-button match-sign-in')
+  }
+  if (!result.model_available && !semanticResult && !submittedCriteria?.description) return ''
   if (semanticResult) {
     const label = showSemantic ? t('查看规则排序', 'View rule-based ranking') : t('查看 AI 语义排序', 'View AI ranking')
     return `<button type="button" class="text-button" data-semantic-toggle>${label}</button>`
@@ -223,12 +232,12 @@ function store() {
   criteria = {
     skills: values.get('skills'), directions: values.getAll('directions'), hours: values.get('hours'),
     limitHours: values.has('limit_hours'),
-    beginners: values.has('beginners'), interests: values.get('interests') ?? '',
+    beginners: values.has('beginners'), description: values.get('description') ?? '',
   }
 }
 
 async function load() {
-  homeDescription = fromHome ? takeDescription() : null
+  if (fromHome) criteria.description = takeDescription() ?? ''
   try {
     const account = await api.auth.restoreSession()
     if (fromHome) {
@@ -238,7 +247,7 @@ async function load() {
       profile = await api.profile.get()
       criteria = {
         skills: profile?.skills.join(', ') ?? '', directions: profile?.interest ? [profile.interest] : [],
-        hours: profile?.weekly_hours ?? '', beginners: false, interests: '',
+        hours: profile?.weekly_hours ?? '', beginners: false, description: '',
       }
       state = 'ready'
     }
@@ -255,11 +264,9 @@ async function match() {
   if (busy || state !== 'ready') return
   store()
   const skills = skillTags(criteria.skills, profile?.skills)
-  const interests = criteria.interests.split(/\r?\n/).map((line) => line.trim()).filter(Boolean)
-  const skillsInvalid = skills.length > 50 || skills.some((skill) => skill.length > 100)
-  if (skillsInvalid || interests.length > 4 || interests.some((interest) => interest.length > 100)) {
-    const message = skillsInvalid ? t('最多填写 50 项技能，每项不超过 100 字。', 'Enter up to 50 skills, with up to 100 characters each.')
-      : t('最多填写 4 项想做的工作，每项独占一行且不超过 100 字。', 'Enter up to four work interests, one per line and up to 100 characters each.')
+  const description = criteria.description.trim()
+  if (skills.length > 50 || skills.some((skill) => skill.length > 100)) {
+    const message = t('最多填写 50 项技能，每项不超过 100 字。', 'Enter up to 50 skills, with up to 100 characters each.')
     notice = { text: message, error: true }
     showMessage(root.querySelector('[data-feedback]'), message, true)
     root.querySelector('[data-feedback]').focus()
@@ -276,7 +283,7 @@ async function match() {
   try {
     const recommend = api.auth.account() ? api.matching.recommend : api.matching.preview
     result = await recommend(query)
-    submittedCriteria = { ...query, ...(interests.length ? { interests } : {}) }
+    submittedCriteria = { ...query, ...(description ? { description } : {}) }
     notice = null
   } catch (error) {
     if (isUnauthorized(error) && !fromHome) state = 'anonymous'
@@ -287,20 +294,8 @@ async function match() {
     const focus = root.querySelector(result ? '#match-result-title, .work-empty h2' : '[data-feedback]')
     if (focus) { focus.tabIndex = -1; focus.focus() }
   }
-  if (interests.length && result?.items.length && api.auth.account()) compareSemantically()
-  else if (homeDescription && result?.items.length && api.auth.account()) {
-    const original = submittedCriteria
-    try {
-      homeIntent ??= api.matching.interpret(homeDescription, AbortSignal.timeout(10000))
-      const proposed = await homeIntent
-      if (submittedCriteria === original && !semanticController && !semanticResult
-          && (result.model_available || proposed.interests.length)) {
-        submittedCriteria = { ...original, interests: proposed.interests }
-        compareSemantically()
-      }
-    } catch {
-      homeIntent = undefined
-    }
+  if (result?.items.length && api.auth.account() && (description || (fromHome && result.model_available))) {
+    compareSemantically()
   }
 }
 
@@ -341,6 +336,9 @@ root.addEventListener('input', (event) => {
   root.querySelector('#match-results')?.replaceChildren()
 })
 root.addEventListener('click', (event) => {
+  if (event.target.closest('.match-sign-in') && submittedCriteria?.description) {
+    try { sessionStorage.setItem('tongyan-match-description', submittedCriteria.description) } catch { /* sign-in still works */ }
+  }
   if (event.target.closest('[data-use-upper-hours]')) {
     root.querySelector('[name="hours"]').value = String(promptMaxHours)
     match()

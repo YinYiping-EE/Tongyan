@@ -1,5 +1,6 @@
 """Convert verified criteria and public recruitment terms into embedding inputs."""
 from collections.abc import Sequence
+from unicodedata import normalize
 
 from .embeddings import BATCH_SIZE, embed_texts
 from .model_gateway import REDACTION, redact
@@ -10,11 +11,13 @@ SEMANTIC_VERSION = "embedding-35-rules-65-v1"
 INDEX_VERSION = "pgvector-35-rules-65-v1"
 
 
-def match_query(skills: list[str], directions: list[str], interests: Sequence[str] = ()) -> str:
+def match_query(skills: list[str], directions: list[str], interests: Sequence[str] = (), description: str = "") -> str:
     def safe_tags(tags):
         return ", ".join(tag for tag in tags if REDACTION not in redact(tag))[:300]
 
-    fields = [("技能 / Skills", safe_tags(skills)), ("方向 / Interests", safe_tags(directions)),
+    topic = redact(normalize("NFKC", description)).replace(REDACTION, " ").strip()
+    fields = [("想参与的工作 / Desired work", topic),
+              ("技能 / Skills", safe_tags(skills)), ("方向 / Interests", safe_tags(directions)),
               ("想做的工作 / Work interests", safe_tags(interests))]
     return "\n".join(f"{label}: {value}" for label, value in fields if value)
 

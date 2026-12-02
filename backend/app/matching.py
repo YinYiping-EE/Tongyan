@@ -43,6 +43,7 @@ class MatchPreviewInput(MatchInput):
 
 class SemanticMatchInput(MatchInput):
     interests: list[Short] = Field(default_factory=list, max_length=4)
+    description: str = Field(default="", max_length=500)
 
 
 def match_criteria(db: Session, data: MatchInput, user_id: int):
@@ -73,7 +74,7 @@ def recommend(data: MatchInput, user=Depends(identity), db: Session = Depends(db
 def recommend_semantic(data: SemanticMatchInput, user=Depends(identity), db: Session = Depends(db_session)):
     criteria = match_criteria(db, data, user["id"])
     key = model_key()
-    query = match_query(criteria["skills"], criteria["directions"], data.interests)
+    query = match_query(criteria["skills"], criteria["directions"], data.interests, data.description)
     if not key or not query:
         return match_result(db, rank_roles(db, **criteria), criteria["hours"])
 

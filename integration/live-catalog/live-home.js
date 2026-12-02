@@ -1,7 +1,7 @@
 import { api, beijingDate, directions, escape, i18n, isUnauthorized, linkTo, pageLink,
   projectCategories, projectStatus, queueExperienceQuestion, readId, t, takeExperienceQuestion } from './live-ui.js'
 import { guideTopics } from './guide-content.js'
-import { weeklyAvailability, mentionsSchedule } from './availability.js'
+import { weeklyAvailability } from './availability.js'
 import { mentionedSkills } from './skill-tags.js'
 
 const directionLabel = (value) => Object.hasOwn(directions, value) ? t(...directions[value]) : value
@@ -262,37 +262,23 @@ document.addEventListener('tongyan:find-projects', (event) => {
     searchExperience(event.detail, null, true)
     return
   }
-  const criteria = {}
   const skills = mentionedSkills(question)
   const availability = weeklyAvailability(question)
   const hours = availability?.low
-  if (hours !== undefined) {
-    if (hours < 0.5 || hours > 40) {
-      notify(t('每周投入时间请输入 0.5 到 40 小时。', 'Enter between 0.5 and 40 hours per week.'))
-      document.getElementById('ai-input').focus()
-      return
-    }
-    criteria.max_hours = hours
-  }
-  const focuses = Object.keys(focusTerms).filter((focus) => focusTerms[focus].test(question))
-  if (focuses.length === 1) criteria.direction = focuses[0]
-  if (/新手|零基础|\bbeginners?\b|\bno experience\b/i.test(question)
-    && !/不是新手|不限新手|不接收新手|\b(?:not a beginner|no beginners)\b/i.test(question)) criteria.beginners = '1'
-  const personal = /我(?:会|用过|做过|想|希望|对|学过)|想(?:参加|找|做)|\bI\s+(?:know|used|want|can|have|am)\b/i.test(question)
-  if (!question || skills.length || availability || mentionsSchedule(question) || personal) {
-    const input = new URLSearchParams({ skills: skills.join(','), directions: focuses.join(',') })
-    if (criteria.max_hours) input.set('hours', criteria.max_hours)
-    if (availability?.high > hours) input.set('hours_max', availability.high)
-    if (hours !== undefined && availability.limited) {
-      input.set('limit_hours', '1')
-    }
-    if (criteria.beginners) input.set('beginners', criteria.beginners)
-    try { sessionStorage.setItem('tongyan-match-description', question.slice(0, 500)) } catch { /* the form still works */ }
-    location.assign(linkTo('match.html', { from: 'home' }) + '#' + input)
+  if (hours !== undefined && (hours < 0.5 || hours > 40)) {
+    notify(t('每周投入时间请输入 0.5 到 40 小时。', 'Enter between 0.5 and 40 hours per week.'))
+    document.getElementById('ai-input').focus()
     return
   }
-  if (!Object.keys(criteria).length) criteria.q = question.slice(0, 100)
-  location.assign(linkTo('projects.html', criteria))
+  const focuses = Object.keys(focusTerms).filter((focus) => focusTerms[focus].test(question))
+  const input = new URLSearchParams({ skills: skills.join(','), directions: focuses.join(',') })
+  if (hours !== undefined) input.set('hours', hours)
+  if (availability?.high > hours) input.set('hours_max', availability.high)
+  if (availability?.limited) input.set('limit_hours', '1')
+  if (/(?:只看|只找|只推荐|只考虑|必须接收).{0,12}(?:新手|零基础)|\bbeginners?\s+only\b/i.test(question)
+    && !/不接收新手|拒绝新手|\bno beginners\b/i.test(question)) input.set('beginners', '1')
+  try { sessionStorage.setItem('tongyan-match-description', question.slice(0, 500)) } catch { /* filters still work */ }
+  location.assign(linkTo('match.html', { from: 'home' }) + '#' + input)
 })
 
 const experienceOutput = document.getElementById('ai-response')

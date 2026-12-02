@@ -312,6 +312,7 @@ def test_pgvector_recalls_roles_outside_rule_shortlist_and_rechecks_capacity(mon
     def embedding(key, user_id, texts):
         calls.append(texts)
         assert len(texts) == 1 and "修补老照片" in texts[0]
+        assert "student@example.invalid" not in texts[0]
         if len(calls) == 2:
             join(owner, teammate, target_id, role_id)
         return [vector]
@@ -327,7 +328,8 @@ def test_pgvector_recalls_roles_outside_rule_shortlist_and_rechecks_capacity(mon
     refreshed = request(student, "POST", path, json=query)
     assert role_id not in {item["role_id"] for item in refreshed["items"]}
     assert len(calls) == 2
-    flexible = request(student, "POST", path, json=dict(query, flexible=True, weekly_hours=1))
+    flexible = request(student, "POST", path, json=dict(criteria, flexible=True, weekly_hours=1,
+        description="修补老照片，比如去除划痕和补全缺损。我的邮箱是 student@example.invalid"))
     assert flexible["method"] == "recommendation-points-v1-semantic" and flexible["low_confidence"]
     assert flexible["items"] and all(item["time_points"] < 0 for item in flexible["items"])
     assert role_id not in {item["role_id"] for item in flexible["items"]}
