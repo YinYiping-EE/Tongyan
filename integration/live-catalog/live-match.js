@@ -154,10 +154,10 @@ function resultBody() {
       ...submittedCriteria.directions.map((key) => escape(t(...directions[key]))),
       ...(submittedCriteria.beginners ? [t('接收新手', 'Beginners welcome')] : []),
     ].join(' · ')}</p>
-    ${showUpper ? `<p class="work-note">${t(`你填写了每周 ${promptHours} 至 ${promptMaxHours} 小时，当前按 ${promptHours} 小时筛选。`,
+    ${showUpper ? `<p class="work-note">${t(`你填写了每周 ${promptHours} 至 ${promptMaxHours} 小时，当前按每周 ${promptHours} 小时匹配。`,
       `You entered ${promptHours}–${promptMaxHours} hours. Results use ${promptHours} hours per week.`)}</p>
-      <button type="button" class="text-button" data-use-upper-hours>${t(`查看每周 ${promptMaxHours} 小时以内的岗位`,
-        `Show roles up to ${promptMaxHours} hours per week`)}</button>` : ''}` : ''
+      <button type="button" class="text-button" data-use-upper-hours>${t(`按每周 ${promptMaxHours} 小时重新匹配`,
+        `Match using ${promptMaxHours} hours per week`)}</button>` : ''}` : ''
   if (!result.items.length) return `<section class="work-panel work-empty">
     <h2>${t('当前条件下没有可推荐的岗位', 'No matching roles under these criteria')}</h2>
     ${activeFilters}

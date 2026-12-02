@@ -1,6 +1,7 @@
 import { api, beijingDate, directions, escape, i18n, isUnauthorized, linkTo, pageLink,
   projectCategories, projectStatus, queueExperienceQuestion, readId, t, takeExperienceQuestion } from './live-ui.js'
 import { guideTopics } from './guide-content.js'
+import { weeklyAvailability, mentionsSchedule } from './availability.js'
 import { mentionedSkills } from './skill-tags.js'
 
 const directionLabel = (value) => Object.hasOwn(directions, value) ? t(...directions[value]) : value
@@ -242,44 +243,6 @@ const focusTerms = {
   hardware: /硬件|嵌入式|单片机|传感器|\b(?:hardware|embedded|stm32|esp32)\b/i,
 }
 
-const weeklyPeriod = /每周|每星期|一周|\/\s*周|\b(?:per week|a week|each week|weekly)\b|\/\s*(?:week|wk)\b/i
-const otherPeriod = /每天|每日|每月|\/\s*[天日月]|\b(?:per day|a day|daily|per month|a month|monthly)\b/i
-const timeWords = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve']
-const digits = '零一二三四五六七八九'
-const chineseNumber = '(?:[一二两三四]?十[一二三四五六七八九]?|[零一二两三四五六七八九])'
-const timeNumber = `(?:-?\\d+(?:\\.\\d+)?(?:\\s*个?半)?|${chineseNumber}(?:\\s*个?半)?|半|half|${timeWords.join('|')})`
-const hourUnit = '(?:小时|hours?\\b|hrs?\\b|h\\b)'
-const duration = new RegExp(`(?<![a-z0-9.])(${timeNumber})(?:\\s*(?:个?\\s*${hourUnit}\\s*)?(?:[-–~至到]|to)\\s*(${timeNumber}))?\\s*(?:个|an\\s+)?\\s*${hourUnit}`, 'gi')
-
-function durationValue(word) {
-  if (word !== '半' && word.endsWith('半')) return durationValue(word.replace(/\s*个?半$/, '')) + 0.5
-  if (!Number.isNaN(Number(word))) return Number(word)
-  if (word === '半' || word.toLowerCase() === 'half') return 0.5
-  const index = timeWords.indexOf(word.toLowerCase())
-  if (index !== -1) return index
-  const chinese = word.replace('两', '二')
-  if (!chinese.includes('十')) return digits.indexOf(chinese)
-  const [tens, units] = chinese.split('十')
-  return (tens ? digits.indexOf(tens) : 1) * 10 + (units ? digits.indexOf(units) : 0)
-}
-
-function weeklyAvailability(description) {
-  if (!weeklyPeriod.test(description) || otherPeriod.test(description)
-    || /不能投入|没有时间|不确定|\b(?:cannot|can't|not sure)\b/i.test(description)) return undefined
-  const times = [...description.matchAll(duration)]
-  if (times.length !== 1) return undefined
-  const [phrase, start, end] = times[0]
-  const before = description.slice(0, times[0].index)
-  const after = description.slice(times[0].index + phrase.length)
-  const weeklyBefore = /(?:每周|每星期|一周)\s*[:：]?\s*(?:(?:我|至少|最多|不超过|不多于|至多|只有|只剩|只能|大约|大概|约|可以|能够|能|可|想|投入|安排|拿出|腾出|抽出|空闲|有)\s*)*$|\b(?:weekly|each week|per week)\s*(?:availability\s*)?[:：]?\s*$/i
-  const weeklyAfter = /^\s*(?:\/\s*(?:周|week\b|wk\b)|(?:per week|a week|each week|weekly)\b)/i
-  if (!weeklyBefore.test(before) && !weeklyAfter.test(after)) return undefined
-  const low = durationValue(start)
-  if (!end) return { low }
-  const high = durationValue(end)
-  return high >= low && high <= 40 ? { low, high } : undefined
-}
-
 const recruitmentQuestions = [
   /(?:每周|一周)(?:至少|最低|需要|要|投入|工作|\s)*(?:多少|几)(?:个)?(?:小时|时间)/,
   /(?:还有|还剩|剩余)\s*(?:多少|几)(?:个|名)?(?:名额|空位)|(?:名额|空位)(?:还剩|还有|剩余)?(?:多少|几个)/,
@@ -316,11 +279,11 @@ document.addEventListener('tongyan:find-projects', (event) => {
   if (/新手|零基础|\bbeginners?\b|\bno experience\b/i.test(question)
     && !/不是新手|不限新手|不接收新手|\b(?:not a beginner|no beginners)\b/i.test(question)) criteria.beginners = '1'
   const personal = /我(?:会|用过|做过|想|希望|对|学过)|想(?:参加|找|做)|\bI\s+(?:know|used|want|can|have|am)\b/i.test(question)
-  if (!question || skills.length || weeklyPeriod.test(question) || otherPeriod.test(question) || personal) {
+  if (!question || skills.length || availability || mentionsSchedule(question) || personal) {
     const input = new URLSearchParams({ skills: skills.join(','), directions: focuses.join(',') })
     if (criteria.max_hours) input.set('hours', criteria.max_hours)
     if (availability?.high > hours) input.set('hours_max', availability.high)
-    if (hours !== undefined && (availability.high || /只有|只能|最多|不超过|不多于|至多|上限|\b(?:only|at most|up to)\b/i.test(question))) {
+    if (hours !== undefined && availability.limited) {
       input.set('limit_hours', '1')
     }
     if (criteria.beginners) input.set('beginners', criteria.beginners)
