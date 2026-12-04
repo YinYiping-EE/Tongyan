@@ -48,15 +48,21 @@ function date(value) {
   }).format(new Date(value)))
 }
 
-function roleSummary(role, status) {
-  const admission = role.accepts_beginners ? t('接收新手', 'Beginners welcome') : t('要求相关基础', 'Prior knowledge required')
-  let availability = t('当前不可申请', 'Applications closed')
+function roleAvailability(role, status) {
   if (status === 'published' || status === 'full') {
-    availability = role.is_open
+    return role.is_open
       ? t(`剩余 ${role.remaining_capacity} 个名额`, `${role.remaining_capacity} ${role.remaining_capacity === 1 ? 'place' : 'places'} left`)
       : t('岗位已关闭', 'Role closed')
   }
-  return `${role.min_hours} ${t('小时 / 周', 'hours / week')} · ${admission} · ${availability}`
+  return t('当前不可申请', 'Applications closed')
+}
+
+function roleChips(role, status) {
+  const open = (status === 'published' || status === 'full') && role.is_open && role.remaining_capacity > 0
+  return `<span class="chip">${role.min_hours} ${t('小时 / 周', 'h / week')}</span>`
+    + (role.accepts_beginners ? `<span class="chip chip-ok">${t('接收新手', 'Beginners welcome')}</span>`
+      : `<span class="chip">${t('要求相关基础', 'Prior knowledge required')}</span>`)
+    + `<span class="chip ${open ? 'chip-ok' : 'chip-off'}">${roleAvailability(role, status)}</span>`
 }
 
 const roleIsOpen = (role) => role.is_open && role.remaining_capacity > 0
@@ -75,8 +81,10 @@ function listCard(project) {
     <p class="project-category">${escape(direction(project.direction))} · ${escape(category)} · ${projectStatus(status)}</p>
     <h2>${escape(project.title)}</h2>
     <p class="project-description">${escape(project.goal)}</p>
-    <ul class="plain-list">${project.roles.map((role) => `<li><strong>${escape(role.name)}</strong>
-      <span class="work-note"> · ${roleSummary(role, status)}</span></li>`).join('')}</ul>
+    <ul class="role-list">${project.roles.map((role) => `<li><strong>${escape(role.name)}</strong>
+      <div class="chip-row">${roleChips(role, status)}</div>
+      ${role.required_skills.length ? `<div class="chip-row chip-row-skills" aria-label="${t('所需技能', 'Skills')}">${role.required_skills.slice(0, 4).map((skill) => `<span class="chip chip-skill">${escape(skill)}</span>`).join('')}${role.required_skills.length > 4 ? `<span class="chip chip-more">+${role.required_skills.length - 4}</span>` : ''}</div>` : ''}
+    </li>`).join('')}</ul>
     <p class="work-muted">${t('招募截止', 'Application deadline')} · ${date(project.deadline)}</p></div>
     <div class="form-actions catalog-project-actions"><a class="primary-button" href="${directoryLink({ project: project.id })}"
       aria-label="${t('查看项目详情', 'View project details')} · ${escape(project.title)}">${t('查看项目详情', 'View project details')}</a>
@@ -187,10 +195,10 @@ function renderDetail() {
         <h3 id="role-${role.id}">${escape(role.name)}</h3>
         ${role === focused ? `<span class="work-status">${t('所选岗位', 'Selected role')}</span>` : ''}
         ${filtered.has(role.id) ? `<span class="work-status published">${t('符合筛选条件', 'Matches your filters')}</span>` : ''}
-        <p class="work-note">${roleSummary(role, status)}</p>
+        <div class="chip-row">${roleChips(role, status)}</div>
         <p><strong>${t('所需基础', 'Prerequisites')}</strong> · ${escape(role.prerequisites)}</p>
         <p><strong>${t('岗位职责', 'Responsibilities')}</strong> · ${escape(role.responsibilities)}</p>
-        ${role.required_skills.length ? `<p><strong>${t('技能', 'Skills')}</strong> · ${escape(role.required_skills.join(' / '))}</p>` : ''}
+        ${role.required_skills.length ? `<div class="chip-row chip-row-skills" aria-label="${t('所需技能', 'Skills')}">${role.required_skills.map((skill) => `<span class="chip chip-skill">${escape(skill)}</span>`).join('')}</div>` : ''}
       </div>
       ${stillRecruiting && roleIsOpen(role) ? `<div class="form-actions catalog-project-actions">
         <a class="primary-button" href="${escape(linkTo('apply.html', { project: project.id, role: role.id,

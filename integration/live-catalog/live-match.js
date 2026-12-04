@@ -88,15 +88,22 @@ function matchCard(item, hours) {
     `Recommendation score: ${Math.round(item.ranking_score * 100)}`) : item.semantic_score === undefined
     ? `${t('规则分数', 'Rule score')} ${percent(item.score)}`
     : `${t('综合分数', 'Combined score')} ${percent(item.semantic_score)}`
-  return `<article class="work-panel">
-    <h3>${escape(item.title)}</h3>
-    <p class="work-note"><strong>${escape(item.role_name)}</strong> · ${item.accepts_beginners ? t('接收新手', 'Beginners welcome') : t('需要相关基础', 'Prior knowledge required')}</p>
-    <p>${hours == null ? '' : `${t('你的时间', 'Your availability')} ${hours} ${t('小时 / 周', 'hours / week')} · `}
-      ${t('岗位最低', 'Role minimum')} ${item.min_hours}
-      ${t('小时 / 周', 'hours / week')} · ${t(`剩余 ${places} 个名额`, `${places} ${places === 1 ? 'place' : 'places'} left`)}
-      ${hours != null && item.min_hours > hours ? `<br><strong>${t(`每周还差 ${+(item.min_hours - hours).toFixed(2)} 小时，申请前请确认能否安排。`,
-        `This role needs ${+(item.min_hours - hours).toFixed(2)} more hours per week. Check your availability before applying.`)}</strong>` : ''}</p>
-    <p>${t('招募截止（北京时间）', 'Application deadline (China time)')} · ${beijingDate(item.deadline)}</p>
+  const gap = hours != null && item.min_hours > hours ? +(item.min_hours - hours).toFixed(2) : 0
+  const matched = item.matched_skills.length
+  return `<article class="work-panel match-card">
+    <header class="match-card-head">
+      <div><h3>${escape(item.title)}</h3><p class="work-note"><strong>${escape(item.role_name)}</strong></p></div>
+      ${points ? `<span class="match-score" role="img" aria-label="${score}">${Math.round(item.ranking_score * 100)}<small>${t('分', 'pts')}</small></span>` : ''}
+    </header>
+    <div class="chip-row">
+      <span class="chip ${item.accepts_beginners ? 'chip-ok' : ''}">${item.accepts_beginners ? t('接收新手', 'Beginners welcome') : t('需要相关基础', 'Prior knowledge required')}</span>
+      <span class="chip">${t('岗位最低', 'Minimum')} ${item.min_hours} ${t('小时 / 周', 'h / week')}</span>
+      <span class="chip">${t(`剩余 ${places} 个名额`, `${places} ${places === 1 ? 'place' : 'places'} left`)}</span>
+      ${matched ? `<span class="chip chip-ok">${t(`匹配 ${matched} 项技能`, `${matched} ${matched === 1 ? 'skill' : 'skills'} matched`)}</span>` : ''}
+      ${gap ? `<span class="chip chip-warn">${t(`每周还差 ${gap} 小时`, `${gap} h/week short`)}</span>` : ''}
+    </div>
+    ${gap ? `<p class="work-note">${t('申请前请确认能否安排这部分时间。', 'Check that you can make time for this before applying.')}</p>` : ''}
+    <p class="work-muted">${hours == null ? '' : `${t('你的时间', 'Your availability')} ${hours} ${t('小时 / 周', 'hours / week')} · `}${t('招募截止（北京时间）', 'Application deadline (China time)')} · ${beijingDate(item.deadline)}</p>
     <p><strong>${t('所需基础', 'Prerequisites')}</strong> · ${escape(item.prerequisites)}</p>
     <p><strong>${t('岗位职责', 'Responsibilities')}</strong> · ${escape(item.responsibilities)}</p>
     <details>

@@ -54,17 +54,16 @@ function projectCard(project) {
       <div class="recommendation-title"><h3>${title}</h3>${favoriteButton(project)}</div>
       <p class="club-name">${icon('people')}${escape(directionLabel(project.direction))} · ${escape(topic)}</p>
       <p class="recommendation-deadline">${icon('clock')}${escape(beijingDate(project.deadline))} ${t('截止', 'deadline')}${demo ? t(' · 演示', ' · Demo') : ''}</p>
-      ${skills.size ? `<div class="project-topics" aria-label="${t('岗位技能', 'Role skills')}">
-        ${[...skills].slice(0, 3).map(([key, skill]) => {
-          const tone = Array.from(key).reduce((sum, character) => sum + character.codePointAt(0), 0) % 3
-          return `<span data-tone="${tone}">${escape(skill)}</span>`
-        }).join('')}
+      ${beginner || skills.size ? `<div class="project-topics" aria-label="${t('岗位要求', 'Role requirements')}">
+        ${beginner ? `<span class="chip chip-ok">${t('接收新手', 'Beginners welcome')}</span>` : ''}
+        ${[...skills.values()].slice(0, 3).map((skill) => `<span class="chip">${escape(skill)}</span>`).join('')}
+        ${skills.size > 3 ? `<span class="chip chip-more" title="${escape([...skills.values()].slice(3).join(' / '))}">+${skills.size - 3}</span>` : ''}
       </div>` : ''}
       <details class="recommendation-detail"><summary>${t('项目简介', 'Project summary')}</summary>
         <p>${escape(project.summary?.replace(/^【演示项目】/, '') || project.goal)}</p>
       </details>
       <div class="recommendation-footer">
-        <span>${t(`每周最低 ${minimum} 小时`, `From ${minimum} hours a week`)}${beginner ? t(' · 接收新手', ' · Beginners welcome') : ''}</span>
+        <span>${t(`每周最低 ${minimum} 小时`, `From ${minimum} hours a week`)}</span>
         <a class="text-button" href="${url}">${t('查看项目', 'View project')}${icon('arrow-up-right')}</a>
       </div>
     </div>
@@ -427,7 +426,7 @@ function modelExtracts(state) {
     if (!summaries.length) return `<p>${t('暂时无法整理出直接回答，可查看核对过的引文。',
       'An answer could not be composed. The verified excerpts are available below.')}</p>${itemList(state.modelItems)}`
     return `<h3 data-model-heading tabindex="-1">${t('同研回答', 'Tongyan answer')}</h3>
-      <ol class="experience-answer">${summaries.map((item, index) => `<li><div class="experience-answer-row">
+      <ol class="experience-answer${summaries.length === 1 ? ' experience-answer-single' : ''}">${summaries.map((item, index) => `<li><div class="experience-answer-row">
         <p>${escape(item.summary)}</p>
         <a class="experience-citation" href="${escape(experienceSource(item))}">${t(`原文 ${index + 1}`, `Source ${index + 1}`)}</a>
       </div></li>`).join('')}</ol>
@@ -440,7 +439,9 @@ function modelExtracts(state) {
       'No passage in this article answers the question. Clear the article scope to search the library.')
     : t('经验库中没有找到能回答此问题的原文。可补充具体任务，或查看相关资料。',
       'No passage in the library answers the question. Add a specific task or browse related articles.')
-  const status = state.modelError === 'AI_DAILY_LIMIT'
+  const status = state.modelError && state.stopped
+    ? t('已停止生成，可以重新回答。', 'Stopped. You can ask for the answer again.')
+    : state.modelError === 'AI_DAILY_LIMIT'
     ? t('今日 AI 额度已用完，北京时间零点重置。', 'Today’s AI allowance is used up. It resets at midnight China time.')
     : state.modelError === 'HTTP_429'
     ? t('AI 请求较多，请稍后重试。', 'AI is busy. Please try again shortly.')
@@ -450,7 +451,9 @@ function modelExtracts(state) {
     : state.modelStage === 'extracting' ? t('正在核验引用…', 'Verifying excerpts…')
     : t('正在检索经验库…', 'Searching the library…')
   const action = t('重新回答', 'Try answering again')
-  if (state.modelController) return `<p class="experience-progress" role="status">${busy}</p>
+  if (state.modelController) return `<div class="experience-progress">
+      <p role="status"><span class="experience-spinner" aria-hidden="true"></span>${busy}</p>
+      <button type="button" class="text-button" data-stop-experience>${t('停止生成', 'Stop')}</button></div>
     ${state.modelPending?.length ? itemList(state.modelPending, false) : ''}`
   return `${status ? `<p role="status">${status}</p>` : ''}
     ${state.modelItems && official ? `<p>${t('校内报名和截止时间以学校发布的正式通知为准。',
@@ -463,13 +466,19 @@ function previousAnswer(state) {
 }
 
 function followupForm() {
+  const ideas = [t('第一步具体怎么做？', 'What exactly is the first step?'),
+    t('有哪些常见的坑？', 'What are the common mistakes?'), t('能举个例子吗？', 'Can you give an example?')]
   return `<form class="experience-followup" data-followup-form>
     <label for="experience-followup-input">${t('继续追问', 'Ask a follow-up')}</label>
+    <div class="experience-followup-ideas">${ideas.map((idea) => `<button type="button" class="chip chip-action"
+      data-followup-idea="${escape(idea)}">${escape(idea)}</button>`).join('')}</div>
     <div class="experience-followup-controls">
-      <textarea id="experience-followup-input" rows="2" maxlength="500" required
+      <textarea id="experience-followup-input" rows="2" maxlength="500" required aria-describedby="experience-followup-hint"
         placeholder="${t('接着这条回答，你还想了解什么？', 'What would you like to explore in this answer?')}"></textarea>
       <button type="submit" class="primary-button">${t('发送追问', 'Send follow-up')}${icon('arrow-up-right')}</button>
-    </div></form>`
+    </div>
+    <small class="experience-followup-hint" id="experience-followup-hint">${t('Enter 发送，Shift + Enter 换行。每次回答最多计 1 次今日 AI 额度。',
+      'Press Enter to send and Shift + Enter for a new line. Each answer counts at most once toward today’s AI allowance.')}</small></form>`
 }
 
 function renderExperience() {
@@ -519,12 +528,18 @@ function renderExperience() {
   const followupMarkup = previousAnswer(experience) && !experience.modelController ? followupForm() : ''
   experienceOutput.setAttribute('aria-label', title)
   const keepHeadingFocus = document.activeElement === experienceOutput.querySelector('.response-title h2')
+  const keepStopFocus = document.activeElement?.matches('[data-stop-experience]')
   experienceOutput.innerHTML = `<header class="response-title"><h2 tabindex="-1">${escape(title)}</h2>
     <button class="text-button" type="button" data-action="dismiss-response" aria-label="${t('收起结果', 'Hide results')}">${icon('close')}</button>
     </header>${content}${priorDisclosure}${followupMarkup}`
   const followup = experienceOutput.querySelector('#experience-followup-input')
   if (followup) followup.value = experience.followupDraft || ''
   if (keepHeadingFocus) experienceOutput.querySelector('h2').focus({ preventScroll: true })
+  if (keepStopFocus) {
+    const next = experienceOutput.querySelector('[data-stop-experience], [data-extract-experience], [data-model-heading]')
+      || experienceOutput.querySelector('h2')
+    next.focus({ preventScroll: true })
+  }
   document.dispatchEvent(new CustomEvent('tongyan:home-render', { detail: experienceOutput }))
 }
 
@@ -537,6 +552,7 @@ async function extractExperience(focusButton = false) {
   state.generalAnswer = undefined
   state.modelError = undefined
   state.modelStage = undefined
+  state.stopped = false
   state.modelPending = []
   renderExperience()
   if (focusButton) experienceOutput.querySelector('h2')?.focus({ preventScroll: true })
@@ -548,6 +564,7 @@ async function extractExperience(focusButton = false) {
       else state.modelPending.push(update.item)
       renderExperience()
     }, controller.signal, state.articleId, libraryOnly || Boolean(state.previousTurn), i18n.language, state.previousTurn)
+    controller.signal.throwIfAborted()
     state.modelItems = items
     state.generalAnswer = general_answer
   } catch (error) {
@@ -633,7 +650,30 @@ experienceOutput.addEventListener('submit', (event) => {
   experienceOutput.querySelector('h2')?.focus({ preventScroll: true })
 })
 
+experienceOutput.addEventListener('keydown', (event) => {
+  if (event.target.id !== 'experience-followup-input' || event.key !== 'Enter') return
+  // Enter confirms IME candidates (keyCode 229); only a plain Enter sends the follow-up.
+  if (event.shiftKey || event.ctrlKey || event.altKey || event.metaKey || event.isComposing || event.keyCode === 229) return
+  event.preventDefault()
+  event.target.form.requestSubmit()
+})
+
 experienceOutput.addEventListener('click', (event) => {
+  if (event.target.closest('[data-stop-experience]')) {
+    if (experience?.modelController) {
+      experience.stopped = true
+      experience.modelController.abort()
+    }
+    return
+  }
+  const idea = event.target.closest('[data-followup-idea]')
+  if (idea) {
+    const field = experienceOutput.querySelector('#experience-followup-input')
+    field.value = idea.dataset.followupIdea
+    experience.followupDraft = field.value
+    field.focus()
+    return
+  }
   if (event.target.closest('[data-sign-in-to-answer]')) {
     const target = new URL(linkTo('index.html', { mode: 'knowledge' }), location.href)
     if (libraryOnly) target.searchParams.set('library_only', '1')
