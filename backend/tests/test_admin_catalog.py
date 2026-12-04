@@ -85,6 +85,7 @@ def test_admin_lists_preview_hide_and_restore_existing_content():
 
 
 def test_edit_account_and_apply_quota_to_real_charges(monkeypatch):
+    monkeypatch.delenv("TONGYAN_TEST_LIVE_HTTP", raising=False)
     monkeypatch.setattr(ai_usage, "DAILY_LIMIT", 6)
     admin = administrator()
     member, credentials = account(return_credentials=True)
