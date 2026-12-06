@@ -1,5 +1,6 @@
 import { TongyanApiError } from './catalog-client.js'
-import { api, directions, escape, i18n, isUnauthorized, linkTo, pageLink, projectCategories,
+import { api, directions, escape, i18n, isUnauthorized, linkTo, originalLanguageNote, originalText, pageLink,
+  projectCategories, recruitmentText,
   projectStatus, readId, readWeeklyHours, reportLink, requestError, showMessage, t } from './live-ui.js'
 import { skillOptions } from './skill-tags.js'
 
@@ -75,15 +76,16 @@ function matchesRoleFilters(role) {
 }
 
 function listCard(project) {
-  const category = Object.hasOwn(projectCategories, project.category) ? t(...projectCategories[project.category]) : project.category
+  const category = categoryLabel(project.category)
   const status = project.recruitment_status ?? project.status
   return `<article class="project-card catalog-project-card"><div class="catalog-project-content">
-    <p class="project-category">${escape(direction(project.direction))} · ${escape(category)} · ${projectStatus(status)}</p>
-    <h2>${escape(project.title)}</h2>
-    <p class="project-description">${escape(project.goal)}</p>
-    <ul class="role-list">${project.roles.map((role) => `<li><strong>${escape(role.name)}</strong>
+    <p class="project-category">${originalText(direction(project.direction))} · ${category} · ${projectStatus(status)}</p>
+    <h2>${originalText(project.title)}</h2>
+    ${originalLanguageNote(project.title, project.goal, project.roles.map((role) => [role.name, role.required_skills]))}
+    <p class="project-description">${originalText(project.goal)}</p>
+    <ul class="role-list">${project.roles.map((role) => `<li><strong>${originalText(role.name)}</strong>
       <div class="chip-row">${roleChips(role, status)}</div>
-      ${role.required_skills.length ? `<div class="chip-row chip-row-skills" aria-label="${t('所需技能', 'Skills')}">${role.required_skills.slice(0, 4).map((skill) => `<span class="chip chip-skill">${escape(skill)}</span>`).join('')}${role.required_skills.length > 4 ? `<span class="chip chip-more">+${role.required_skills.length - 4}</span>` : ''}</div>` : ''}
+      ${role.required_skills.length ? `<div class="chip-row chip-row-skills" aria-label="${t('所需技能', 'Skills')}">${role.required_skills.slice(0, 4).map((skill) => `<span class="chip chip-skill">${originalText(skill)}</span>`).join('')}${role.required_skills.length > 4 ? `<span class="chip chip-more">+${role.required_skills.length - 4}</span>` : ''}</div>` : ''}
     </li>`).join('')}</ul>
     <p class="work-muted">${t('招募截止', 'Application deadline')} · ${date(project.deadline)}</p></div>
     <div class="form-actions catalog-project-actions"><a class="primary-button" href="${directoryLink({ project: project.id })}"
@@ -163,6 +165,10 @@ function renderList(draft, expanded) {
   return filters + content + pagination
 }
 
+function categoryLabel(category) {
+  return Object.hasOwn(projectCategories, category) ? escape(t(...projectCategories[category])) : originalText(category)
+}
+
 function renderDetail() {
   const back = `<a class="secondary-button" href="${directoryLink()}">${t('返回项目库', 'Back to projects')}</a>`
   if (!result) return back + renderStatus()
@@ -178,12 +184,13 @@ function renderDetail() {
   const selectedUnavailable = requestedRole && (!stillRecruiting || !focused || !roleIsOpen(focused))
   return `<section class="work-panel">
     <header>
-      <p class="work-note">${escape(direction(project.direction))} · ${escape(project.category)}</p>
+      <p class="work-note">${originalText(direction(project.direction))} · ${categoryLabel(project.category)}</p>
       <span class="work-status ${stillRecruiting ? 'published' : 'ended'}">${projectStatus(status)}</span>
     </header>
-    ${project.summary ? `<h2>${t('项目简介', 'Project summary')}</h2><p class="project-summary">${escape(project.summary)}</p>` : ''}
-    <h2>${t('项目目标', 'Project goal')}</h2><p>${escape(project.goal)}</p>
-    <h2>${t('预期成果', 'Expected outcome')}</h2><p>${escape(project.expected_output)}</p>
+    ${originalLanguageNote(recruitmentText(project))}
+    ${project.summary ? `<h2>${t('项目简介', 'Project summary')}</h2><p class="project-summary">${originalText(project.summary)}</p>` : ''}
+    <h2>${t('项目目标', 'Project goal')}</h2><p>${originalText(project.goal)}</p>
+    <h2>${t('预期成果', 'Expected outcome')}</h2><p>${originalText(project.expected_output)}</p>
     <p class="work-note">${t('项目周期', 'Project dates')} · ${date(project.starts_at)} – ${date(project.ends_at)}</p>
     <p class="work-note">${t('招募截止（北京时间）', 'Application deadline (China time)')} · ${date(project.deadline)}</p>
   </section>
@@ -192,13 +199,13 @@ function renderDetail() {
   <div class="project-grid">
     ${displayed.map((role) => `<section class="work-panel catalog-role-card" aria-labelledby="role-${role.id}">
       <div>
-        <h3 id="role-${role.id}">${escape(role.name)}</h3>
+        <h3 id="role-${role.id}">${originalText(role.name)}</h3>
         ${role === focused ? `<span class="work-status">${t('所选岗位', 'Selected role')}</span>` : ''}
         ${filtered.has(role.id) ? `<span class="work-status published">${t('符合筛选条件', 'Matches your filters')}</span>` : ''}
         <div class="chip-row">${roleChips(role, status)}</div>
-        <p><strong>${t('所需基础', 'Prerequisites')}</strong> · ${escape(role.prerequisites)}</p>
-        <p><strong>${t('岗位职责', 'Responsibilities')}</strong> · ${escape(role.responsibilities)}</p>
-        ${role.required_skills.length ? `<div class="chip-row chip-row-skills" aria-label="${t('所需技能', 'Skills')}">${role.required_skills.map((skill) => `<span class="chip chip-skill">${escape(skill)}</span>`).join('')}</div>` : ''}
+        <p><strong>${t('所需基础', 'Prerequisites')}</strong> · ${originalText(role.prerequisites)}</p>
+        <p><strong>${t('岗位职责', 'Responsibilities')}</strong> · ${originalText(role.responsibilities)}</p>
+        ${role.required_skills.length ? `<div class="chip-row chip-row-skills" aria-label="${t('所需技能', 'Skills')}">${role.required_skills.map((skill) => `<span class="chip chip-skill">${originalText(skill)}</span>`).join('')}</div>` : ''}
       </div>
       ${stillRecruiting && roleIsOpen(role) ? `<div class="form-actions catalog-project-actions">
         <a class="primary-button" href="${escape(linkTo('apply.html', { project: project.id, role: role.id,
@@ -246,7 +253,7 @@ function render() {
     ? result?.title ?? t('项目详情', 'Project details')
     : t('项目库', 'Project directory')
   document.title = `${heading} · 同研 Tongyan`
-  root.innerHTML = `<div class="work-heading"><h1>${escape(heading)}</h1>
+  root.innerHTML = `<div class="work-heading"><h1>${projectId && result ? originalText(heading) : escape(heading)}</h1>
     ${projectId === null ? `<div class="work-shortcuts">
       ${pageLink('match.html', t('按条件匹配', 'Match by criteria'))}
       ${pageLink('publish.html', t('发布招募', 'Create a project'), {}, 'primary-button')}</div>` : ''}</div>

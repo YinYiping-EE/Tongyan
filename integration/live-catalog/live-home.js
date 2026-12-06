@@ -1,5 +1,5 @@
-import { api, beijingDate, directions, escape, i18n, isUnauthorized, linkTo, pageLink,
-  projectCategories, projectStatus, queueExperienceQuestion, readId, t, takeExperienceQuestion } from './live-ui.js'
+import { api, beijingDate, directions, escape, i18n, isUnauthorized, linkTo, originalLanguageNote, originalText, pageLink,
+  projectCategories, projectStatus, queueExperienceQuestion, readId, recruitmentText, t, takeExperienceQuestion } from './live-ui.js'
 import { guideTopics } from './guide-content.js'
 import { weeklyAvailability } from './availability.js'
 import { mentionedSkills } from './skill-tags.js'
@@ -51,16 +51,17 @@ function projectCard(project) {
       <img src="./assets/projects/${cover}.webp" alt="" width="640" height="480" decoding="async">
     </a>
     <div class="recommendation-info">
-      <div class="recommendation-title"><h3>${title}</h3>${favoriteButton(project)}</div>
+      <div class="recommendation-title"><h3>${originalText(project.title)}</h3>${favoriteButton(project)}</div>
+      ${originalLanguageNote(project.title, project.summary || project.goal, [...skills.values()])}
       <p class="club-name">${icon('people')}${escape(directionLabel(project.direction))} · ${escape(topic)}</p>
       <p class="recommendation-deadline">${icon('clock')}${escape(beijingDate(project.deadline))} ${t('截止', 'deadline')}${demo ? t(' · 演示', ' · Demo') : ''}</p>
       ${beginner || skills.size ? `<div class="project-topics" aria-label="${t('岗位要求', 'Role requirements')}">
         ${beginner ? `<span class="chip chip-ok">${t('接收新手', 'Beginners welcome')}</span>` : ''}
-        ${[...skills.values()].slice(0, 3).map((skill) => `<span class="chip">${escape(skill)}</span>`).join('')}
+        ${[...skills.values()].slice(0, 3).map((skill) => `<span class="chip">${originalText(skill)}</span>`).join('')}
         ${skills.size > 3 ? `<span class="chip chip-more" title="${escape([...skills.values()].slice(3).join(' / '))}">+${skills.size - 3}</span>` : ''}
       </div>` : ''}
       <details class="recommendation-detail"><summary>${t('项目简介', 'Project summary')}</summary>
-        <p>${escape(project.summary?.replace(/^【演示项目】/, '') || project.goal)}</p>
+        <p>${originalText(project.summary?.replace(/^【演示项目】/, '') || project.goal)}</p>
       </details>
       <div class="recommendation-footer">
         <span>${t(`每周最低 ${minimum} 小时`, `From ${minimum} hours a week`)}</span>
@@ -74,16 +75,18 @@ function clubCard(club) {
   return `<a class="club-preview" href="${escape(linkTo('clubs.html', { id: club.id }))}">
     <span class="club-mark" data-icon="people" aria-hidden="true"></span>
     <div><span class="tag">${escape(directionLabel(club.direction))}</span>
-      <h3>${escape(club.name)}</h3><p>${escape(club.description)}</p></div>${icon('arrow-up-right')}
+      <h3>${originalText(club.name)}</h3>${originalLanguageNote(club.name, club.description)}
+      <p>${originalText(club.description)}</p></div>${icon('arrow-up-right')}
   </a>`
 }
 
 function articleCard(article) {
   return `<article class="article-preview">
     <div class="article-preview-content">
-      <span class="article-topic">${escape(directionLabel(article.direction))} · ${escape(article.stage)}</span>
-      <h3><a href="${escape(linkTo('library.html', { id: article.id }))}">${escape(article.title)}</a></h3>
-      <div class="article-meta">${escape(article.author_name)} · v${article.revision} · ${beijingDate(article.updated_at)}</div>
+      <span class="article-topic">${originalText(directionLabel(article.direction))} · ${originalText(article.stage)}</span>
+      <h3><a href="${escape(linkTo('library.html', { id: article.id }))}">${originalText(article.title)}</a></h3>
+      ${originalLanguageNote(article.title, article.stage, article.author_name)}
+      <div class="article-meta">${originalText(article.author_name)} · v${article.revision} · ${beijingDate(article.updated_at)}</div>
     </div>
     ${pageLink('library.html', t('阅读全文', 'Read article') + icon('arrow-up-right'), { id: article.id })}
   </article>`
@@ -335,9 +338,9 @@ function renderContext() {
   }
   const label = currentContext.kind === 'article' ? t('当前文章', 'Current article') : t('当前项目', 'Current project')
   contextRow.innerHTML = `<span>${label}
-    ${currentContext.title ? ` · <strong>${escape(currentContext.title)}</strong>` : ''}
+    ${currentContext.title ? ` · <strong>${originalText(currentContext.title)}</strong>` : ''}
     ${currentContext.revision ? ` · v${currentContext.revision}` : ''}
-    ${currentContext.role ? `<br>${t('当前岗位', 'Current role')} · ${escape(currentContext.role.name)}` : ''}
+    ${currentContext.role ? `<br>${t('当前岗位', 'Current role')} · ${originalText(currentContext.role.name)}` : ''}
     ${currentContext.articleUpdated ? `<br><span role="status">${t('文章已更新，追问使用当前公开版本。',
       'The article was updated. Questions use the current public version.')}</span>` : ''}</span>
     <button class="text-button" type="button" data-clear-context ${askButton.disabled ? 'disabled' : ''}>
@@ -393,17 +396,18 @@ function recruitmentFacts(project, question, roleIds = []) {
   const selectedRole = scopedRoles.length === 1 ? scopedRoles[0] : null
   const source = selectedRole ? t('查看该岗位详情', 'View this role')
     : t('查看项目详情和全部岗位', 'View project and all roles')
-  return `<div class="experience-results"><h3>${escape(project.title)}</h3>
+  return `<div class="experience-results"><h3>${originalText(project.title)}</h3>
+    ${originalLanguageNote(recruitmentText(project, roles))}
     <p>${projectStatus(project.recruitment_status)} · ${t('招募截止（北京时间）', 'Deadline (China time)')} ${beijingDate(project.deadline)}</p>
-    ${capacity}${beginner}<p>${escape(project.goal)}</p>
+    ${capacity}${beginner}<p>${originalText(project.goal)}</p>
     <ul class="experience-results">${roles.map((role) => {
       const availability = showPlaces && role.is_open
         ? t(`剩余 ${role.remaining_capacity} 个名额`, `${role.remaining_capacity} places left`)
         : t('当前不可申请', 'Applications closed')
-      return `<li><h3>${escape(role.name)}</h3>
+      return `<li><h3>${originalText(role.name)}</h3>
         <p>${availability} · ${t(`每周至少 ${role.min_hours} 小时`, `At least ${role.min_hours} hours a week`)} ·
           ${role.accepts_beginners ? t('接收新手', 'Beginners welcome') : t('要求相关基础', 'Relevant experience required')}</p>
-        <p>${t('所需基础', 'Prerequisites')} · ${escape(role.prerequisites)}</p></li>`
+        <p>${t('所需基础', 'Prerequisites')} · ${originalText(role.prerequisites)}</p></li>`
     }).join('')}</ul>
     <p class="article-meta">${t('招募版本', 'Recruitment version')} v${project.recruitment_revision}
       ${project.terms_updated_at ? ` · ${t('更新于', 'Updated')} ${beijingDate(project.terms_updated_at)}` : ''}
@@ -426,9 +430,9 @@ function guideAnswer(question) {
 
 function experienceExcerpts(items, canFollowUp = true, verified = false) {
   return `<ul class="experience-results">${items.map((item) => `<li>
-    <h3><a class="experience-title" data-experience-source href="${escape(experienceSource(item, verified))}">${escape(item.title)}</a></h3>
-    <p>${escape(item.excerpt)}</p>
-    <p class="article-meta">${escape(item.source)} · v${item.revision} · ${beijingDate(item.updated_at)}</p>
+    <h3><a class="experience-title" data-experience-source href="${escape(experienceSource(item, verified))}">${originalText(item.title)}</a></h3>
+    <p>${originalText(item.excerpt)}</p>
+    <p class="article-meta">${originalText(item.source)} · v${item.revision} · ${beijingDate(item.updated_at)}</p>
     ${canFollowUp && !(currentContext?.kind === 'article' && currentContext.id === item.id)
       ? `<button type="button" class="text-button" data-followup-article="${item.id}"
         aria-label="${t('就这篇文章追问', 'Ask about this article')} · ${escape(item.title)}">
@@ -449,7 +453,7 @@ function modelExtracts(state) {
       ${experienceExcerpts(items, canFollowUp, true)}`
   if (state.generalAnswer) {
     return `<h3 data-model-heading tabindex="-1">${t('AI 通用解答', 'General AI answer')}</h3>
-      <p class="experience-general-answer">${escape(state.generalAnswer)}</p>
+      <p class="experience-general-answer">${originalText(state.generalAnswer)}</p>
       <p class="experience-source-note">${t('此回答未引用经验库文章。', 'This answer has no library citation.')}</p>`
   }
   if (state.modelItems?.length) {
@@ -458,7 +462,7 @@ function modelExtracts(state) {
       'An answer could not be composed. The verified excerpts are available below.')}</p>${itemList(state.modelItems)}`
     return `<h3 data-model-heading tabindex="-1">${t('同研回答', 'Tongyan answer')}</h3>
       <ol class="experience-answer${summaries.length === 1 ? ' experience-answer-single' : ''}">${summaries.map((item, index) => `<li><div class="experience-answer-row">
-        <p>${escape(item.summary)}</p>
+        <p>${originalText(item.summary)}</p>
         <a class="experience-citation" data-experience-source href="${escape(experienceSource(item))}">${t(`原文 ${index + 1}`, `Source ${index + 1}`)}</a>
       </div></li>`).join('')}</ol>
       <details class="experience-disclosure"><summary>${t('查看引文与版本', 'View excerpts and versions')}</summary>
@@ -537,7 +541,8 @@ function renderExperience(experience) {
     content = recruitmentFacts(result.project, question, result.role_ids)
   } else if (result?.kind === 'projects') {
     content = `<p>${t('找到多个项目，请选择要查询的项目。', 'Several projects matched. Choose the one you mean.')}</p>
-      <ul class="experience-results">${result.items.map((item) => `<li>${pageLink('index.html', escape(item.title),
+      ${originalLanguageNote(result.items.map(({ title }) => title))}
+      <ul class="experience-results">${result.items.map((item) => `<li>${pageLink('index.html', originalText(item.title),
         { mode: 'knowledge', about: item.id }, 'experience-title')}</li>`).join('')}</ul>`
   } else if (result?.kind === 'unavailable' && result.article_context_unavailable) {
     content = `<p>${t('这篇文章已无法公开查看，可从经验库选择其他资料。', 'This article is no longer public. Choose another article from the library.')}</p>${libraryLink}`
@@ -562,9 +567,13 @@ function renderExperience(experience) {
   if (guide) content += `<details class="experience-disclosure"${!result?.model_available ? ' open' : ''}>
     <summary>${t('相关试用指南', 'Related pilot guide')}</summary>${guide}</details>`
   if (result?.kind === 'articles') content += libraryLink
+  if (result?.kind === 'articles') {
+    content = originalLanguageNote(experience.generalAnswer, sourceItems(experience).map((item) =>
+      [item.title, item.excerpt, item.source, item.summary])) + content
+  }
   const prior = experience.previousTurn
   const priorDisclosure = prior ? `<details class="experience-disclosure experience-previous"><summary>${t('查看上一轮问答', 'Previous exchange')}</summary>
-    <strong>${escape(prior.question || t('经验库入门建议', 'Starter advice'))}</strong><p>${escape(prior.answer)}</p></details>` : ''
+    <strong>${prior.question ? originalText(prior.question) : t('经验库入门建议', 'Starter advice')}</strong><p>${originalText(prior.answer)}</p></details>` : ''
   const followupMarkup = previousAnswer(experience) && !experience.modelController ? followupForm(id) : ''
   const active = document.activeElement
   const keepHeadingFocus = active === element.querySelector('.response-title h2')
@@ -572,7 +581,7 @@ function renderExperience(experience) {
   const keepStopFocus = element.contains(active) && active.matches('[data-stop-experience]')
   const count = t(`${sources} 条来源`, `${sources} ${sources === 1 ? 'source' : 'sources'}`)
   element.innerHTML = `<header class="response-title">
-      <div class="experience-entry-title"><h2 id="experience-title-${id}" tabindex="-1">${escape(title)}</h2>
+      <div class="experience-entry-title"><h2 id="experience-title-${id}" tabindex="-1">${question ? originalText(question) : escape(title)}</h2>
         <p>${mode}${collapsed ? ' · ' + count : ''}</p>
       </div>
       <button class="text-button" type="button" data-toggle-experience aria-expanded="${!collapsed}"
@@ -722,13 +731,17 @@ function showExperienceSource(event, link, entry) {
     .includes(link.getAttribute('href')))
   if (!source) return
   event.preventDefault()
-  const label = t('文章来源', 'Article source')
-  const markup = `<h2 id="dialog-title">${escape(source.title)}</h2>
-    <p class="article-meta">${escape(source.source)} · v${source.revision} · ${beijingDate(source.updated_at)}</p>
-    <blockquote class="experience-source-quote">${escape(source.excerpt)}</blockquote>
-    <a class="primary-button" href="${escape(link.getAttribute('href'))}" target="_blank" rel="noopener">
-      ${t('在新标签页阅读原文', 'Read the article in a new tab')}</a>`
-  document.dispatchEvent(new CustomEvent('tongyan:experience-source', { detail: { label, markup, link } }))
+  const verified = link.href.includes('#quote=')
+  const render = () => ({
+    label: t('文章来源', 'Article source'),
+    markup: `<h2 id="dialog-title">${originalText(source.title)}</h2>
+      <p class="article-meta">${originalText(source.source)} · v${source.revision} · ${beijingDate(source.updated_at)}</p>
+      ${originalLanguageNote(source.title, source.source, source.excerpt)}
+      <blockquote class="experience-source-quote">${originalText(source.excerpt)}</blockquote>
+      <a class="primary-button" href="${escape(experienceSource(source, verified))}" target="_blank" rel="noopener">
+        ${t('在新标签页阅读原文', 'Read the article in a new tab')}</a>`,
+  })
+  document.dispatchEvent(new CustomEvent('tongyan:experience-source', { detail: { render, link } }))
 }
 
 clearConversation.addEventListener('click', () => {

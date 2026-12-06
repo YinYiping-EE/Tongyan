@@ -91,7 +91,7 @@ function draw() {
     else if (team) body = teamBody()
     else body = pageLink('workspace.html', t('返回工作台', 'Back to workspace'))
   }
-  drawPage(root, title, body, notice)
+  drawPage(root, title, body, notice, { originalTitle: Boolean(project?.title) })
 }
 
 function storeReasons() {

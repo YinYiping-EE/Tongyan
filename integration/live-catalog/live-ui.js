@@ -21,6 +21,30 @@ export function escape(value) {
   })[character])
 }
 
+function originalLanguage(value) {
+  if (/\p{Script=Han}/u.test(value)) return 'zh-CN'
+  return /[A-Za-z]{2}/.test(value) ? 'en' : ''
+}
+
+export function originalTextAttrs(value) {
+  const lang = originalLanguage(value ?? '')
+  return lang ? `data-original-text lang="${lang}"` : 'data-original-text'
+}
+
+export function originalText(value) {
+  return value ? `<span ${originalTextAttrs(value)}>${escape(value)}</span>` : ''
+}
+
+export function originalLanguageNote(...values) {
+  return i18n.language === 'en' && values.flat(Infinity).some((value) => originalLanguage(value ?? '') === 'zh-CN')
+    ? '<p class="original-language-note">Includes original content in Chinese.</p>' : ''
+}
+
+export function recruitmentText(project, roles = project.roles ?? []) {
+  return [project.title, project.goal, project.summary, project.expected_output,
+    roles.map((role) => [role.name, role.prerequisites, role.responsibilities, role.required_skills])]
+}
+
 export function linkTo(page, params = {}) {
   return './' + page + '?' + new URLSearchParams({ ...params, lang: i18n.language })
 }
@@ -127,9 +151,9 @@ export function setupPage(root, draw) {
   window.addEventListener('pageshow', (event) => { if (event.persisted) location.reload() })
 }
 
-export function drawPage(root, title, body, notice) {
+export function drawPage(root, title, body, notice, { originalTitle = false } = {}) {
   document.title = `${title} · 同研 Tongyan`
-  root.innerHTML = `<div class="work-heading"><h1>${escape(title)}</h1></div>
+  root.innerHTML = `<div class="work-heading"><h1>${originalTitle ? originalText(title) : escape(title)}</h1></div>
     <div class="work-feedback" data-feedback tabindex="-1" role="status"></div>${body}`
   if (notice) showMessage(root.querySelector('[data-feedback]'), notice.text, notice.error)
 }

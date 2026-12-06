@@ -201,8 +201,14 @@
   $('#dialog-close').addEventListener('click', () => dialog.close());
   if (liveHome) {
     let sourceFocus;
-    document.addEventListener('tongyan:experience-source', ({ detail: { label, markup, link } }) => {
-      sourceFocus = { link, entry: link.closest('[data-experience-entry]') };
+    document.addEventListener('tongyan:experience-source', ({ detail: { render, link } }) => {
+      sourceFocus = { link, entry: link.closest('[data-experience-entry]'), render };
+      const { label, markup } = render();
+      openDialog(label, markup);
+    });
+    document.addEventListener('tongyan:languagechange', () => {
+      if (!dialog.open || !sourceFocus) return;
+      const { label, markup } = sourceFocus.render();
       openDialog(label, markup);
     });
     dialog.addEventListener('close', () => {

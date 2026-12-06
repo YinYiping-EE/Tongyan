@@ -1,4 +1,4 @@
-import { api, beijingDate, directions, escape, linkTo, pageLink, readId, t } from './live-ui.js'
+import { api, beijingDate, directions, escape, linkTo, originalText, originalTextAttrs, pageLink, readId, t } from './live-ui.js'
 
 const statusLabels = {
   draft: ['草稿', 'Draft'], in_review: ['审核中', 'In review'], published: ['已发布', 'Published'],
@@ -7,13 +7,13 @@ const statusLabels = {
 const deskLink = (label, params = {}, style) => pageLink('library.html', label, { view: 'mine', ...params }, style)
 
 export function articleSource(article) {
-  const source = escape(article.source)
+  const source = originalText(article.source)
   const link = /^https?:\/\//i.test(article.source_url ?? '')
     ? `<a href="${escape(article.source_url)}" target="_blank" rel="noopener noreferrer">${source}</a>`
     : source
   return `<dl class="article-provenance" style="grid-template-columns:max-content minmax(0,1fr)">
     <dt>${t('原始来源', 'Source')}</dt><dd>${link}</dd>
-    <dt>${t('授权说明', 'Authorization')}</dt><dd>${escape(article.authorization)}</dd>
+    <dt>${t('授权说明', 'Authorization')}</dt><dd>${originalText(article.authorization)}</dd>
   </dl>`
 }
 
@@ -27,7 +27,7 @@ export function plainBody(text, quote = '') {
       content = `${escape(text.slice(0, match.index))}<mark data-cited-passage tabindex="-1">${escape(match[0])}</mark>${escape(text.slice(end))}`
     }
   }
-  return `<div style="white-space:pre-wrap;overflow-wrap:anywhere">${content}</div>`
+  return `<div ${originalTextAttrs(text)} style="white-space:pre-wrap;overflow-wrap:anywhere">${content}</div>`
 }
 
 function versionLabel(item) {

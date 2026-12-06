@@ -190,14 +190,14 @@
     const walker=document.createTreeWalker(root,NodeFilter.SHOW_TEXT);
     let node;
     while((node=walker.nextNode())){
-      if(node.parentElement?.closest('script,style,textarea,#language-toggle'))continue;
+      if(node.parentElement?.closest('script,style,textarea,#language-toggle,[data-original-text]'))continue;
       let record=texts.get(node);
       if(!record||node.nodeValue!==record.last)record={original:node.nodeValue};
       record.last=text(record.original);node.nodeValue=record.last;texts.set(node,record);
     }
     const elements=[...(root instanceof Element?[root]:[]),...root.querySelectorAll('[aria-label],[placeholder],[alt],[title]')];
     for(const element of elements){
-      if(element.id==='language-toggle')continue;
+      if(element.closest('#language-toggle,[data-original-text]'))continue;
       const records=attributes.get(element)||{};
       for(const attr of ['aria-label','placeholder','alt','title']){
         if(attr==='placeholder'&&element.hasAttribute('data-rotating-prompt'))continue;
@@ -217,9 +217,13 @@
     toggle.textContent=language==='en'?'中文':'EN';
     toggle.lang=language==='en'?'zh-CN':'en';
     toggle.setAttribute('aria-label',language==='en'?'切换为中文':'Switch to English');
+    const directory=new URL('./',location.href).pathname;
     document.querySelectorAll('a[href]').forEach(link=>{
       const url=new URL(link.getAttribute('href'),location.href);
-      if(/\/(?:index|clubs|library|projects|profile|workspace|apply|publish|team)\.html$/.test(url.pathname)){url.searchParams.set('lang',language);link.href=url.href;}
+      if(url.origin===location.origin && url.pathname.startsWith(directory) &&
+        /^(?:index|clubs|library|projects|profile|workspace|apply|publish|team|match|manage|feedback|guide|admin)\.html$/.test(url.pathname.slice(directory.length))){
+        url.searchParams.set('lang',language);link.href=url.href;
+      }
     });
     document.dispatchEvent(new Event('tongyan:languagechange'));
   }
@@ -227,7 +231,8 @@
     updatePage();
     document.getElementById('language-toggle').addEventListener('click',()=>{
       const input=document.getElementById('ai-input');
-      const example=input && Object.keys(en).find(key=>input.value===key||input.value===en[key]);
+      const example=input && !document.body.hasAttribute('data-live-home')
+        && Object.keys(en).find(key=>input.value===key||input.value===en[key]);
       language=language==='en'?'zh':'en';
       if(example)input.value=text(example);
       try{localStorage.setItem('tongyan-language',language);}catch{/* Optional persistence. */}

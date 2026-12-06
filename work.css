@@ -13,6 +13,13 @@ body[data-page] .page-footer,body[data-page] .page-footer>span:first-child{color
   margin: 12px auto 28px;
   text-align: left;
 }
+.original-language-note {
+  color: #49627a;
+  font-size: 12px;
+  line-height: 1.5;
+  margin: 4px 0 8px;
+  overflow-wrap: anywhere;
+}
 .experience-clear {
   display: flex;
   margin-inline-start: auto;

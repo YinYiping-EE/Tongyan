@@ -1,4 +1,4 @@
-import { api, beijingDate, directions, drawPage, escape, isUnauthorized, pageLink,
+import { api, beijingDate, directions, drawPage, escape, isUnauthorized, originalLanguageNote, originalText, pageLink,
   requestError, setupPage, showMessage, signInLink, t } from './live-ui.js'
 import { bindSkillFields, skillField, skillTags } from './skill-tags.js'
 
@@ -36,7 +36,7 @@ function takeDescription() {
   }
 }
 
-const join = (items) => escape(items.join(' / '))
+const join = (items) => items.map(originalText).join(' / ')
 const percent = (value) => Math.round(value * 100) + '%'
 function choices() {
   const list = Object.entries(directions)
@@ -92,9 +92,11 @@ function matchCard(item, hours) {
   const matched = item.matched_skills.length
   return `<article class="work-panel match-card">
     <header class="match-card-head">
-      <div><h3>${escape(item.title)}</h3><p class="work-note"><strong>${escape(item.role_name)}</strong></p></div>
+      <div><h3>${originalText(item.title)}</h3><p class="work-note"><strong>${originalText(item.role_name)}</strong></p></div>
       ${points ? `<span class="match-score" role="img" aria-label="${score}">${Math.round(item.ranking_score * 100)}<small>${t('分', 'pts')}</small></span>` : ''}
     </header>
+    ${originalLanguageNote(item.title, item.role_name, item.prerequisites, item.responsibilities, item.matched_skills, item.missing_skills,
+      item.preparation_articles.map((article) => [article.title, article.stage, article.source]))}
     <div class="chip-row">
       <span class="chip ${item.accepts_beginners ? 'chip-ok' : ''}">${item.accepts_beginners ? t('接收新手', 'Beginners welcome') : t('需要相关基础', 'Prior knowledge required')}</span>
       <span class="chip">${t('岗位最低', 'Minimum')} ${item.min_hours} ${t('小时 / 周', 'h / week')}</span>
@@ -104,8 +106,8 @@ function matchCard(item, hours) {
     </div>
     ${gap ? `<p class="work-note">${t('申请前请确认能否安排这部分时间。', 'Check that you can make time for this before applying.')}</p>` : ''}
     <p class="work-muted">${hours == null ? '' : `${t('你的时间', 'Your availability')} ${hours} ${t('小时 / 周', 'hours / week')} · `}${t('招募截止（北京时间）', 'Application deadline (China time)')} · ${beijingDate(item.deadline)}</p>
-    <p><strong>${t('所需基础', 'Prerequisites')}</strong> · ${escape(item.prerequisites)}</p>
-    <p><strong>${t('岗位职责', 'Responsibilities')}</strong> · ${escape(item.responsibilities)}</p>
+    <p><strong>${t('所需基础', 'Prerequisites')}</strong> · ${originalText(item.prerequisites)}</p>
+    <p><strong>${t('岗位职责', 'Responsibilities')}</strong> · ${originalText(item.responsibilities)}</p>
     <details>
       <summary>${t('查看排序依据', 'View ranking details')}</summary>
       <p><span class="work-status">${score}</span></p>
@@ -121,8 +123,8 @@ function matchCard(item, hours) {
     </details>
     ${item.preparation_articles.length ? `<h4>${t('入门资料', 'Preparation articles')}</h4>
       <ul class="plain-list">${item.preparation_articles.map((article) => `<li>
-        ${pageLink('library.html', escape(article.title), { id: article.id }, 'text-button')}
-        <span class="work-note">${escape(article.stage)} · v${article.revision} · ${escape(article.source)}</span></li>`).join('')}</ul>` : ''}
+        ${pageLink('library.html', originalText(article.title), { id: article.id }, 'text-button')}
+        <span class="work-note">${originalText(article.stage)} · v${article.revision} · ${originalText(article.source)}</span></li>`).join('')}</ul>` : ''}
     <div class="work-shortcuts">${pageLink('projects.html', t('核对岗位详情', 'Check role details'), {
       project: item.project_id, role: item.role_id, ...(hours == null ? {} : { available_hours: hours }),
     }, 'primary-button')}</div>

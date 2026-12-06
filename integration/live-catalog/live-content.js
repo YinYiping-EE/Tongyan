@@ -1,4 +1,5 @@
-import { api, beijingDate, directions, drawPage, escape, isUnauthorized, linkTo, pageLink, projectStatus,
+import { api, beijingDate, directions, drawPage, escape, isUnauthorized, linkTo, originalLanguageNote, originalText,
+  pageLink, projectStatus,
   queueExperienceQuestion, readId, reportLink, requestError, setupPage, signInLink, t } from './live-ui.js'
 import { articleSource, createArticleDesk, plainBody } from './article-desk.js'
 
@@ -55,21 +56,22 @@ function directoryForm() {
 
 function clubCard(item) {
   return `<article class="directory-club">
-    <p class="article-topic">${escape(directionLabel(item.direction))}</p><h2>${escape(item.name)}</h2>
-    <p>${escape(item.description)}</p>
+    <p class="article-topic">${originalText(directionLabel(item.direction))}</p><h2>${originalText(item.name)}</h2>
+    ${originalLanguageNote(item.name, item.description)}<p>${originalText(item.description)}</p>
     ${pageLink(pageName, t('查看社团', 'View club'), { ...filters, page, id: item.id })}
   </article>`
 }
 
 function byline(item) {
-  return `<p class="article-meta">${escape(item.author_name)} · v${item.revision} · ${beijingDate(item.updated_at)}</p>`
+  return `<p class="article-meta">${originalText(item.author_name)} · v${item.revision} · ${beijingDate(item.updated_at)}</p>`
 }
 
 function articleCard(item) {
   return `<article class="article-preview">
     <div class="article-preview-content">
-      <p class="article-topic">${escape(directionLabel(item.direction))} · ${escape(item.stage)}</p>
-      <h2>${pageLink(pageName, escape(item.title), { ...filters, page, id: item.id }, 'text-button')}</h2>
+      <p class="article-topic">${originalText(directionLabel(item.direction))} · ${originalText(item.stage)}</p>
+      <h2>${pageLink(pageName, originalText(item.title), { ...filters, page, id: item.id }, 'text-button')}</h2>
+      ${originalLanguageNote(item.title, item.stage, item.author_name)}
       ${byline(item)}
     </div>
   </article>`
@@ -110,19 +112,21 @@ function askLibrary() {
 }
 
 function clubDetail(club) {
-  return `<section class="work-panel"><p class="work-note">${escape(directionLabel(club.direction))}</p>
+  return `<section class="work-panel"><p class="work-note">${originalText(directionLabel(club.direction))}</p>
+    ${originalLanguageNote(club.name, club.description, club.activities.map(({ name, description }) => [name, description]),
+      club.projects.map(({ title }) => title))}
     ${plainBody(club.description)}</section>
     <section class="work-panel"><h2>${t('活动与培训', 'Activities and training')}</h2>
       ${club.activities.length ? `<ul class="plain-list">${club.activities.map((activity) => `<li>
         ${/^https?:\/\//i.test(activity.link)
-          ? `<a href="${escape(activity.link)}" target="_blank" rel="noopener noreferrer">${escape(activity.name)}</a>`
-          : escape(activity.name)}
-        ${activity.description ? `<p>${escape(activity.description)}</p>` : ''}</li>`).join('')}</ul>`
+          ? `<a href="${escape(activity.link)}" target="_blank" rel="noopener noreferrer">${originalText(activity.name)}</a>`
+          : originalText(activity.name)}
+        ${activity.description ? `<p>${originalText(activity.description)}</p>` : ''}</li>`).join('')}</ul>`
         : `<p class="work-note">${t('暂无公开活动。', 'No public activities yet.')}</p>`}
     </section>
     <section class="work-panel"><h2>${t('公开项目', 'Public projects')}</h2>
       ${club.projects.length ? `<ul class="plain-list">${club.projects.map((project) => `<li>
-        ${pageLink('projects.html', escape(project.title), { project: project.id }, 'text-button')}
+        ${pageLink('projects.html', originalText(project.title), { project: project.id }, 'text-button')}
         <span class="work-status">${project.status === 'published' && Date.parse(project.deadline) <= Date.now()
           ? t('已截止', 'Deadline passed') : projectStatus(project.status)}</span></li>`).join('')}</ul>`
         : `<p class="work-note">${t('暂无公开项目。', 'No public projects yet.')}</p>`}
@@ -138,7 +142,8 @@ function detail() {
     : ''
   const body = clubDirectory ? clubDetail(item) : `<article class="article-reader">
     ${revised}
-    <p class="article-topic">${escape(directionLabel(item.direction))} · ${escape(item.stage)}</p>
+    <p class="article-topic">${originalText(directionLabel(item.direction))} · ${originalText(item.stage)}</p>
+    ${originalLanguageNote(item.title, item.stage, item.author_name, item.body, item.source, item.authorization)}
     ${byline(item)}${articleSource(item)}${plainBody(item.body, quote.length <= 240 ? quote : '')}
     <div class="work-shortcuts">${pageLink('index.html', t('就这篇文章提问', 'Ask about this article'),
       { mode: 'knowledge', about_article: item.id, about_revision: item.revision }, 'primary-button')}</div>
@@ -171,7 +176,7 @@ function draw() {
     </nav>` + (!desk && !id ? askLibrary() : '') + body
   }
   if (partner) partner.hidden = !!id
-  drawPage(root, heading(), body, notice)
+  drawPage(root, heading(), body, notice, { originalTitle: Boolean(!desk && id && response) })
 }
 
 async function load() {

@@ -1,4 +1,5 @@
-import { api, applicationStatus, beijingDate, directions, escape, i18n, invitationTiming, isUnauthorized, linkTo, pageLink,
+import { api, applicationStatus, beijingDate, directions, escape, i18n, invitationTiming, isUnauthorized, linkTo,
+  originalLanguageNote, originalText, pageLink,
   projectStatus, requestError, showMessage, t } from './live-ui.js'
 import { bindSkillFields, skillField, skillTags } from './skill-tags.js'
 
@@ -151,7 +152,8 @@ function savedProjects() {
   return `<section class="work-panel work-list" aria-label="${t('收藏列表', 'Saved projects list')}">
     ${favorites.map((item) => `<article class="work-row">
       <div class="row-content">
-        <h3>${escape(item.title ?? t('项目已下架', 'Project removed'))}</h3>
+        <h3>${item.title ? originalText(item.title) : t('项目已下架', 'Project removed')}</h3>
+        ${originalLanguageNote(item.title)}
         <span class="work-status ${item.status === 'published' ? 'published' : ''}">${projectStatus(item.status)}</span>
       </div>
       <div class="row-actions">
@@ -173,11 +175,12 @@ function myApplications() {
   return `<section class="work-panel work-list">
     ${ordered.map((entry) => `<article class="work-row" id="application-${entry.id}" tabindex="-1">
       <div class="row-content">
-        <h3>${escape(entry.project_title ?? t('项目已下架', 'Project removed'))}</h3>
+        <h3>${entry.project_title ? originalText(entry.project_title) : t('项目已下架', 'Project removed')}</h3>
+        ${originalLanguageNote(entry.project_title, entry.role_name, entry.intent, entry.reason)}
         <span class="work-status ${entry.membership_active ? 'joined' : ''}">${applicationStatus(entry.status, entry.membership_active)}</span>
-        <p>${escape(entry.role_name)} · ${entry.weekly_hours} ${t('小时 / 周', 'hours / week')}</p>
-        <p>${escape(entry.intent)}</p>
-        ${entry.reason ? `<p>${escape(entry.reason)}</p>` : ''}
+        <p>${originalText(entry.role_name)} · ${entry.weekly_hours} ${t('小时 / 周', 'hours / week')}</p>
+        <p>${originalText(entry.intent)}</p>
+        ${entry.reason ? `<p>${originalText(entry.reason)}</p>` : ''}
         ${entry.status === 'awaiting_confirmation' && entry.invitation_expires_at && entry.project_title
           ? `<p>${invitationTiming(entry.invitation_expires_at, entry.confirmation_deadline)}</p>` : ''}
       </div>
@@ -205,7 +208,8 @@ function myTeams() {
       const title = team.title ?? t(`项目 #${project}（已下架）`, `Project #${project} (removed)`)
       const role = team.is_owner ? t('项目负责人', 'Project owner') : team.role_name ?? t('团队成员', 'Team member')
       return `<article class="work-row">
-        <div class="row-content"><h2>${escape(title)}</h2><p>${escape(role)}</p></div>
+        <div class="row-content"><h2>${originalText(title)}</h2>
+          ${originalLanguageNote(team.title, team.role_name)}<p>${originalText(role)}</p></div>
         <div class="row-actions">
           ${pageLink('team.html', t('进入团队', 'Open team'), { project }, 'primary-button')}
           ${pageLink('team.html', t('任务看板', 'Task board'), { project, view: 'tasks' }, 'text-button')}
@@ -221,10 +225,11 @@ function myProjects() {
     <header><h2>${t('招募管理', 'Recruitment')}</h2>
       ${pageLink('publish.html', t('发布招募', 'Create a project'), {}, 'primary-button')}</header>
     ${projects.map((project) => `<article class="work-row">
-      <div class="row-content"><h3>${escape(project.title)}</h3>
+      <div class="row-content"><h3>${originalText(project.title)}</h3>
+        ${originalLanguageNote(project.title, project.goal)}
         <span class="work-status ${project.status === 'published' && !project.hidden_at ? 'published' : ''}">${project.hidden_at
           ? t('已下架', 'Removed') : projectStatus(project.status)}</span>
-        <p>${escape(project.goal)}</p>
+        <p>${originalText(project.goal)}</p>
       </div>
       <div class="row-actions">
         ${!project.hidden_at ? pageLink('publish.html', project.status === 'draft'
