@@ -1,5 +1,6 @@
 import { api, applicationStatus, beijingDate, drawPage, escape, invitationTiming, isUnauthorized,
-  linkTo, pageLink, projectStatus, readId, readWeeklyHours, requestError, setupPage, signInLink, t } from './live-ui.js'
+  linkTo, originalLanguageNote, originalText, originalTextAttrs, pageLink, projectStatus, readId, readWeeklyHours,
+  requestError, setupPage, signInLink, t } from './live-ui.js'
 
 const root = document.querySelector('#work-root')
 const params = new URLSearchParams(location.search)
@@ -30,9 +31,10 @@ const teamLink = () => pageLink('team.html', t('进入团队', 'Open team'), { p
 
 function roleDetails(role) {
   return `<section class="work-panel">
-    <h2>${escape(role.name)}</h2>
-    <p><strong>${t('所需基础', 'Prerequisites')}</strong> · ${escape(role.prerequisites)}</p>
-    <p><strong>${t('岗位职责', 'Responsibilities')}</strong> · ${escape(role.responsibilities)}</p>
+    <h2>${originalText(role.name)}</h2>
+    ${originalLanguageNote(role.name, role.prerequisites, role.responsibilities)}
+    <p><strong>${t('所需基础', 'Prerequisites')}</strong> · ${originalText(role.prerequisites)}</p>
+    <p><strong>${t('岗位职责', 'Responsibilities')}</strong> · ${originalText(role.responsibilities)}</p>
     <p>${role.min_hours} ${t('小时 / 周', 'hours / week')} · ${role.accepts_beginners
       ? t('接收新手', 'Beginners welcome') : t('要求相关基础', 'Prior knowledge required')}</p>
     <p>${t('招募截止（北京时间）', 'Application deadline (China time)')} · ${beijingDate(project.deadline)}</p>
@@ -69,14 +71,14 @@ function applyForm() {
       <fieldset ${pending ? 'disabled' : ''}>
         <label class="field">${t('申请岗位', 'Role')}
           <select name="role_id" required>${changed ? `<option value="" selected disabled>${t('请选择岗位', 'Select a role')}</option>` : ''}
-            ${roles.map((role) => `<option value="${role.id}" ${role.id === selected?.id ? 'selected' : ''}>${escape(role.name)}</option>`).join('')}</select>
+            ${roles.map((role) => `<option value="${role.id}" ${originalTextAttrs(role.name)} ${role.id === selected?.id ? 'selected' : ''}>${escape(role.name)}</option>`).join('')}</select>
         </label>
         <label class="field">${t('每周可投入时间（小时）', 'Available hours per week')}
           <input type="number" name="weekly_hours" min="0.5" max="40" step="any" required value="${escape(draft.weekly_hours ?? availableHours ?? profile.weekly_hours)}">
           ${showHoursSource ? `<small>${t('沿用本次匹配填写的时间，你可以在这里调整。', 'This is the time you entered for matching. You can adjust it here.')}</small>` : ''}
         </label>
         <label class="field">${t('申请意向', 'Application statement')}
-          <textarea name="intent" minlength="20" maxlength="1000" required>${escape(draft.intent)}</textarea>
+          <textarea name="intent" ${originalTextAttrs(draft.intent)} minlength="20" maxlength="1000" required>${escape(draft.intent)}</textarea>
           <small>${t('写明为什么想参加，以及你可以从什么工作开始。至少 20 个字。', 'Describe why you want to join and what you can contribute. Use at least 20 characters.')}</small>
         </label>
         <div class="form-actions"><button type="submit" class="primary-button">${t('提交申请', 'Submit application')}</button>
@@ -120,11 +122,12 @@ function invitationForm() {
       <div class="form-actions"><button class="primary-button" type="submit">${t('确认加入', 'Confirm and join')}</button></div>
     </fieldset>
   </form>` : `<p class="work-note">${t('该岗位当前不可加入。', 'This role is currently unavailable.')}</p>`}
-  <details class="work-panel" ${draft.reason ? 'open' : ''}>
+  <details class="work-panel" data-decline-invitation ${draft.declineOpen ? 'open' : ''}>
     <summary>${t('拒绝邀请', 'Decline invitation')}</summary>
     <form class="work-form" method="post" data-action="decline">
       <fieldset ${pending ? 'disabled' : ''}>
-        <label class="field">${t('拒绝原因', 'Reason for declining')}<textarea name="reason" required maxlength="500">${escape(draft.reason)}</textarea></label>
+        <label class="field">${t('拒绝原因', 'Reason for declining')}<textarea name="reason"
+          ${originalTextAttrs(draft.reason)} required maxlength="500">${escape(draft.reason)}</textarea></label>
         <div class="form-actions"><button type="submit" class="secondary-button">${t('确认拒绝', 'Confirm decline')}</button></div>
       </fieldset>
     </form>
@@ -132,6 +135,8 @@ function invitationForm() {
 }
 
 function storeDraft() {
+  const decline = root.querySelector('[data-decline-invitation]')
+  if (decline) draft.declineOpen = decline.open
   for (const input of root.querySelectorAll('form [name]')) {
     draft[input.name] = input.type === 'checkbox' ? input.checked : input.value
   }
@@ -167,8 +172,12 @@ function draw() {
     if (missing) body = `<p class="work-note">${t('项目或邀请不可访问。', 'This project or invitation is not available.')}</p>${workspace()}`
     else if (!api.auth.account()) body = signInLink()
     else if (isInvitation && application) {
-      body = `<h2>${escape(project?.title ?? application.project_title ?? t('项目已下架', 'Project removed'))}</h2>` + invitationForm()
-    } else if (project) body = `<h2>${escape(project.title)}</h2>` + applyForm()
+      const projectTitle = project?.title ?? application.project_title
+      body = `<h2>${projectTitle ? originalText(projectTitle) : t('项目已下架', 'Project removed')}</h2>
+        ${originalLanguageNote(projectTitle)}` + invitationForm()
+    } else if (project) {
+      body = `<h2>${originalText(project.title)}</h2>${originalLanguageNote(project.title)}` + applyForm()
+    }
   }
   drawPage(root, title, body, notice)
 }

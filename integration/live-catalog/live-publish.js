@@ -1,4 +1,5 @@
-import { api, beijingDate, directions, drawPage, escape, isUnauthorized, linkTo, pageLink, projectCategories as categories, projectStatus, readId, requestError,
+import { api, beijingDate, directions, drawPage, escape, isUnauthorized, linkTo, originalLanguageNote, originalText,
+  originalTextAttrs, pageLink, projectCategories as categories, projectStatus, readId, recruitmentText, requestError,
   setupPage, signInLink, t } from './live-ui.js'
 import { bindSkillFields, skillField, skillTags } from './skill-tags.js'
 import { parseProjectOutline, projectOutlineFields, roleOutlineFields } from './project-outline.js'
@@ -23,6 +24,7 @@ let needsLatestVersion = false
 let draftChanged = false
 let fieldConflicts = []
 let revisions
+let openRevisions
 let events
 let copyDates = {}
 let outlineText = ''
@@ -70,19 +72,21 @@ function select(name, label, options, value) {
   const choices = Object.entries(options)
   if (!Object.hasOwn(options, value)) choices.push([value, [value, value]])
   return `<label class="field">${label}<select name="${name}" required>
-    ${choices.map(([key, text]) => `<option value="${escape(key)}" ${key === value ? 'selected' : ''}>
+    ${choices.map(([key, text]) => `<option value="${escape(key)}" ${key === value ? 'selected' : ''}
+      ${Object.hasOwn(options, key) ? '' : originalTextAttrs(key)}>
       ${escape(t(...text))}</option>`).join('')}
   </select></label>`
 }
 
 function textInput(name, label, value, attributes = '', wide = false) {
   return `<label class="field ${wide ? 'wide' : ''}">${label}
-    <input name="${name}" ${attributes} value="${escape(value)}">
+    <input name="${name}" ${attributes} ${typeof value === 'string' ? originalTextAttrs(value) : ''} value="${escape(value)}">
   </label>`
 }
 
 function textArea(name, label, value, required = true) {
-  return `<label class="field wide">${label}<textarea name="${name}" maxlength="2000" ${required ? 'required' : ''}>${escape(value)}</textarea></label>`
+  return `<label class="field wide">${label}<textarea name="${name}" ${originalTextAttrs(value)}
+    maxlength="2000" ${required ? 'required' : ''}>${escape(value)}</textarea></label>`
 }
 
 function renderRole(role, index, revise) {
@@ -127,32 +131,34 @@ function stateActions() {
 }
 
 function historyView() {
-  const label = (name, choices) => escape(Object.hasOwn(choices, name) ? t(...choices[name]) : name)
+  const label = (name, choices) => Object.hasOwn(choices, name) ? escape(t(...choices[name])) : originalText(name)
   const item = (title, value) => `<dt>${title}</dt><dd>${value}</dd>`
   return `<div class="work-shortcuts">${project.hidden_at
     ? pageLink('workspace.html', t('返回招募管理', 'Back to my projects'), { tab: 'manage' })
     : pageLink('publish.html', t('返回招募', 'Back to recruitment'), { id: project.id })}</div>
-    ${revisions.items.map(({ revision, created_at, actor_id, terms }, index) => `<details class="work-panel" ${index === 0 ? 'open' : ''}>
+    ${revisions.items.map(({ revision, created_at, actor_id, terms }, index) => `<details class="work-panel" data-recruitment-revision="${revision}"
+      ${(openRevisions?.has(revision) ?? (index === 0)) ? 'open' : ''}>
       <summary>${t(`版本 ${revision}`, `Version ${revision}`)} · ${beijingDate(created_at)}</summary>
       <p class="work-note">${t('操作账号编号', 'Actor ID')} · ${actor_id}</p>
-      <h2>${escape(terms.title)}</h2>
+      <h2>${originalText(terms.title)}</h2>
+      ${originalLanguageNote(recruitmentText(terms))}
       <dl class="article-provenance" style="grid-template-columns:max-content minmax(0,1fr)">
         ${item(t('类别', 'Category'), label(terms.category, categories))}
         ${item(t('方向', 'Focus'), label(terms.direction, directions))}
-        ${terms.summary ? item(t('项目简介', 'Project summary'), escape(terms.summary)) : ''}
-        ${item(t('目标', 'Goal'), escape(terms.goal))}
-        ${item(t('成果', 'Outcome'), escape(terms.expected_output))}
+        ${terms.summary ? item(t('项目简介', 'Project summary'), originalText(terms.summary)) : ''}
+        ${item(t('目标', 'Goal'), originalText(terms.goal))}
+        ${item(t('成果', 'Outcome'), originalText(terms.expected_output))}
         ${Object.entries(dateFields).map(([key, text]) => item(t(...text), beijingDate(terms[key]))).join('')}
         ${terms.club_id ? item(t('社团编号', 'Club ID'), terms.club_id) : ''}
       </dl>
       ${terms.roles.map((role) => `<section class="work-row">
-        <div class="row-content"><h3>${escape(role.name)}</h3>
+        <div class="row-content"><h3>${originalText(role.name)}</h3>
           <p>${role.is_open ? t('招募中', 'Open') : t('已关闭', 'Closed')} · ${t(`${role.capacity} 个名额`, `${role.capacity} places`)}
             · ${t(`每周 ${role.min_hours} 小时`, `${role.min_hours} hours / week`)}
             · ${role.accepts_beginners ? t('接收新手', 'Beginners welcome') : t('需要相关经验', 'Prior experience required')}</p>
-          <p>${t('所需基础', 'Prerequisites')} · ${escape(role.prerequisites)}</p>
-          <p>${t('岗位职责', 'Responsibilities')} · ${escape(role.responsibilities)}</p>
-          ${role.required_skills.length ? `<p>${t('所需技能', 'Skills')} · ${escape(role.required_skills.join(' / '))}</p>` : ''}
+          <p>${t('所需基础', 'Prerequisites')} · ${originalText(role.prerequisites)}</p>
+          <p>${t('岗位职责', 'Responsibilities')} · ${originalText(role.responsibilities)}</p>
+          ${role.required_skills.length ? `<p>${t('所需技能', 'Skills')} · ${role.required_skills.map(originalText).join(' / ')}</p>` : ''}
         </div></section>`).join('')}
     </details>`).join('') || `<p class="work-note">${t('暂无已保存的招募版本。', 'No recorded recruitment versions yet.')}</p>`}
     <nav class="work-shortcuts" aria-label="${t('招募版本分页', 'Recruitment history pages')}">
@@ -184,7 +190,7 @@ function eventsView() {
     ? pageLink('workspace.html', t('返回招募管理', 'Back to my projects'), { tab: 'manage' })
     : pageLink('publish.html', t('返回招募', 'Back to recruitment'), { id: project.id })
   return `<div class="work-shortcuts">${back}</div>
-    <section class="work-panel"><h2>${escape(project.title)}</h2>
+    <section class="work-panel"><h2>${originalText(project.title)}</h2>${originalLanguageNote(project.title)}
       ${events.items.length ? `<ol class="activity-list">${events.items.map((event) => {
         const action = Object.hasOwn(recruitmentActions, event.action) ? t(...recruitmentActions[event.action]) : event.action
         const application = event.application_id ? ` · ${t('申请编号', 'Application ID')} ${event.application_id}` : ''
@@ -202,7 +208,8 @@ function eventsView() {
 
 function copyView() {
   const choices = managedClubs.filter((club) => club.active)
-  return `<section class="work-panel work-single"><h2>${escape(project.title)}</h2>
+  return `<section class="work-panel work-single"><h2>${originalText(project.title)}</h2>
+    ${originalLanguageNote(project.title, choices.map((club) => club.name))}
     <p class="work-note">${t('设置新一轮时间后保存草稿。时间按北京时间填写。', 'Set the dates for the new recruitment round in China time, then save a draft.')}</p>
     <form method="post" class="work-form" data-copy-form>
       <fieldset ${saving ? 'disabled' : ''}>
@@ -210,7 +217,8 @@ function copyView() {
           ${Object.entries(dateFields).map(([name, text]) => textInput(name, t(...text), copyDates[name], 'type="datetime-local" required')).join('')}
           ${choices.length ? `<label class="field wide">${t('关联社团（选填）', 'Club affiliation (optional)')}
             <select name="club_id"><option value="">${t('不关联社团', 'No club affiliation')}</option>
-              ${choices.map((club) => `<option value="${club.id}" ${copyDates.club_id === String(club.id) ? 'selected' : ''}>${escape(club.name)}</option>`).join('')}
+              ${choices.map((club) => `<option value="${club.id}" ${originalTextAttrs(club.name)}
+                ${copyDates.club_id === String(club.id) ? 'selected' : ''}>${escape(club.name)}</option>`).join('')}
             </select></label>` : ''}
         </div>
         <div class="form-actions"><button class="primary-button" type="submit">${t('复制为新草稿', 'Create copied draft')}</button>
@@ -439,15 +447,18 @@ function projectForm() {
   const recorded = current && !choices.some((club) => club.id === current)
     ? [{ id: current, name: t(`现有归属 #${current}`, `Current affiliation #${current}`) }] : []
   const clubOptions = [...choices, ...recorded]
+  const languageNote = originalLanguageNote(recruitmentText(draft, roles), choices.map((club) => club.name))
   return `${project ? recruitmentConflictPanel() : outlinePanel()}<form method="post" class="work-form" data-project-form>
     <fieldset ${saving || fieldConflicts.length ? 'disabled' : ''}>
       <section class="work-panel form-grid" data-project-fields>
+        ${languageNote ? `<div class="wide">${languageNote}</div>` : ''}
         ${textInput('title', t('项目名称', 'Project name'), draft.title, 'required minlength="5" maxlength="60"', true)}
         ${select('category', t('项目类别', 'Category'), categories, draft.category)}
         ${select('direction', t('项目方向', 'Project focus'), directions, draft.direction)}
         ${clubOptions.length ? `<label class="field wide">${t('关联社团（选填）', 'Club affiliation (optional)')}
           <select name="club_id"><option value="">${t('不关联社团', 'No club affiliation')}</option>
-          ${clubOptions.map((club) => `<option value="${club.id}" ${draft.club_id === String(club.id) ? 'selected' : ''}>${escape(club.name)}</option>`).join('')}
+          ${clubOptions.map((club) => `<option value="${club.id}" ${originalTextAttrs(club.name)}
+            ${draft.club_id === String(club.id) ? 'selected' : ''}>${escape(club.name)}</option>`).join('')}
           </select></label>` : ''}
         ${textArea('summary', t('项目简介', 'Project summary'), draft.summary, !project)}
         ${textArea('goal', t('项目目标', 'Project goal'), draft.goal)}
@@ -468,6 +479,10 @@ function projectForm() {
 }
 
 function storeDraft() {
+  const shown = root.querySelectorAll('[data-recruitment-revision]')
+  if (shown.length) {
+    openRevisions = new Set(Array.from(shown).filter((entry) => entry.open).map((entry) => Number(entry.dataset.recruitmentRevision)))
+  }
   const panel = root.querySelector('[data-outline-panel]')
   if (panel) {
     outlineOpen = panel.open
