@@ -112,7 +112,8 @@
       $('#ai-form').dataset.assistantMode = mode;
       $('#ai-note').lastChild.textContent = mode === 'projects'
         ? '可以说说兴趣或技能，每周投入时间选填。' : '可直接提问。登录后获取 AI 解答，回答下方可以继续追问。';
-      if (mode === 'projects') $('#ai-response').hidden = true;
+      const conversation = $('#ai-response');
+      conversation.hidden = mode === 'projects' || !conversation.childElementCount;
     }
     renderPrompts();
     i18n.localize($('.hero-content'));
@@ -198,6 +199,19 @@
     if (title) { title.tabIndex = -1; title.focus({preventScroll:true}); }
   }
   $('#dialog-close').addEventListener('click', () => dialog.close());
+  if (liveHome) {
+    let sourceFocus;
+    document.addEventListener('tongyan:experience-source', ({ detail: { label, markup, link } }) => {
+      sourceFocus = { link, entry: link.closest('[data-experience-entry]') };
+      openDialog(label, markup);
+    });
+    dialog.addEventListener('close', () => {
+      if (!sourceFocus) return;
+      const { link, entry } = sourceFocus;
+      sourceFocus = null;
+      (link.isConnected ? link : entry?.querySelector('[data-toggle-experience]'))?.focus();
+    });
+  }
   dialog.addEventListener('click', event => { if (event.target === dialog) { const rect = dialog.getBoundingClientRect(); if(event.clientX<rect.left||event.clientX>rect.right||event.clientY<rect.top||event.clientY>rect.bottom)dialog.close(); } });
   function showProject(id) {
     const project = projects.find(item => item.id === id);
@@ -246,7 +260,7 @@
     }
     if (action === 'followup') { dialog.close(); setMode('knowledge'); input.value = i18n.text('新手参加植物识别项目，可以从哪些任务开始？'); input.focus(); $('#ai-form').scrollIntoView({behavior:reducedMotion.matches?'instant':'smooth',block:'center'}); }
     if (action === 'explain') { setMode('projects'); input.focus(); $('#ai-form').scrollIntoView({behavior:reducedMotion.matches?'instant':'smooth',block:'center'}); }
-    if (action === 'dismiss-response') { $('#ai-response').hidden = true; if (liveHome) input.focus(); }
+    if (action === 'dismiss-response') $('#ai-response').hidden = true;
   });
   function answerHeader() { return `<div class="response-title"><span class="assistant-icon">${icon('sparkles')}</span><strong>同研 AI</strong><span class="sample-badge">本地示例回答</span><button type="button" class="text-button" data-action="dismiss-response" aria-label="收起回答">${icon('close')}</button></div>`; }
   function buildProjectAnswer(question) {

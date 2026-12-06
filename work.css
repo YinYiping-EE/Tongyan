@@ -8,9 +8,18 @@ body[data-page] .page-footer,body[data-page] .page-footer>span:first-child{color
 .home-account-menu summary{cursor:pointer;padding:12px 4px;max-width:15ch;overflow:hidden;text-overflow:ellipsis;font-weight:650}
 .home-account-actions{position:absolute;z-index:3;right:0;top:100%;display:grid;gap:5px;min-width:200px;padding:12px 16px;background:#fff;border:1px solid #dde6f0;border-radius:9px}
 .home-account-actions .text-button{min-height:44px;justify-content:flex-start}
-.experience-panel.ai-response {
+.experience-conversation {
   max-width: 820px;
   margin: 12px auto 28px;
+  text-align: left;
+}
+.experience-clear {
+  display: flex;
+  margin-inline-start: auto;
+}
+.experience-panel.ai-response {
+  max-width: 820px;
+  margin: 8px 0 12px;
   padding: clamp(16px, 3vw, 28px);
   border-color: #dce6f0;
   border-radius: 16px;
@@ -29,13 +38,25 @@ body[data-page] .page-footer,body[data-page] .page-footer>span:first-child{color
   letter-spacing: -.02em;
   overflow-wrap: anywhere;
 }
-.experience-panel [data-action="dismiss-response"] {
-  flex: 0 0 44px;
-  min-height: 44px;
-  border-radius: 8px;
-  color: #526c84;
+.experience-entry-title { min-width: 0; }
+.experience-panel .response-title .experience-entry-title p {
+  margin: 3px 0 0;
+  font-size: 12px;
 }
-.experience-panel [data-action="dismiss-response"]:hover { background: var(--pale); color: var(--ink); }
+.experience-panel [data-toggle-experience] {
+  flex-shrink: 0;
+  min-height: 44px;
+}
+.experience-panel [data-toggle-experience][aria-expanded="false"] { margin-bottom: 0; }
+.experience-source-quote {
+  margin: 16px 0;
+  padding: 12px 16px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--pale);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
 .experience-panel [data-model-heading] {
   margin: 0 0 9px;
   color: #365773;

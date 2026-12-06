@@ -257,7 +257,7 @@ document.addEventListener('tongyan:find-projects', (event) => {
   const question = event.detail.normalize('NFKC')
   if (recruitmentQuestions.some((pattern) => pattern.test(question))) {
     document.querySelector('[data-mode="knowledge"]').click()
-    if (currentContext?.kind === 'article') clearExperienceContext()
+    if (currentContext?.kind === 'article') resetExperienceContext()
     searchExperience(event.detail, null, true)
     return
   }
@@ -281,7 +281,11 @@ document.addEventListener('tongyan:find-projects', (event) => {
 })
 
 const experienceOutput = document.getElementById('ai-response')
-experienceOutput.classList.add('experience-panel')
+experienceOutput.classList.replace('ai-response', 'experience-conversation')
+experienceOutput.removeAttribute('aria-live')
+const clearConversation = document.createElement('button')
+clearConversation.type = 'button'
+clearConversation.className = 'text-button experience-clear'
 const experienceInput = document.getElementById('ai-input')
 const askButton = document.getElementById('ask-button')
 const sourceParams = new URLSearchParams(location.search)
@@ -295,6 +299,33 @@ contextRow.hidden = true
 experienceInput.before(contextRow)
 let currentContext = null
 let experience
+let experienceId = 0
+const conversation = []
+
+function addExperience(state) {
+  const element = document.createElement('article')
+  element.className = 'ai-response experience-panel'
+  element.dataset.experienceEntry = ''
+  element.setAttribute('aria-live', 'polite')
+  experience = { ...state, id: ++experienceId, element }
+  element.setAttribute('aria-labelledby', `experience-title-${experience.id}`)
+  conversation.unshift(experience)
+  experienceOutput.prepend(clearConversation, element)
+  if (conversation.length > 3) {
+    const removed = conversation.pop()
+    removed.modelController?.abort()
+    removed.element.remove()
+  }
+  clearConversation.textContent = t('清空对话', 'Clear conversation')
+  experienceOutput.setAttribute('aria-label', t('问答记录', 'Question history'))
+  experienceOutput.hidden = false
+  return experience
+}
+
+function entryFor(target) {
+  const container = target.closest('[data-experience-entry]')
+  return conversation.find((state) => state.element === container)
+}
 
 function renderContext() {
   contextRow.hidden = !currentContext
@@ -335,10 +366,10 @@ async function openArticleContext() {
   } catch (error) {
     if (error.status === 404 && currentContext === scope && !askButton.disabled) {
       currentContext = null
-      experience = { question: '', articleId: scope.id, result: { kind: 'unavailable', article_context_unavailable: true } }
+      addExperience({ question: '', articleId: scope.id, result: { kind: 'unavailable', article_context_unavailable: true } })
       renderContext()
       experienceOutput.hidden = false
-      renderExperience()
+      renderExperience(experience)
     }
   } finally {
     clearTimeout(timeout)
@@ -395,7 +426,7 @@ function guideAnswer(question) {
 
 function experienceExcerpts(items, canFollowUp = true, verified = false) {
   return `<ul class="experience-results">${items.map((item) => `<li>
-    <h3><a class="experience-title" href="${escape(experienceSource(item, verified))}">${escape(item.title)}</a></h3>
+    <h3><a class="experience-title" data-experience-source href="${escape(experienceSource(item, verified))}">${escape(item.title)}</a></h3>
     <p>${escape(item.excerpt)}</p>
     <p class="article-meta">${escape(item.source)} · v${item.revision} · ${beijingDate(item.updated_at)}</p>
     ${canFollowUp && !(currentContext?.kind === 'article' && currentContext.id === item.id)
@@ -428,7 +459,7 @@ function modelExtracts(state) {
     return `<h3 data-model-heading tabindex="-1">${t('同研回答', 'Tongyan answer')}</h3>
       <ol class="experience-answer${summaries.length === 1 ? ' experience-answer-single' : ''}">${summaries.map((item, index) => `<li><div class="experience-answer-row">
         <p>${escape(item.summary)}</p>
-        <a class="experience-citation" href="${escape(experienceSource(item))}">${t(`原文 ${index + 1}`, `Source ${index + 1}`)}</a>
+        <a class="experience-citation" data-experience-source href="${escape(experienceSource(item))}">${t(`原文 ${index + 1}`, `Source ${index + 1}`)}</a>
       </div></li>`).join('')}</ol>
       <details class="experience-disclosure"><summary>${t('查看引文与版本', 'View excerpts and versions')}</summary>
         ${experienceExcerpts(state.modelItems, true, true)}</details>`
@@ -465,29 +496,38 @@ function previousAnswer(state) {
   return state.generalAnswer || state.modelItems?.map((item) => item.summary).filter(Boolean).join('\n')
 }
 
-function followupForm() {
+function followupForm(id) {
   const ideas = [t('第一步具体怎么做？', 'What exactly is the first step?'),
     t('有哪些常见的坑？', 'What are the common mistakes?'), t('能举个例子吗？', 'Can you give an example?')]
   return `<form class="experience-followup" data-followup-form>
-    <label for="experience-followup-input">${t('继续追问', 'Ask a follow-up')}</label>
+    <label for="experience-followup-input-${id}">${t('继续追问', 'Ask a follow-up')}</label>
     <div class="experience-followup-ideas">${ideas.map((idea) => `<button type="button" class="chip chip-action"
       data-followup-idea="${escape(idea)}">${escape(idea)}</button>`).join('')}</div>
     <div class="experience-followup-controls">
-      <textarea id="experience-followup-input" rows="2" maxlength="500" required aria-describedby="experience-followup-hint"
+      <textarea id="experience-followup-input-${id}" data-followup-input rows="2" maxlength="500" required
+        aria-describedby="experience-followup-hint-${id}"
         placeholder="${t('接着这条回答，你还想了解什么？', 'What would you like to explore in this answer?')}"></textarea>
       <button type="submit" class="primary-button">${t('发送追问', 'Send follow-up')}${icon('arrow-up-right')}</button>
     </div>
-    <small class="experience-followup-hint" id="experience-followup-hint">${t('Enter 发送，Shift + Enter 换行。每次回答最多计 1 次今日 AI 额度。',
+    <small class="experience-followup-hint" id="experience-followup-hint-${id}">${t('Enter 发送，Shift + Enter 换行。每次回答最多计 1 次今日 AI 额度。',
       'Press Enter to send and Shift + Enter for a new line. Each answer counts at most once toward today’s AI allowance.')}</small></form>`
 }
 
-function renderExperience() {
-  if (!experience) return
-  const { result, failed, question } = experience
+function sourceItems(state) {
+  const search = state.result?.kind === 'articles' ? state.result.items : []
+  return [...(state.modelItems ?? []), ...(state.modelPending ?? []), ...search]
+}
+
+function renderExperience(experience) {
+  if (!experience?.element.isConnected) return
+  const { element, id, collapsed, result, failed, question } = experience
   const guide = !libraryOnly && !experience.articleId && (failed || result?.kind === 'articles') ? guideAnswer(question) : ''
-  const title = result?.kind === 'recruitment' ? t('项目招募信息', 'Recruitment details')
-    : question && (!result || result.kind === 'articles') ? question
-      : result?.kind === 'articles' ? t('经验库入门建议', 'Starter advice from the library') : t('查询结果', 'Search results')
+  const recruitment = experience.recruitmentOnly || experience.projectId || ['recruitment', 'projects'].includes(result?.kind)
+  const mode = recruitment ? t('招募查询', 'Recruitment lookup') : t('问经验', 'Ask Experience')
+  const title = question || (result?.kind === 'articles'
+    ? t('经验库入门建议', 'Starter advice from the library') : t('查询结果', 'Search results'))
+  const sources = new Set(sourceItems(experience).map(({ id, revision }) => `${id}:${revision}`)).size
+    + Number(Boolean(guide)) + Number(result?.kind === 'recruitment')
   const libraryLink = pageLink('library.html', t('浏览经验库', 'Browse the library') + icon('arrow-right'), {}, 'text-button experience-library-link')
   let content = `<p>${t('正在查询…', 'Searching…')}</p>`
   if (failed) {
@@ -525,26 +565,32 @@ function renderExperience() {
   const prior = experience.previousTurn
   const priorDisclosure = prior ? `<details class="experience-disclosure experience-previous"><summary>${t('查看上一轮问答', 'Previous exchange')}</summary>
     <strong>${escape(prior.question || t('经验库入门建议', 'Starter advice'))}</strong><p>${escape(prior.answer)}</p></details>` : ''
-  const followupMarkup = previousAnswer(experience) && !experience.modelController ? followupForm() : ''
-  experienceOutput.setAttribute('aria-label', title)
-  const keepHeadingFocus = document.activeElement === experienceOutput.querySelector('.response-title h2')
-  const keepStopFocus = document.activeElement?.matches('[data-stop-experience]')
-  experienceOutput.innerHTML = `<header class="response-title"><h2 tabindex="-1">${escape(title)}</h2>
-    <button class="text-button" type="button" data-action="dismiss-response" aria-label="${t('收起结果', 'Hide results')}">${icon('close')}</button>
-    </header>${content}${priorDisclosure}${followupMarkup}`
-  const followup = experienceOutput.querySelector('#experience-followup-input')
+  const followupMarkup = previousAnswer(experience) && !experience.modelController ? followupForm(id) : ''
+  const active = document.activeElement
+  const keepHeadingFocus = active === element.querySelector('.response-title h2')
+  const keepToggleFocus = active === element.querySelector('[data-toggle-experience]')
+  const keepStopFocus = element.contains(active) && active.matches('[data-stop-experience]')
+  const count = t(`${sources} 条来源`, `${sources} ${sources === 1 ? 'source' : 'sources'}`)
+  element.innerHTML = `<header class="response-title">
+      <div class="experience-entry-title"><h2 id="experience-title-${id}" tabindex="-1">${escape(title)}</h2>
+        <p>${mode}${collapsed ? ' · ' + count : ''}</p>
+      </div>
+      <button class="text-button" type="button" data-toggle-experience aria-expanded="${!collapsed}"
+        aria-controls="experience-entry-${id}">${collapsed ? t('展开结果', 'Show results') : t('收起结果', 'Hide results')}</button>
+    </header><div id="experience-entry-${id}" ${collapsed ? 'hidden' : ''}>${content}${priorDisclosure}${followupMarkup}</div>`
+  const followup = element.querySelector('[data-followup-input]')
   if (followup) followup.value = experience.followupDraft || ''
-  if (keepHeadingFocus) experienceOutput.querySelector('h2').focus({ preventScroll: true })
+  if (keepHeadingFocus) element.querySelector('h2').focus({ preventScroll: true })
+  if (keepToggleFocus) element.querySelector('[data-toggle-experience]').focus({ preventScroll: true })
   if (keepStopFocus) {
-    const next = experienceOutput.querySelector('[data-stop-experience], [data-extract-experience], [data-model-heading]')
-      || experienceOutput.querySelector('h2')
+    const next = element.querySelector('[data-stop-experience], [data-extract-experience], [data-model-heading]')
+      || element.querySelector('h2')
     next.focus({ preventScroll: true })
   }
-  document.dispatchEvent(new CustomEvent('tongyan:home-render', { detail: experienceOutput }))
+  document.dispatchEvent(new CustomEvent('tongyan:home-render', { detail: element }))
 }
 
-async function extractExperience(focusButton = false) {
-  const state = experience
+async function extractExperience(state, focusButton = false) {
   if (state.modelController) return
   const controller = new AbortController()
   state.modelController = controller
@@ -554,79 +600,85 @@ async function extractExperience(focusButton = false) {
   state.modelStage = undefined
   state.stopped = false
   state.modelPending = []
-  renderExperience()
-  if (focusButton) experienceOutput.querySelector('h2')?.focus({ preventScroll: true })
+  renderExperience(state)
+  if (focusButton) state.element.querySelector('h2')?.focus({ preventScroll: true })
   const timeout = setTimeout(() => controller.abort(), 32000)
   try {
     const { items, general_answer } = await api.knowledge.streamAnswer(state.question, (update) => {
-      if (experience !== state || experienceOutput.hidden) return
+      if (!state.element.isConnected) return
       if (update.kind === 'progress') state.modelStage = update.stage
       else state.modelPending.push(update.item)
-      renderExperience()
+      renderExperience(state)
     }, controller.signal, state.articleId, libraryOnly || Boolean(state.previousTurn), i18n.language, state.previousTurn)
     controller.signal.throwIfAborted()
     state.modelItems = items
     state.generalAnswer = general_answer
   } catch (error) {
-    if (focusButton && isUnauthorized(error) && experience === state && !experienceOutput.hidden) goToSignIn()
+    if (focusButton && isUnauthorized(error) && state.element.isConnected && !experienceOutput.hidden) goToSignIn()
     else state.modelError = error?.code || 'ANSWER_INCOMPLETE'
   } finally {
     clearTimeout(timeout)
     refreshQuota()
     state.modelController = null
     state.modelPending = []
-    if (experience === state && !experienceOutput.hidden) {
-      const keepFocus = focusButton && document.activeElement === experienceOutput.querySelector('h2')
-      renderExperience()
+    if (state.element.isConnected) {
+      const keepFocus = focusButton && !state.collapsed && document.activeElement === state.element.querySelector('h2')
+      renderExperience(state)
       if (keepFocus) {
-        experienceOutput.querySelector('[data-model-heading], [data-extract-experience]')?.focus({ preventScroll: true })
+        state.element.querySelector('[data-model-heading], [data-extract-experience]')?.focus({ preventScroll: true })
       }
     }
   }
 }
 
-async function searchExperience(question, projectId = null, recruitmentOnly = false, previousTurn = undefined) {
+async function searchExperience(question, projectId = null, recruitmentOnly = false, previousTurn = undefined, retry = null) {
   if (askButton.disabled) return
-  experience?.modelController?.abort()
   if (!question && currentContext?.kind === 'project') currentContext = null
-  const articleId = currentContext?.kind === 'article' ? currentContext.id : undefined
-  const previousRevision = articleId ? currentContext.revision : undefined
-  experience = { question, articleId, projectId, recruitmentOnly, previousTurn }
+  const scope = retry ? retry.scope : currentContext
+  const articleId = scope?.kind === 'article' ? scope.id : undefined
+  const previousRevision = articleId ? scope.revision : undefined
+  const state = retry ?? addExperience({ question, articleId, projectId, recruitmentOnly, previousTurn, scope })
+  state.failed = false
   askButton.disabled = true
   askButton.setAttribute('aria-busy', 'true')
   renderContext()
   experienceOutput.hidden = false
-  renderExperience()
-  experienceOutput.scrollIntoView({ block: 'nearest' })
+  renderExperience(state)
+  state.element.scrollIntoView({ block: 'nearest' })
   const controller = new AbortController()
+  state.searchController = controller
   const timeout = setTimeout(() => controller.abort(), 8000)
   try {
-    const previousProject = currentContext?.kind === 'project' ? currentContext.id : undefined
+    const previousProject = scope?.kind === 'project' ? scope.id : undefined
     const result = await api.knowledge.search(question, projectId, controller.signal, previousProject, articleId,
-      currentContext?.role?.id, Boolean(previousTurn) || (libraryOnly && !recruitmentOnly), !projectId && !recruitmentOnly)
-    experience.result = recruitmentOnly && result.kind === 'articles' ? { kind: 'unavailable' } : result
-    if (result.kind === 'recruitment') {
+      scope?.role?.id, Boolean(previousTurn) || (libraryOnly && !recruitmentOnly), !projectId && !recruitmentOnly)
+    if (!state.element.isConnected) return
+    state.result = recruitmentOnly && result.kind === 'articles' ? { kind: 'unavailable' } : result
+    if (experience === state && result.kind === 'recruitment') {
       const role = result.role_ids?.length === 1
         ? result.project.roles.find((item) => item.id === result.role_ids[0]) : undefined
       currentContext = { kind: 'project', id: result.project.id, title: result.project.title, role }
-    } else if (result.article_context) {
+    } else if (experience === state && result.article_context) {
       useArticleContext(result.article_context, previousRevision)
-    } else if (result.context_unavailable || result.article_context_unavailable || result.kind === 'projects') {
+      state.scope = currentContext
+    } else if (experience === state && (result.context_unavailable || result.article_context_unavailable || result.kind === 'projects')) {
       currentContext = null
     }
   } catch {
-    experience.failed = true
+    state.failed = true
   } finally {
     clearTimeout(timeout)
-    askButton.disabled = false
-    askButton.removeAttribute('aria-busy')
-    renderContext()
-    renderExperience()
+    state.searchController = null
+    if (state.element.isConnected) {
+      askButton.disabled = false
+      askButton.removeAttribute('aria-busy')
+      renderContext()
+      renderExperience(state)
+    }
   }
-  const state = experience
   if (!projectId && !recruitmentOnly && state.result?.kind === 'articles' && state.result.model_available) {
-    if ((api.auth.account() || await accountReady) && experience === state && !experienceOutput.hidden
-        && state.modelItems === undefined && !state.modelError) extractExperience()
+    if ((api.auth.account() || await accountReady) && state.element.isConnected && !state.modelController
+        && state.modelItems === undefined && !state.modelError) extractExperience(state)
   }
 }
 
@@ -636,29 +688,79 @@ document.addEventListener('tongyan:search-experience', (event) => {
 })
 
 experienceOutput.addEventListener('input', (event) => {
-  if (event.target.id === 'experience-followup-input') experience.followupDraft = event.target.value
+  const state = entryFor(event.target)
+  if (state && event.target.matches('[data-followup-input]')) state.followupDraft = event.target.value
 })
 experienceOutput.addEventListener('submit', (event) => {
   if (!event.target.matches('[data-followup-form]')) return
   event.preventDefault()
+  const state = entryFor(event.target)
+  if (!state) return
   const field = event.target.querySelector('textarea')
   const question = field.value.trim()
-  const answer = previousAnswer(experience)
-  if (!question || !answer || askButton.disabled || experience.modelController) { field.focus(); return }
+  const answer = previousAnswer(state)
+  if (!question || !answer || askButton.disabled || state.modelController) { field.focus(); return }
+  currentContext = state.scope?.kind === 'article' ? state.scope : null
   experienceInput.value = question
-  searchExperience(question, null, false, { question: experience.question, answer })
-  experienceOutput.querySelector('h2')?.focus({ preventScroll: true })
+  state.followupDraft = ''
+  field.value = ''
+  searchExperience(question, null, false, { question: state.question, answer })
+  experience?.element.querySelector('h2')?.focus({ preventScroll: true })
 })
 
 experienceOutput.addEventListener('keydown', (event) => {
-  if (event.target.id !== 'experience-followup-input' || event.key !== 'Enter') return
+  if (!event.target.matches('[data-followup-input]') || event.key !== 'Enter') return
   // Enter confirms IME candidates (keyCode 229); only a plain Enter sends the follow-up.
   if (event.shiftKey || event.ctrlKey || event.altKey || event.metaKey || event.isComposing || event.keyCode === 229) return
   event.preventDefault()
   event.target.form.requestSubmit()
 })
 
+function showExperienceSource(event, link, entry) {
+  if (event.button || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return
+  const source = sourceItems(entry).find((item) => [experienceSource(item), experienceSource(item, false)]
+    .includes(link.getAttribute('href')))
+  if (!source) return
+  event.preventDefault()
+  const label = t('文章来源', 'Article source')
+  const markup = `<h2 id="dialog-title">${escape(source.title)}</h2>
+    <p class="article-meta">${escape(source.source)} · v${source.revision} · ${beijingDate(source.updated_at)}</p>
+    <blockquote class="experience-source-quote">${escape(source.excerpt)}</blockquote>
+    <a class="primary-button" href="${escape(link.getAttribute('href'))}" target="_blank" rel="noopener">
+      ${t('在新标签页阅读原文', 'Read the article in a new tab')}</a>`
+  document.dispatchEvent(new CustomEvent('tongyan:experience-source', { detail: { label, markup, link } }))
+}
+
+clearConversation.addEventListener('click', () => {
+  for (const state of conversation.splice(0)) {
+    state.searchController?.abort()
+    state.modelController?.abort()
+    state.element.remove()
+  }
+  experience = undefined
+  askButton.disabled = false
+  askButton.removeAttribute('aria-busy')
+  clearConversation.remove()
+  experienceOutput.hidden = true
+  resetExperienceContext()
+  experienceInput.value = ''
+  experienceInput.focus()
+})
+
 experienceOutput.addEventListener('click', (event) => {
+  const experience = entryFor(event.target)
+  if (!experience) return
+  const toggle = event.target.closest('[data-toggle-experience]')
+  if (toggle) {
+    experience.collapsed = !experience.collapsed
+    renderExperience(experience)
+    return
+  }
+  const sourceLink = event.target.closest('[data-experience-source]')
+  if (sourceLink) {
+    showExperienceSource(event, sourceLink, experience)
+    return
+  }
   if (event.target.closest('[data-stop-experience]')) {
     if (experience?.modelController) {
       experience.stopped = true
@@ -668,7 +770,7 @@ experienceOutput.addEventListener('click', (event) => {
   }
   const idea = event.target.closest('[data-followup-idea]')
   if (idea) {
-    const field = experienceOutput.querySelector('#experience-followup-input')
+    const field = experience.element.querySelector('[data-followup-input]')
     field.value = idea.dataset.followupIdea
     experience.followupDraft = field.value
     field.focus()
@@ -686,25 +788,23 @@ experienceOutput.addEventListener('click', (event) => {
   if (event.target.closest('[data-retry-experience]') && experience?.failed) {
     experienceInput.value = experience.question
     experienceInput.focus()
-    searchExperience(experience.question, experience.projectId, experience.recruitmentOnly, experience.previousTurn)
+    searchExperience(experience.question, experience.projectId, experience.recruitmentOnly, experience.previousTurn, experience)
     return
   }
-  if (event.target.closest('[data-extract-experience]')) extractExperience(true)
-  if (event.target.closest('[data-action="dismiss-response"]')) experience?.modelController?.abort()
+  if (event.target.closest('[data-extract-experience]')) extractExperience(experience, true)
   const followUp = event.target.closest('[data-followup-article]')
   if (!followUp || askButton.disabled || experience?.modelController || experience?.result?.kind !== 'articles') return
-  const items = [...experience.result.items, ...(experience.modelItems ?? [])]
+  const items = sourceItems(experience)
   const article = items.find((item) => item.id === readId(followUp.dataset.followupArticle))
   if (!article) return
   useArticleContext(article)
   renderContext()
-  renderExperience()
+  conversation.forEach(renderExperience)
   experienceInput.focus()
   experienceInput.select()
 })
 
-function clearExperienceContext() {
-  experience?.modelController?.abort()
+function resetExperienceContext() {
   currentContext = null
   const url = new URL(location.href)
   url.searchParams.delete('about')
@@ -712,12 +812,11 @@ function clearExperienceContext() {
   url.searchParams.delete('about_revision')
   history.replaceState(history.state, '', url)
   renderContext()
-  experienceOutput.hidden = true
 }
 
 contextRow.addEventListener('click', (event) => {
   if (event.target.closest('[data-clear-context]')) {
-    clearExperienceContext()
+    resetExperienceContext()
     experienceInput.focus()
   }
 })
@@ -728,7 +827,7 @@ const accountReady = (async () => {
   renderAccount()
   if (!account) return false
   refreshQuota()
-  if (experience?.result?.model_available && !experienceOutput.hidden) renderExperience()
+  conversation.forEach(renderExperience)
   const { items } = await api.favorites.list()
   favorites = new Set(items.map((item) => item.project_id))
   syncFavoriteButtons()
@@ -782,7 +881,14 @@ async function toggleFavorite(id) {
 
 const keys = Object.keys(sections)
 document.getElementById('home-next-projects').addEventListener('click', nextProjects)
-document.addEventListener('tongyan:languagechange', () => { keys.forEach(render); renderContext(); renderExperience(); renderAccount() })
+document.addEventListener('tongyan:languagechange', () => {
+  keys.forEach(render)
+  renderContext()
+  clearConversation.textContent = t('清空对话', 'Clear conversation')
+  experienceOutput.setAttribute('aria-label', t('问答记录', 'Question history'))
+  conversation.forEach(renderExperience)
+  renderAccount()
+})
 document.addEventListener('click', (event) => {
   const button = event.target.closest('[data-home-retry]')
   if (button) load(button.dataset.homeRetry)
