@@ -265,6 +265,7 @@ export interface MatchInput {
   limit_directions?: boolean
   flexible?: boolean
   limit_hours?: boolean
+  description?: string
 }
 export type MatchPreviewInput = MatchInput
 export interface MatchIntent {
@@ -311,6 +312,8 @@ export interface MatchResult {
     direction_points?: number
     time_points?: number
     ranking_score?: number
+    preference_rank?: 1 | 2
+    matched_preference?: string
     semantic_similarity?: number
     semantic_score?: number
     preparation_articles: SourceArticle[]

@@ -13,6 +13,9 @@ const schedules = [
   ['每周三次，每次30到60分钟', 1.5, 3], ['最多每周三小时', 3, undefined, true],
   ['我只有周末有空，每周三到五小时', 3, 5],
   ['I can spend half an hour a week', 0.5], ['up to four hours per week', 4, undefined, true],
+  ['I know Python and have 4 hours per week. I prefer computer vision, but data collection is also fine.', 4, undefined, true],
+  ['我每周可用四小时，首选计算机视觉，数据采集也可以。', 4, undefined, true],
+  ['I have about 4 hours per week', 4], ['每周四小时', 4],
   ['30 minutes per day', 3.5], ['weekly: 3 hours to 5 hours', 3, 5],
 ]
 for (const [description, low, high, limited = false] of schedules) {

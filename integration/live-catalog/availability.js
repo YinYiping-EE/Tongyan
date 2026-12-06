@@ -7,7 +7,7 @@ const number = `(?:-?\\d+(?:\\.\\d+)?|${chinese}|half|半|${words.join('|')})`
 const unit = '(?:小时|钟头|分钟|hours?\\b|hrs?\\b|h\\b|minutes?\\b|mins?\\b)'
 const amount = `(${number})\\s*(个?半)?\\s*(?:个|an\\s+)?\\s*`
 const amounts = new RegExp(`(?<![a-z0-9.])${amount}(?:(${unit})?\\s*(?:[-–~至到]|to)\\s*${amount})?(${unit})(半)?`, 'gi')
-const modifiers = '(?:(?:我|至少|最多|不超过|不多于|至多|只有|只剩|只能|大约|大概|约|可以|能够|能|可|想|投入|参与|安排|拿出|腾出|抽出|空闲|有|合计|总共|一共|总计|共计|总|共)\\s*)*'
+const modifiers = '(?:(?:我|至少|最多|不超过|不多于|至多|只有|只剩|只能|大约|大概|约|可以|能够|能|可用|可|想|投入|参与|安排|拿出|腾出|抽出|空闲|有|合计|总共|一共|总计|共计|总|共)\\s*)*'
 const periodEnd = `\\s*[:：]?\\s*${modifiers}$`
 const weeklyPrefix = new RegExp(`${week}${periodEnd}|\\b${weeklyEnglish}\\s*(?:availability\\s*)?[:：]?\\s*$`, 'i')
 const weeklySuffix = new RegExp(`^\\s*(?:/\\s*(?:周|week\\b|wk\\b)|${weeklyEnglish}\\b)`, 'i')
@@ -75,7 +75,9 @@ function scheduledTime(description, match) {
   const low = asHours(first, halfFirst || (!last && trailingHalf), firstUnit ?? endUnit, period.count)
   const high = last ? asHours(last, halfLast || trailingHalf, endUnit, period.count) : undefined
   if (high !== undefined && (high < low || high > 40)) return undefined
-  const limited = hardLimit.test(period.prefix) || /(?:only|at most|up to)\s*$/i.test(before)
+  const fixedWeeklyBudget = !last && ((weeklySuffix.test(after) && /\bhave\s*$/i.test(before))
+    || /(?:每周|每星期|一周)\s*(?:我\s*)?(?:可用|有)\s*$/.test(before))
+  const limited = fixedWeeklyBudget || hardLimit.test(period.prefix) || /(?:only|at most|up to)\s*$/i.test(before)
     || /(?:只有|只能|最多|不超过|不多于|至多)\s*$/.test(lead)
     || /^\s*(?:以内|封顶|为上限)/.test(after)
   return { low, ...(high === undefined ? {} : { high }), limited, days: period.count, scope: period.scope }

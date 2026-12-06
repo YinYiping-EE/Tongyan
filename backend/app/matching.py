@@ -1,5 +1,6 @@
 """Deterministic project matching and team skills coverage."""
 from collections import Counter
+import json
 
 from fastapi import APIRouter, Depends
 from pydantic import Field
@@ -12,6 +13,7 @@ from .db import db_session, row
 from .embeddings import embed_texts, vector_installed
 from .matching_intent import IntentInput, interpret
 from .matching_model import INDEX_VERSION, MAX_CANDIDATES, SEMANTIC_VERSION, match_query, semantic_scores
+from .matching_preferences import ranked_topics
 from .model_gateway import model_key
 from .projects import Form, Short
 from .recruitment import ROLES_WITH_REMAINING, RecruitmentError
@@ -34,6 +36,7 @@ class MatchInput(Form):
     limit_directions: bool = False
     flexible: bool = False
     limit_hours: bool = False
+    description: str = Field(default="", max_length=500)
 
 
 class MatchPreviewInput(MatchInput):
@@ -43,7 +46,6 @@ class MatchPreviewInput(MatchInput):
 
 class SemanticMatchInput(MatchInput):
     interests: list[Short] = Field(default_factory=list, max_length=4)
-    description: str = Field(default="", max_length=500)
 
 
 def match_criteria(db: Session, data: MatchInput, user_id: int):
@@ -57,7 +59,7 @@ def match_criteria(db: Session, data: MatchInput, user_id: int):
         raise RecruitmentError(422,"AVAILABILITY_REQUIRED","请填写每周可投入时间")
     return dict(skills=skills, directions=directions, hours=hours, beginners=data.beginners,
                 limit_directions=data.limit_directions, flexible=data.flexible,
-                limit_hours=data.limit_hours, user_id=user_id)
+                limit_hours=data.limit_hours, user_id=user_id, preferences=ranked_topics(data.description))
 
 
 @router.post("/recommendations/rules")
@@ -111,7 +113,7 @@ def recommend_semantic(data: SemanticMatchInput, user=Depends(identity), db: Ses
     if not scored:
         return match_result(db, current, criteria["hours"])
     ranked = sorted(scored + unscored, key=lambda item: (
-        item.get("semantic_score", float(item["score"]) * rule_weight), item["score"],
+        item.get("preference_rank") or 0, item.get("semantic_score", float(item["score"]) * rule_weight), item["score"],
     ), reverse=True)
     return match_result(db, ranked, criteria["hours"], SEMANTIC_VERSION)
 
@@ -133,7 +135,8 @@ def preview(data: MatchPreviewInput, db: Session = Depends(db_session)):
     if data.weekly_hours is None and not data.flexible:
         raise RecruitmentError(422, "AVAILABILITY_REQUIRED", "请填写每周可投入时间")
     items = rank_roles(db, data.skills, data.directions, data.weekly_hours, data.beginners,
-                       data.limit_directions, flexible=data.flexible, limit_hours=data.limit_hours)
+                       data.limit_directions, flexible=data.flexible, limit_hours=data.limit_hours,
+                       preferences=ranked_topics(data.description))
     return match_result(db, items, data.weekly_hours)
 
 
@@ -144,7 +147,7 @@ def rule_score_weight(flexible, hours):
 
 
 def rank_roles(db, skills, directions, hours, beginners, limit_directions, *, user_id=None, limit=RESULT_LIMIT,
-               query_vector=None, inspect_index=False, flexible=False, limit_hours=False):
+               query_vector=None, inspect_index=False, flexible=False, limit_hours=False, preferences=()):
     vector_join = ""
     similarity = ""
     score = ""
@@ -167,6 +170,19 @@ def rank_roles(db, skills, directions, hours, beginners, limit_directions, *, us
         select_model = ", semantic_similarity, semantic_score"
         order = "coalesce(semantic_score, score*:rule_weight) DESC, score DESC"
 
+    preference_join = ""
+    preference_fields = ""
+    if preferences:
+        order = f"preference_rank DESC NULLS LAST, {order}"
+        preference_fields = ", preference.tier AS preference_rank, preference.label AS matched_preference"
+        preference_join = """LEFT JOIN LATERAL (
+            SELECT tier, label FROM jsonb_to_recordset(CAST(:preferences AS jsonb))
+                AS terms(tier integer, label text, pattern text)
+            WHERE concat_ws(' ', p.direction, p.title, p.goal, p.summary, r.name, r.responsibilities,
+                            array_to_string(r.required_skills, ' ')) ~* pattern
+            ORDER BY tier DESC, label ASC LIMIT 1
+        ) preference ON true"""
+
     matches = db.execute(text(f"""
         WITH candidates AS (
             SELECT p.id AS project_id,p.title,p.direction,p.deadline,p.recruitment_revision,p.goal,p.summary,
@@ -176,10 +192,11 @@ def rank_roles(db, skills, directions, hours, beginners, limit_directions, *, us
                 CASE WHEN lower(trim(p.direction))=ANY(CAST(:directions AS text[]))
                 THEN CASE WHEN :flexible THEN 1.0 ELSE 1.0/cardinality(CAST(:directions AS text[])) END
                 ELSE 0::numeric END AS direction_overlap
-                {similarity}
+                {similarity} {preference_fields}
             FROM projects p JOIN {ROLES_WITH_REMAINING} r ON r.project_id=p.id
             LEFT JOIN recruitment_versions v ON v.project_id=p.id AND v.revision=p.recruitment_revision
             {vector_join}
+            {preference_join}
             CROSS JOIN LATERAL (
                 SELECT coalesce(array_agg(display ORDER BY normalized) FILTER (WHERE known),'{{}}') AS matched_skills,
                     coalesce(array_agg(display ORDER BY normalized) FILTER (WHERE NOT known),'{{}}') AS missing_skills,
@@ -230,12 +247,14 @@ def rank_roles(db, skills, directions, hours, beginners, limit_directions, *, us
             missing_skills,coverage,direction_overlap,score,
             CASE WHEN :flexible THEN skill_points END AS skill_points,
             CASE WHEN :flexible THEN direction_points END AS direction_points,
-            CASE WHEN :flexible THEN time_points END AS time_points {select_model} FROM ranked WHERE place=1
+            CASE WHEN :flexible THEN time_points END AS time_points {select_model}
+            {", preference_rank, matched_preference" if preferences else ""} FROM ranked WHERE place=1
         ORDER BY {order},terms_updated_at DESC NULLS LAST,project_id ASC LIMIT :limit
     """), dict(directions=sorted(skill_set(directions)),skills=sorted(skill_set(skills)),hours=hours,
                beginners=beginners,limit_directions=limit_directions,user=user_id,limit=limit,
                query_vector=query_vector,flexible=flexible,limit_hours=limit_hours,
-               rule_weight=rule_weight,vector_weight=vector_weight)).mappings()
+               rule_weight=rule_weight,vector_weight=vector_weight,
+               **({"preferences": json.dumps(preferences)} if preferences else {}))).mappings()
     return [dict(match) for match in matches]
 
 
@@ -249,7 +268,8 @@ def match_result(db, items, hours, method=RANKING_VERSION):
     result = {"method":method,"weekly_hours":hours,"items":[
         dict({key: value for key, value in item.items() if key not in {"goal", "summary", "required_skills"}
               and (value is not None or key not in {"semantic_similarity", "semantic_score",
-                                                    "skill_points", "direction_points", "time_points"})},
+                                                    "skill_points", "direction_points", "time_points",
+                                                    "preference_rank", "matched_preference"})},
              preparation_articles=by_direction.get(item["direction"], []))
         for item in items
     ]}

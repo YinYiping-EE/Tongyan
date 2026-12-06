@@ -102,6 +102,8 @@ function matchCard(item, hours) {
       <span class="chip">${t('岗位最低', 'Minimum')} ${item.min_hours} ${t('小时 / 周', 'h / week')}</span>
       <span class="chip">${t(`剩余 ${places} 个名额`, `${places} ${places === 1 ? 'place' : 'places'} left`)}</span>
       ${matched ? `<span class="chip chip-ok">${t(`匹配 ${matched} 项技能`, `${matched} ${matched === 1 ? 'skill' : 'skills'} matched`)}</span>` : ''}
+      ${item.matched_preference ? `<span class="chip chip-skill">${item.preference_rank === 2 ? t('首选', 'First choice')
+        : t('备选', 'Alternative')} · ${originalText(item.matched_preference)}</span>` : ''}
       ${gap ? `<span class="chip chip-warn">${t(`每周还差 ${gap} 小时`, `${gap} h/week short`)}</span>` : ''}
     </div>
     ${gap ? `<p class="work-note">${t('申请前请确认能否安排这部分时间。', 'Check that you can make time for this before applying.')}</p>` : ''}
@@ -197,6 +199,10 @@ function resultBody() {
   return `<section aria-labelledby="match-result-title">
     <h2 id="match-result-title">${title}</h2>
     ${activeFilters}
+    ${ranked.items.some((item) => item.matched_preference) ? `<p class="work-note">${t(
+      '首选岗位排在备选岗位之前，同组内按分数排序。',
+      'First-choice roles appear before alternatives. Scores order roles within each group.',
+    )}</p>` : ''}
     ${ranked.low_confidence ? `<p class="work-note" role="status">${t('当前岗位整体匹配度偏低，下面是分数最高的岗位。可查看每项的差距，或调整偏好。',
       'Overall fit is low. These are the highest-scoring roles. Check the gaps or adjust your preferences.')}</p>` : ''}
     <details><summary>${t('排序方式', 'Ranking method')}</summary><p class="work-note">${method}</p></details>
@@ -287,12 +293,13 @@ async function match() {
   const query = {
     skills, directions: criteria.directions, weekly_hours: criteria.hours ? Number(criteria.hours) : null,
     beginners: criteria.beginners, flexible: true, limit_hours: Boolean(criteria.hours && criteria.limitHours),
+    ...(description ? { description } : {}),
   }
   draw()
   try {
     const recommend = api.auth.account() ? api.matching.recommend : api.matching.preview
     result = await recommend(query)
-    submittedCriteria = { ...query, ...(description ? { description } : {}) }
+    submittedCriteria = query
     notice = null
   } catch (error) {
     if (isUnauthorized(error) && !fromHome) state = 'anonymous'

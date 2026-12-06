@@ -21,10 +21,11 @@ def save_profile(client, skills, interest, hours=4):
             "interest":interest,"weekly_hours":hours})
 
 
-def project(owner, direction, skills, *, hours=4, beginner=True, capacity=1, second=False):
+def project(owner, direction, skills, *, hours=4, beginner=True, capacity=1, second=False,
+            responsibilities="完成本轮资料记录"):
     now = datetime.now(timezone.utc)
     role = {"name":"规则联调岗位","capacity":capacity,"min_hours":hours,"accepts_beginners":beginner,
-            "prerequisites":"理解岗位的基本工作方法","responsibilities":"完成本轮资料记录","required_skills":skills}
+            "prerequisites":"理解岗位的基本工作方法","responsibilities":responsibilities,"required_skills":skills}
     roles = [role,dict(role,name="备选岗位")] if second else [role]
     draft = request(owner,"POST","/projects",201,json={
         "title":"规则匹配联调项目","category":"课程项目","direction":direction,"goal":"验证规则结果",
@@ -148,6 +149,66 @@ def test_flexible_matching_shows_low_scoring_roles_with_time_and_direction_gaps(
         item = unspecified["items"][0]
         assert item["project_id"] == related["id"] and item["ranking_score"] == 1.0
         assert "time_points" not in item
+
+
+def test_ordered_preferences_explain_fallbacks_and_respect_time_caps(monkeypatch):
+    monkeypatch.delenv("TONGYAN_TEST_LIVE_HTTP", raising=False)
+    owner, student = account(), account()
+    direction = f"ordered-{secrets.token_hex(5)}"
+    high_hours = project(owner, direction, ["Python"], hours=6, responsibilities="参加计算机视觉项目")
+    alternative = project(owner, direction, [], responsibilities="嵌入式调试与数据采集")
+    general = project(owner, direction, [])
+    queries = [
+        ("At most 4 hours per week. I prefer Python projects, but embedded systems are also fine.",
+         [], "embedded systems", "Python"),
+        ("I know Python and have 4 hours per week. I prefer computer vision, but data collection is also fine.",
+         ["Python"], "data collection", "computer vision"),
+        ("我每周可用四小时，首选计算机视觉，数据采集也可以。",
+         [], "数据采集", "计算机视觉"),
+    ]
+    base = dict(directions=[direction], limit_directions=True, weekly_hours=4, flexible=True, limit_hours=True)
+
+    def check(path, primary=None, semantic=False):
+        for description, skills, backup_label, preferred_label in queries:
+            result = request(student, "POST", path, json=dict(base, description=description, skills=skills))
+            items = result["items"]
+            assert high_hours["id"] not in {item["project_id"] for item in items}
+            assert general["id"] in {item["project_id"] for item in items}
+            if primary:
+                assert items[0]["project_id"] == primary["id"]
+                assert items[0]["preference_rank"] == 2 and items[0]["matched_preference"] == preferred_label
+            if semantic:
+                assert items[0]["semantic_score"] < items[1]["semantic_score"]
+            backup = items[bool(primary)]
+            assert backup["project_id"] == alternative["id"] and backup["matched_preference"] == backup_label
+            assert backup["preference_rank"] == 1 and backup["matched_skills"] == []
+
+    for path in ("/recommendations/preview", "/recommendations/rules"):
+        check(path)
+    primary = project(owner, direction, ["Python"], responsibilities="参与计算机视觉项目")
+    for path in ("/recommendations/preview", "/recommendations/rules"):
+        check(path, primary)
+    monkeypatch.setenv("DASHSCOPE_API_KEY", "local-test-key")
+    with monkeypatch.context() as no_index:
+        no_index.setattr(matching, "vector_installed", lambda db: False)
+        no_index.setattr(matching, "semantic_scores",
+                         lambda *args: {primary["roles"][0]["id"]: 0.0, alternative["roles"][0]["id"]: 1.0})
+        check("/recommendations/semantic", primary, semantic=True)
+
+    with engine.begin() as db:
+        available = db.execute(text("SELECT EXISTS(SELECT 1 FROM pg_available_extensions WHERE name='vector')")).scalar_one()
+        if not available:
+            return
+        db.execute(text("CREATE EXTENSION IF NOT EXISTS vector"))
+    vector = [1.] + [0.] * 255
+    other = [0., 1.] + [0.] * 254
+    monkeypatch.setattr(recruitment_index, "embed_texts", lambda key, owner, texts: [
+        vector if "嵌入式调试与数据采集" in value else other for value in texts
+    ])
+    with Session(engine) as db:
+        assert recruitment_index.build_role_index(db, "local-test-key", 30) >= 3
+    monkeypatch.setattr(matching, "embed_texts", lambda *args: [vector])
+    check("/recommendations/semantic", primary, semantic=True)
 
 
 def test_semantic_matching_reranks_only_eligible_roles(monkeypatch):
