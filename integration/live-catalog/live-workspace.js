@@ -11,6 +11,7 @@ const tabs = {
   applications: ['我的申请', 'My applications'],
   teams: ['我的团队', 'My teams'],
   manage: ['我发起的项目', 'My projects'],
+  security: ['账号安全', 'Account security'],
 }
 const requestedTab = document.body.dataset.page === 'profile' ? 'profile' : params.get('tab')
 const tab = Object.hasOwn(tabs, requestedTab) ? requestedTab : 'actions'
@@ -117,6 +118,26 @@ function profileForm(draft) {
         <button class="primary-button" type="submit">${saving ? t('正在保存…', 'Saving…') : t('保存资料', 'Save profile')}</button>
         ${returnAddress() ? `<a class="secondary-button" href="${escape(returnAddress())}">${t('返回上一页', 'Return to previous page')}</a>` : ''}
       </div>
+    </fieldset>
+  </form>`
+}
+
+function passwordForm() {
+  const passwordFields = [
+    ['current_password', '当前密码', 'Current password', 'current-password'],
+    ['new_password', '新密码', 'New password', 'new-password'],
+    ['confirm_password', '确认新密码', 'Confirm new password', 'new-password'],
+  ]
+  return `<form class="work-panel work-form work-single" method="post" data-form="password">
+    <fieldset ${saving ? 'disabled' : ''}>
+      <p class="work-note">${t('修改密码后，所有设备都需要重新登录。', 'After you change your password, all devices must sign in again.')}</p>
+      <div class="form-grid">
+        ${passwordFields.map(([name, zh, en, autocomplete]) => `<label class="field wide">${t(zh, en)}
+          <input type="password" name="${name}" required minlength="8" maxlength="64" autocomplete="${autocomplete}">
+          ${name === 'new_password' ? `<small>${t('8–64 个字符，至少包含字母和数字。', 'Use 8–64 characters, including letters and digits.')}</small>` : ''}
+        </label>`).join('')}
+      </div>
+      <div class="form-actions"><button type="submit" class="primary-button">${t('修改密码', 'Change password')}</button></div>
     </fieldset>
   </form>`
 }
@@ -273,13 +294,13 @@ function workBody(draft) {
       ${account.is_admin ? pageLink('admin.html', t('管理员面板', 'Admin console'), {}, 'text-button') : ''}
     </nav>
     <div class="work-body">${({ actions: myActionItems, saved: savedProjects, profile: () => profileForm(draft),
-      applications: myApplications, teams: myTeams, manage: myProjects }[tab])()}</div>
+      applications: myApplications, teams: myTeams, manage: myProjects, security: passwordForm }[tab])()}</div>
   </div>`
 }
 
 function render(keepDraft = true) {
   const form = root.querySelector('form')
-  const draft = keepDraft && form ? Object.fromEntries(
+  const draft = keepDraft && form && form.dataset.form !== 'password' ? Object.fromEntries(
     Array.from(form.elements).filter((control) => control.name)
       .map((control) => [control.name, control.type === 'checkbox' ? control.checked : control.value])
   ) : {}
@@ -323,7 +344,7 @@ async function load() {
       else if (tab === 'applications') applications = (await api.applications.mine()).items
       else if (tab === 'teams') teams = (await api.teams.mine()).items
       else if (tab === 'manage') projects = await api.projects.mine()
-      else favorites = (await api.favorites.list()).items
+      else if (tab === 'saved') favorites = (await api.favorites.list()).items
     }
   } catch (error) {
     if (!isUnauthorized(error)) {
@@ -366,6 +387,45 @@ function loginFailure(error) {
     return t('登录未通过。请核对用户名和密码，或稍后重试。', 'Sign-in was denied. Check your username and password, or try again later.')
   }
   return requestError(error, t('暂时无法登录，请稍后重试。', 'Sign-in is temporarily unavailable. Try again later.'))
+}
+
+async function submitPassword(form) {
+  if (saving) return
+  const values = new FormData(form)
+  const currentPassword = values.get('current_password')
+  const newPassword = values.get('new_password')
+  const feedback = root.querySelector('#workspace-feedback')
+  if (newPassword !== values.get('confirm_password')) {
+    showMessage(feedback, t('两次输入的新密码不同。', 'The new passwords do not match.'), true)
+    feedback.focus()
+    return
+  }
+  const username = api.auth.account()?.username
+  saving = true
+  form.querySelector('fieldset').disabled = true
+  showMessage(feedback, t('正在修改密码…', 'Changing password…'))
+  try {
+    await api.auth.changePassword(currentPassword, newPassword)
+    notice = { text: t('密码已修改，请用新密码重新登录。', 'Password changed. Sign in with your new password.') }
+  } catch (error) {
+    const messages = {
+      400: t('当前密码不正确。', 'Your current password is incorrect.'),
+      401: t('登录已失效，请重新登录。', 'Your session ended. Sign in again.'),
+      403: t('操作校验失败，请刷新后重试。', 'Could not verify this request. Reload and try again.'),
+      422: t('新密码需为 8–64 个字符，并包含字母和数字。', 'Use 8–64 characters, including letters and digits.'),
+      429: t('尝试次数过多，请稍后再试。', 'Too many attempts. Try again later.'),
+    }
+    notice = { text: messages[error?.status] ?? t('暂时无法修改密码，请重试。', 'Could not change your password. Try again.'), error: true }
+  } finally {
+    saving = false
+    if (!api.auth.account()) {
+      clearPrivateData()
+      mode = 'login'
+    }
+    render(false)
+    if (!api.auth.account() && username) root.querySelector('[name="username"]').value = username
+    root.querySelector('#workspace-feedback').focus()
+  }
 }
 
 async function submit(form) {
@@ -481,7 +541,8 @@ document.addEventListener('tongyan:languagechange', () => render())
 window.addEventListener('pageshow', (event) => { if (event.persisted) location.reload() })
 root.addEventListener('submit', (event) => {
   event.preventDefault()
-  submit(event.target)
+  if (event.target.dataset.form === 'password') submitPassword(event.target)
+  else submit(event.target)
 })
 root.addEventListener('click', (event) => {
   if (event.target.closest('[data-retry]')) load()

@@ -31,21 +31,39 @@ if REUSABLE_INVITE_SHA256 and not re.fullmatch(r"[0-9a-f]{64}", REUSABLE_INVITE_
 hasher = PasswordHasher(time_cost=2, memory_cost=19456, parallelism=1, type=Type.ID)
 dummy_hash = hasher.hash(secrets.token_hex(20))
 Username = Annotated[str, Field(pattern=r"^[a-zA-Z0-9_]{6,24}$")]
+Password = Annotated[str, Field(min_length=8, max_length=64, repr=False)]
 
 class Credentials(BaseModel):
     username: Username
-    password: str = Field(min_length=8, max_length=64)
+    password: Password
 
 class Registration(Credentials):
     invite_code: str = Field(min_length=8, max_length=128)
+
+
+class PasswordChange(BaseModel):
+    current_password: Password
+    new_password: Password
+
+
+def check_password_policy(password):
+    if not any(c.isalpha() for c in password) or not any(c.isdigit() for c in password):
+        raise HTTPException(422, "密码须包含字母和数字")
+
+
+def record_failed_password(db, user, now):
+    count = 1 if user.locked_until else user.failures + 1
+    db.execute(text("UPDATE users SET failures=:c,locked_until=:t WHERE id=:id"),
+               dict(c=count, t=now + timedelta(minutes=10) if count >= 5 else None, id=user.id))
+    db.commit()
+
 
 def code_digest(code):
     return hashlib.sha256(code.encode()).hexdigest()
 
 @router.post("/register", status_code=201)
 def register(data: Registration, db: Session = Depends(db_session)):
-    if not any(c.isalpha() for c in data.password) or not any(c.isdigit() for c in data.password):
-        raise HTTPException(422, "密码须包含字母和数字")
+    check_password_policy(data.password)
     digest = code_digest(data.invite_code)
     reusable = REUSABLE_INVITE_SHA256 and hmac.compare_digest(REUSABLE_INVITE_SHA256, digest)
     if not reusable and not row(db, """UPDATE signup_codes SET used_at=now()
@@ -72,10 +90,7 @@ def login(data: Credentials, response: Response, db: Session = Depends(db_sessio
         raise HTTPException(401, "登录失败，请稍后重试")
     if not user or not valid:
         if user:
-            count = 1 if user.locked_until else user.failures + 1
-            db.execute(text("UPDATE users SET failures=:c,locked_until=:t WHERE id=:id"),
-                       dict(c=count,t=now + timedelta(minutes=10) if count >= 5 else None,id=user.id))
-            db.commit()
+            record_failed_password(db, user, now)
         raise HTTPException(401, "登录失败，请稍后重试")
     sid, csrf, expiry = str(uuid4()), secrets.token_urlsafe(24), now + timedelta(hours=1)
     db.execute(text("UPDATE users SET failures=0,locked_until=NULL WHERE id=:id"), {"id":user.id})
@@ -109,6 +124,30 @@ def me(user=Depends(identity)):
 @router.get("/ai-quota")
 def ai_quota(user=Depends(identity), db: Session=Depends(db_session)):
     return account_usage(db, user["id"])
+
+@router.post("/password", status_code=204)
+def change_password(data: PasswordChange, response: Response, user=Depends(identity), db: Session=Depends(db_session)):
+    check_password_policy(data.new_password)
+    account = row(db, """SELECT id,password_hash,failures,locked_until FROM users
+        WHERE id=:id AND suspended_at IS NULL FOR UPDATE""", id=user["id"])
+    # Login and password changes share the account lock. Recheck the session after acquiring it.
+    if not account or not row(db, """SELECT id FROM sessions
+        WHERE id=:sid AND user_id=:id AND expires_at>statement_timestamp()""", sid=user["sid"], id=account.id):
+        raise HTTPException(401, "会话已结束")
+    now = datetime.now(timezone.utc)
+    if account.locked_until and account.locked_until > now:
+        raise HTTPException(429, "尝试次数过多，请稍后再试")
+    try:
+        hasher.verify(account.password_hash, data.current_password)
+    except VerifyMismatchError:
+        record_failed_password(db, account, now)
+        raise HTTPException(400, "当前密码不正确")
+    db.execute(text("UPDATE users SET password_hash=:hash,failures=0,locked_until=NULL WHERE id=:id"),
+               {"hash": hasher.hash(data.new_password), "id": account.id})
+    db.execute(text("DELETE FROM sessions WHERE user_id=:id"), {"id": account.id})
+    db.commit()
+    response.delete_cookie("tongyan_session", path=PREFIX)
+
 
 @router.post("/logout", status_code=204)
 def logout(response: Response, user=Depends(identity), db: Session=Depends(db_session)):

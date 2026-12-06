@@ -189,6 +189,10 @@ export function createTongyanClient(options: ClientOptions = {}) {
         await send<void>('POST','/auth/logout')
         setSession(null)
       },
+      async changePassword(current_password:string, new_password:string) {
+        await send<void>('POST','/auth/password',{current_password,new_password})
+        setSession(null)
+      },
     },
     profile: {
       get: () => send<T.Profile|null>('GET','/me/profile'),
