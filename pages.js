@@ -4,7 +4,7 @@
   const $ = selector => document.querySelector(selector);
   const i18n = window.TongyanI18n;
   const page = document.body.dataset.page;
-  const arrow = '<svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M6 18 18 6M6 6h12v12"/></svg>';
+  const arrow = '<svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M4 12h16m-6-6 6 6-6 6"/></svg>';
   $(`[data-nav="${page}"]`).setAttribute('aria-current', 'page');
   const href = (file, query = {}) => {
     const url = new URL(file, location.href);

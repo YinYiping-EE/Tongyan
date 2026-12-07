@@ -33,10 +33,57 @@ function syncFavoriteButtons() {
   }
 }
 
+function aiVisionCover(id) {
+  return `<svg class="cover-illustration" data-original-text viewBox="0 0 640 376" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+    <defs>
+      <linearGradient id="cvBg-${id}" x1="0" y1="0" x2="1" y2="1">
+        <stop offset="0%" stop-color="#0a1f3d"/><stop offset="55%" stop-color="#123869"/><stop offset="100%" stop-color="#0f4c68"/>
+      </linearGradient>
+      <radialGradient id="cvGlow-${id}" cx="54%" cy="52%" r="48%">
+        <stop offset="0%" stop-color="#38bdf8" stop-opacity="0.32"/><stop offset="65%" stop-color="#14b8a6" stop-opacity="0.10"/><stop offset="100%" stop-color="#0a1f3d" stop-opacity="0"/>
+      </radialGradient>
+      <pattern id="cvGrid-${id}" width="28" height="28" patternUnits="userSpaceOnUse">
+        <path d="M 28 0 L 0 0 0 28" fill="none" stroke="rgba(148,210,255,0.09)" stroke-width="1"/>
+      </pattern>
+    </defs>
+    <rect width="640" height="376" fill="url(#cvBg-${id})"/>
+    <rect width="640" height="376" fill="url(#cvGrid-${id})"/>
+    <rect width="640" height="376" fill="url(#cvGlow-${id})"/>
+    <g stroke="#7dd3fc" stroke-width="2.2" fill="none" opacity="0.85">
+      <path d="M188 74 h-24 v24"/><path d="M452 74 h24 v24"/><path d="M188 308 h-24 v-24"/><path d="M452 308 h24 v-24"/>
+    </g>
+    <rect x="164" y="74" width="312" height="234" rx="8" fill="rgba(15,38,68,0.28)" stroke="rgba(125,211,252,0.18)" stroke-dasharray="5 5"/>
+    <path d="M292 286 C262 280 245 250 246 218 L247 174 C247 165 259 165 261 174 L263 204 L274 122 C275 112 290 112 291 123 L294 186 L310 104 C312 94 327 95 327 106 L326 186 L346 114 C349 104 363 107 361 118 L350 194 L374 148 C379 139 392 145 387 155 L358 232 C348 264 325 289 292 286 Z"
+      fill="rgba(56,189,248,0.13)" stroke="rgba(125,211,252,0.36)" stroke-width="1.5"/>
+    <g stroke="#5eead4" stroke-width="2.2" stroke-linecap="round" opacity="0.92">
+      <line x1="302" y1="272" x2="262" y2="226"/><line x1="302" y1="272" x2="286" y2="198"/><line x1="302" y1="272" x2="316" y2="194"/>
+      <line x1="302" y1="272" x2="342" y2="202"/><line x1="302" y1="272" x2="360" y2="220"/>
+      <polyline points="262,226 254,198 254,174" fill="none"/><polyline points="286,198 283,156 282,122" fill="none"/>
+      <polyline points="316,194 318,146 319,106" fill="none"/><polyline points="342,202 350,156 355,118" fill="none"/>
+      <polyline points="360,220 372,184 382,152" fill="none"/>
+    </g>
+    <g fill="#ffffff" stroke="#0ea5e9" stroke-width="2.4">
+      <circle cx="302" cy="272" r="5"/>
+      <circle cx="262" cy="226" r="4"/><circle cx="254" cy="198" r="3.8"/><circle cx="254" cy="174" r="4.2" fill="#5eead4"/>
+      <circle cx="286" cy="198" r="4"/><circle cx="283" cy="156" r="3.8"/><circle cx="282" cy="122" r="4.2" fill="#5eead4"/>
+      <circle cx="316" cy="194" r="4"/><circle cx="318" cy="146" r="3.8"/><circle cx="319" cy="106" r="4.2" fill="#5eead4"/>
+      <circle cx="342" cy="202" r="4"/><circle cx="350" cy="156" r="3.8"/><circle cx="355" cy="118" r="4.2" fill="#5eead4"/>
+      <circle cx="360" cy="220" r="4"/><circle cx="372" cy="184" r="3.8"/><circle cx="382" cy="152" r="4.2" fill="#5eead4"/>
+    </g>
+    <g transform="translate(384,254)">
+      <rect width="128" height="38" rx="8" fill="rgba(9,24,44,0.84)" stroke="rgba(94,234,212,0.45)"/>
+      <circle cx="17" cy="19" r="4.2" fill="#34d399"/>
+      <text x="28" y="16" fill="#93c5fd" font-size="9.5" font-family="Inter,Segoe UI,sans-serif" font-weight="600">AI · VISION</text>
+      <text x="28" y="29" fill="#ffffff" font-size="11" font-family="Inter,Segoe UI,sans-serif" font-weight="700">21 Keypoints</text>
+    </g>
+  </svg>`
+}
+
 function projectCard(project) {
   const minimum = Math.min(...project.roles.map((role) => role.min_hours))
   const title = escape(project.title)
   const cover = coverImages[project.direction].file
+  const useVisionSvg = project.direction === 'ai' && !coverImages.ai.subject.test(project.title)
   const url = escape(linkTo('projects.html', { project: project.id }))
   const topic = Object.hasOwn(projectCategories, project.category) ? t(...projectCategories[project.category]) : project.category
   const skills = new Map()
@@ -46,18 +93,21 @@ function projectCard(project) {
   }
   const beginner = project.roles.some((role) => role.accepts_beginners)
   const demo = project.summary?.startsWith('【演示项目】')
+  const msLeft = Date.parse(project.deadline) - Date.now()
+  const urgent = msLeft > 0 && msLeft <= 48 * 3600000
   return `<article class="project-card">
     <a class="project-cover" href="${url}" aria-label="${t('查看项目', 'View project')} · ${title}">
-      <img src="./assets/projects/${cover}.webp" alt="" width="640" height="480" decoding="async">
+      ${useVisionSvg ? aiVisionCover(project.id) : `<img src="./assets/projects/${cover}.webp" alt="" width="640" height="480" decoding="async">`}
+      <span class="cover-badge">${escape(directionLabel(project.direction))} · ${escape(topic)}</span>
     </a>
     <div class="recommendation-info">
       <div class="recommendation-title"><h3>${originalText(project.title)}</h3>${favoriteButton(project)}</div>
       ${originalLanguageNote(project.title, project.summary || project.goal, [...skills.values()])}
-      <p class="club-name">${icon('people')}${escape(directionLabel(project.direction))} · ${escape(topic)}</p>
-      <p class="recommendation-deadline">${icon('clock')}${escape(beijingDate(project.deadline))} ${t('截止', 'deadline')}${demo ? t(' · 演示', ' · Demo') : ''}</p>
-      ${beginner || skills.size ? `<div class="project-topics" aria-label="${t('岗位要求', 'Role requirements')}">
+      <p class="recommendation-deadline${urgent ? ' urgent' : ''}">${icon('clock')}${escape(beijingDate(project.deadline))} ${t('截止', 'deadline')}</p>
+      ${beginner || demo || skills.size ? `<div class="project-topics" aria-label="${t('岗位要求', 'Role requirements')}">
         ${beginner ? `<span class="chip chip-ok">${t('接收新手', 'Beginners welcome')}</span>` : ''}
-        ${[...skills.values()].slice(0, 3).map((skill) => `<span class="chip">${originalText(skill)}</span>`).join('')}
+        ${demo ? `<span class="chip chip-off">${t('演示', 'Demo')}</span>` : ''}
+        ${[...skills.values()].slice(0, 3).map((skill) => `<span class="chip chip-skill">${originalText(skill)}</span>`).join('')}
         ${skills.size > 3 ? `<span class="chip chip-more" title="${escape([...skills.values()].slice(3).join(' / '))}">+${skills.size - 3}</span>` : ''}
       </div>` : ''}
       <details class="recommendation-detail"><summary>${t('项目简介', 'Project summary')}</summary>
@@ -65,7 +115,7 @@ function projectCard(project) {
       </details>
       <div class="recommendation-footer">
         <span>${t(`每周最低 ${minimum} 小时`, `From ${minimum} hours a week`)}</span>
-        <a class="text-button" href="${url}">${t('查看项目', 'View project')}${icon('arrow-up-right')}</a>
+        <a class="text-button" href="${url}">${t('查看项目', 'View project')}${icon('arrow-right')}</a>
       </div>
     </div>
   </article>`
@@ -76,8 +126,21 @@ function clubCard(club) {
     <span class="club-mark" data-icon="people" aria-hidden="true"></span>
     <div><span class="tag">${escape(directionLabel(club.direction))}</span>
       <h3>${originalText(club.name)}</h3>${originalLanguageNote(club.name, club.description)}
-      <p>${originalText(club.description)}</p></div>${icon('arrow-up-right')}
+      <p>${originalText(club.description)}</p></div>${icon('arrow-right')}
   </a>`
+}
+
+function clubOnboardingCard() {
+  return `<article class="club-onboarding">
+    <span class="club-mark" data-icon="people" aria-hidden="true"></span>
+    <div>
+      <span class="tag">${t('招募协作', 'Campus teams')}</span>
+      <h3>${t('校内社团与课题组入驻通道', 'For campus clubs & research groups')}</h3>
+      <p>${t('正在为学科竞赛、大创或实验室课题寻找认真靠谱的同学？清晰标注所需基础与每周投入时间，降低双向沟通成本。',
+        'Recruiting students for competitions or lab projects? Publish clear skill prerequisites and weekly hour expectations.')}</p>
+      <div class="club-onboarding-actions">${pageLink('publish.html', t('了解招募发布流程', 'Publish a recruitment listing') + icon('arrow-right'), {}, 'text-button')}</div>
+    </div>
+  </article>`
 }
 
 function articleCard(article) {
@@ -88,7 +151,7 @@ function articleCard(article) {
       ${originalLanguageNote(article.title, article.stage, article.author_name)}
       <div class="article-meta">${originalText(article.author_name)} · v${article.revision} · ${beijingDate(article.updated_at)}</div>
     </div>
-    ${pageLink('library.html', t('阅读全文', 'Read article') + icon('arrow-up-right'), { id: article.id })}
+    ${pageLink('library.html', t('阅读全文', 'Read article') + icon('arrow-right'), { id: article.id })}
   </article>`
 }
 
@@ -97,7 +160,7 @@ function guideCard() {
     <span class="article-topic">${t('同研 · 使用指南', 'Tongyan · Getting started')}</span>
     <h3><a href="${escape(linkTo('guide.html'))}">${t('新手试用指南', 'Pilot guide for new members')}</a></h3>
     <p>${t('了解如何填写个人资料、筛选新手岗位、申请加入并开始团队任务。', 'Learn how to complete your profile, find beginner roles, apply and start working with a team.')}</p>
-  </div>${pageLink('guide.html', t('查看指南', 'Open guide') + icon('arrow-up-right'))}</article>`
+  </div>${pageLink('guide.html', t('查看指南', 'Open guide') + icon('arrow-right'))}</article>`
 }
 
 async function recommendedProjects() {
@@ -131,6 +194,7 @@ const sections = {
   },
   clubs: {
     root: 'live-home-clubs', load: async () => (await api.clubs.list()).items.slice(0, 1), card: clubCard,
+    empty: clubOnboardingCard,
   },
   articles: {
     root: 'live-home-articles', load: async () => (await api.articles.list()).items.slice(0, 1),

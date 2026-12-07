@@ -78,7 +78,13 @@ function articleCard(item) {
 }
 
 function emptyDirectory() {
-  if (!clubDirectory && page === 1 && !Object.values(filters).some(Boolean)) {
+  if (page === 1 && !Object.values(filters).some(Boolean)) {
+    if (clubDirectory) {
+      return `<section class="work-panel work-empty">
+        <h2>${t('暂无其他公开社团记录', 'No additional public clubs listed yet')}</h2>
+        <p>${t('可查看下方合作单位详情，或由授权维护者建立并公开校内社团主页。', 'Explore our featured partner below, or sign in as an authorized maintainer to publish a club page.')}</p>
+      </section>`
+    }
     return `<section class="work-panel work-empty">
       <h2>${t('暂无已发布的经验文章', 'No articles have been published yet')}</h2>
       ${pageLink('guide.html', t('查看试用指南', 'Read the pilot guide'))}

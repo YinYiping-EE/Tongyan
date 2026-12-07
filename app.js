@@ -34,6 +34,7 @@
     bookmark:'<path d="M6 4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v17l-6-4-6 4V4Z"/>',
     clock:'<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
     calendar:'<rect x="3" y="5" width="18" height="16" rx="3"/><path d="M7 3v4m10-4v4M3 10h18"/>',
+    bolt:'<path d="M13 2.5 4.8 13h6l-1 8.5L18.8 11h-6l.2-8.5Z"/>',
   };
   const icon = name => `<svg class="icon" aria-hidden="true" viewBox="0 0 24 24">${iconPaths[name] || iconPaths.sparkles}</svg>`;
   function hydrateIcons(root = document) {
@@ -93,8 +94,7 @@
   document.addEventListener('tongyan:languagechange', () => startSuggestions(true));
   reducedMotion.addEventListener('change', () => startSuggestions(true));
   function renderPrompts() {
-    $('#prompt-list').innerHTML = prompts[mode].map(([label], index) => `<button type="button" data-prompt="${index}">${label}${icon('arrow-up-right')}</button>`).join('');
-    $$('#prompt-list button').forEach(button => { button.style.display='inline-flex'; button.style.alignItems='center'; button.style.gap='5px'; button.querySelector('svg').style.width='12px'; button.querySelector('svg').style.height='12px'; });
+    $('#prompt-list').innerHTML = prompts[mode].map(([label], index) => `<button type="button" data-prompt="${index}">${icon('bolt')}<span>${label}</span></button>`).join('');
     i18n.localize($('#prompt-list'));
   }
   function setMode(next) {
@@ -145,8 +145,8 @@
         <p class="club-name">${icon('people')}${project.club}</p>
         <p class="recommendation-deadline">${icon('clock')}${project.deadline} 截止 · 示例</p>
         <div class="project-topics">
-          <span>接收新手</span>
-          ${project.tags.map(tag => `<span>${tag}</span>`).join('')}
+          <span class="chip chip-ok">接收新手</span>
+          ${project.tags.map(tag => `<span class="chip chip-skill">${tag}</span>`).join('')}
         </div>
         <details class="recommendation-detail">
           <summary>${project.id === 'plant' ? '推荐理由 · 基于示例画像' : '探索提示'}</summary>
@@ -154,7 +154,7 @@
         </details>
         <div class="recommendation-footer">
           <span>每周 ${project.hours} 小时</span>
-          <button class="text-button" type="button" data-project="${project.id}">查看项目${icon('arrow-up-right')}</button>
+          <button class="text-button" type="button" data-project="${project.id}">查看项目${icon('arrow-right')}</button>
         </div>
       </div>
     </article>`).join('');
