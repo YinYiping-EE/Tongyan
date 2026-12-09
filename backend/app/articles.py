@@ -90,7 +90,10 @@ def relevant_excerpt(body: str, patterns: list[str], *, for_model=False) -> str:
         -sum(bool(pattern.search(paragraph, offset, offset + limit)) for pattern in matchers), offset,
     ))
     end = start + limit
-    return ("…" if start else "") + paragraph[start:end].strip() + ("…" if end < len(paragraph) else "")
+    excerpt = paragraph[start:end].strip()
+    if for_model:
+        return excerpt
+    return ("…" if start else "") + excerpt + ("…" if end < len(paragraph) else "")
 
 
 @router.get("/articles")

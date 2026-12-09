@@ -265,7 +265,7 @@ def extract_quotes(state: AnswerState, runtime: Runtime[AnswerContext]):
 
 def verify_sources(state: AnswerState):
     with Session(engine) as db:
-        return {"items": visible_excerpts(db, state["selections"])}
+        return {"items": verified_citations(db, state["selections"])}
 
 
 def visible_excerpts(db, excerpts):
@@ -274,6 +274,32 @@ def visible_excerpts(db, excerpts):
     revisions = set(db.execute(text(f"""SELECT a.id,v.revision {PUBLIC_SOURCE}
         WHERE a.id=ANY(:ids) AND {PUBLIC_ARTICLE}"""), {"ids":[item["id"] for item in excerpts]}).tuples())
     return [item for item in excerpts if (item["id"], item["revision"]) in revisions]
+
+
+def verified_citations(db, excerpts):
+    if not excerpts:
+        return []
+    bodies = {(article_id, revision): body for article_id, revision, body in db.execute(text(f"""
+        SELECT a.id,v.revision,v.body {PUBLIC_SOURCE}
+        WHERE a.id=ANY(:ids) AND {PUBLIC_ARTICLE}
+    """), {"ids": [item["id"] for item in excerpts]})}
+    results = []
+    for item in excerpts:
+        body = bodies.get((item["id"], item["revision"]))
+        if body is None:
+            continue
+        quote = item["excerpt"]
+        # Search and index chunks collapse whitespace. Restore the original span
+        # before returning a quotation, including any line breaks and indentation.
+        if quote not in body:
+            pattern = r"\s+".join(re.escape(part) for part in quote.split())
+            match = re.search(pattern, body)
+            if not match:
+                continue
+            quote = match.group()
+        if redact(quote) == quote:
+            results.append(dict(item, excerpt=quote))
+    return results
 
 
 def after_retrieval(state: AnswerState):

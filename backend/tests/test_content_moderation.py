@@ -346,6 +346,41 @@ def test_answer_without_library_evidence_is_labeled_and_keeps_one_quota_charge(m
     assert "报名截止" in context["previous_question"]
 
 
+
+def test_semantic_citation_preserves_published_code_line_breaks(monkeypatch):
+    from app import article_index, knowledge, knowledge_model
+
+    monkeypatch.delenv("TONGYAN_TEST_LIVE_HTTP", raising=False)
+    monkeypatch.setenv("DASHSCOPE_API_KEY", "local-test-key")
+    admin, author, reader = administrator(), account(), account()
+    quote = 'val_ids = set(row["sample"] for row in validation)\n\n    assert train_ids.isdisjoint(val_ids)'
+    body = "划分训练集和验证集后，执行交叉校验。\n\n" + quote
+    draft = request(author, "POST", "/articles", 201,
+                    json=dict(article_input("验证集交叉校验脚本"), body=body))
+    path = f"/article-versions/{draft['id']}"
+    request(author, "POST", path + "/submit")
+    request(admin, "POST", path + "/review", json={"decision": "publish", "note": "已核对"})
+    article_id = draft["article_id"]
+    article = request(reader, "GET", f"/articles/{article_id}")
+    chunk, = article_index.public_chunks(article["body"])
+    flattened = " ".join(quote.split())
+    assert flattened in chunk and flattened not in article["body"]
+
+    monkeypatch.setattr(knowledge, "indexed_content_available", lambda *_: True)
+    monkeypatch.setattr(knowledge, "embed_texts", lambda *_: [[1.0] + [0.0] * 255])
+    monkeypatch.setattr(knowledge, "semantic_excerpts", lambda *_: [dict(article, excerpt=chunk)])
+
+    def reply(key, run, prompt, context, max_tokens):
+        assert flattened in context["excerpts"]["S1"]
+        return {"selections": [{"ref": "S1", "quote": flattened}]}
+
+    monkeypatch.setattr(knowledge_model, "structured_chat", reply)
+    result = request(reader, "POST", "/knowledge/answer",
+                     json={"question": "怎样核对验证集对象是否重叠？", "library_only": True})
+    citation, = result["items"]
+    assert (citation["id"], citation["revision"], citation["excerpt"]) == (article_id, 1, quote)
+
+
 def test_knowledge_answer_stream_sends_only_verified_excerpts(monkeypatch):
     import json
 
