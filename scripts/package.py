@@ -64,7 +64,7 @@ def add_live_catalog(contents, compiler):
         contents[asset] = (ROOT / asset).read_bytes()
     data_file = 'competitions-data.json'
     contents[data_file] = (ROOT / 'integration/live-catalog' / data_file).read_bytes()
-    modules = ('live-ui.js', 'skill-tags.js', 'availability.js', 'team-collaboration.js', 'team-coverage.js', 'article-desk.js', 'guide-content.js', 'project-outline.js', 'admin-editors.js', 'project-covers.js',
+    modules = ('live-ui.js', 'skill-tags.js', 'availability.js', 'team-collaboration.js', 'team-coverage.js', 'article-desk.js', 'guide-content.js', 'project-outline.js', 'admin-editors.js', 'project-covers.js', 'role-comparison.js',
                *dict.fromkeys(pages.values()), 'competitions.js')
     imports = {asset: hashlib.sha256(contents[asset]).hexdigest()[:12]
                for asset in ('catalog-client.js', data_file)}

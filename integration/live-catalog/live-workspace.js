@@ -2,6 +2,7 @@ import { api, applicationStatus, beijingDate, directions, escape, i18n, invitati
   originalLanguageNote, originalText, pageLink,
   projectStatus, requestError, showMessage, t } from './live-ui.js'
 import { bindSkillFields, skillField, skillTags } from './skill-tags.js'
+import { createRoleComparison } from './role-comparison.js'
 
 const root = document.querySelector('#work-root')
 const params = new URLSearchParams(location.search)
@@ -16,6 +17,7 @@ const tabs = {
 }
 const requestedTab = document.body.dataset.page === 'profile' ? 'profile' : params.get('tab')
 const tab = Object.hasOwn(tabs, requestedTab) ? requestedTab : 'actions'
+const roleComparison = tab === 'saved' && params.has('compare') ? createRoleComparison(root, render) : null
 let mode = params.get('mode') === 'register' ? 'register' : 'login'
 let ready = false
 let loadFailed = false
@@ -144,12 +146,15 @@ function passwordForm() {
 }
 
 function savedProjects() {
+  if (roleComparison) return roleComparison.html()
   if (!favorites.length) return `<section class="work-panel work-empty">
     <h2>${t('还没有收藏的项目', 'No saved projects yet')}</h2>
     <a href="${escape(linkTo('projects.html'))}" class="secondary-button">${t('浏览项目库', 'Browse projects')}</a>
   </section>`
 
-  return `<section class="work-panel work-list" aria-label="${t('收藏列表', 'Saved projects list')}">
+  return `<div class="work-shortcuts saved-project-tools">
+    ${pageLink('workspace.html', t('比较岗位', 'Compare roles'), {tab: 'saved', compare: ''}, 'primary-button')}
+  </div><section class="work-panel work-list" aria-label="${t('收藏列表', 'Saved projects list')}">
     ${favorites.map((item) => `<article class="work-row">
       <div class="row-content">
         <h3>${item.title ? originalText(item.title) : t('项目已下架', 'Project removed')}</h3>
@@ -328,6 +333,7 @@ function render(keepDraft = true) {
 }
 
 function clearPrivateData() {
+  roleComparison?.clear()
   profile = null
   favorites = []
   applications = []
@@ -349,7 +355,10 @@ async function load() {
       else if (tab === 'applications') applications = (await api.applications.mine()).items
       else if (tab === 'teams') teams = (await api.teams.mine()).items
       else if (tab === 'manage') projects = await api.projects.mine()
-      else if (tab === 'saved') favorites = (await api.favorites.list()).items
+      else if (tab === 'saved') {
+        favorites = (await api.favorites.list()).items
+        await roleComparison?.restore(favorites)
+      }
     }
   } catch (error) {
     if (!isUnauthorized(error)) {

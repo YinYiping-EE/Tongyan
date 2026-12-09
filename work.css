@@ -1073,3 +1073,30 @@ fieldset[data-role] > legend, fieldset[data-activity] > legend {
   form[data-form="login"], form[data-form="register"] { padding: 22px 20px; }
   .work-main { padding: 24px 16px 44px; }
 }
+.saved-project-tools { margin-bottom: 16px; }
+.role-compare-summary { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 12px; }
+.role-compare-summary .text-button, .role-compare-actions .text-button, .saved-project-tools .text-button { color: #285593; }
+.role-compare-picker {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+  gap: 12px;
+  align-items: end;
+  margin: 16px 0 6px;
+}
+.role-compare-picker button { white-space: nowrap; }
+.role-comparison { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 230px), 1fr)); gap: 14px; }
+.role-compare-card { display: flex; flex-direction: column; min-width: 0; padding: 20px; margin: 0; }
+.role-compare-card h3 { margin: 4px 0 0; line-height: 1.45; }
+.role-compare-card header { display: flex; align-items: flex-start; justify-content: space-between; flex-wrap: wrap; gap: 8px; }
+.role-compare-card header p { margin: 0; }
+.role-compare-facts { margin: 15px 0 18px; }
+.role-compare-facts > div { padding: 9px 0; border-top: 1px solid #e1eaf4; }
+.role-compare-facts dt { margin-bottom: 4px; color: #4a647e; font-size: 13px; }
+.role-compare-facts dd { margin: 0; font-size: 14px; line-height: 1.55; }
+.role-compare-facts .chip-row { margin: 0; }
+.role-compare-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: auto; }
+.role-compare-actions .text-button { justify-content: start; }
+@media (max-width: 620px) {
+  .role-compare-picker, .role-comparison { grid-template-columns: minmax(0, 1fr); }
+  .role-compare-picker button { justify-self: start; }
+}
