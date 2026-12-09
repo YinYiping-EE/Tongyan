@@ -13,6 +13,7 @@ from stage_release import HASH
 REQUIRED_FILES = {"index.html", "projects.html", "catalog-client.js", "live-ui.js"}
 METADATA = {"manifest.json", "DEPLOY.md", "nginx.conf"}
 SITE_PATH = re.compile(r"(?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_-]+\.(?:html|css|js|png|webp)")
+PUBLIC_DATA_FILES = {"competitions-data.json"}
 
 
 def verified_manifest(package):
@@ -28,7 +29,8 @@ def verified_manifest(package):
     if set(names) != METADATA | {"site/" + path for path in files}:
         raise ValueError("Archive members do not match the catalog manifest.")
     for name, expected in files.items():
-        if not SITE_PATH.fullmatch(name) or not isinstance(expected, str) or not HASH.fullmatch(expected):
+        allowed_path = SITE_PATH.fullmatch(name) or name in PUBLIC_DATA_FILES
+        if not allowed_path or not isinstance(expected, str) or not HASH.fullmatch(expected):
             raise ValueError("Unexpected catalog path or digest.")
         member = package.getinfo("site/" + name)
         if stat.S_IFMT(member.external_attr >> 16) not in {0, stat.S_IFREG}:

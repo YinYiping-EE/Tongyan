@@ -16,7 +16,7 @@
     '欢迎愿意学习、动手实践的同学；具体培训与纳新安排请查看车队官网。':'Students willing to learn and build are welcome. Check the team website for training and recruitment arrangements.',
     '访问车队官网':'Visit team website', '实验室 Q&A':'Lab Q&A', '查看纳新方式':'Recruitment information',
     '资料来源：车队官网 · 2026.10.18 核对':'Source: team website · Checked Oct 18, 2026',
-    '社团与合作':'Clubs & partners', '社团名录':'Club directory', '社团':'Clubs', '经验库':'Experience library', 'AI 问答':'AI Q&A',
+    '社团与合作':'Clubs & partners', '社团名录':'Club directory', '社团':'Clubs', '经验库':'Experience library', '竞赛':'Competitions', 'AI 问答':'AI Q&A',
     '推荐社团':'Featured clubs', '查看全部社团':'Browse all clubs', '示例社团':'Demo club',
     '智能车 · 校园竞赛团队':'Smart cars · Campus competition team',
     '关联项目：校园植物识别原型':'Project: Campus Plant Recognition', 'Python 基础 · 每周 6 小时':'Python basics · 6 hours per week',
@@ -221,7 +221,7 @@
     document.querySelectorAll('a[href]').forEach(link=>{
       const url=new URL(link.getAttribute('href'),location.href);
       if(url.origin===location.origin && url.pathname.startsWith(directory) &&
-        /^(?:index|clubs|library|projects|profile|workspace|apply|publish|team|match|manage|feedback|guide|admin)\.html$/.test(url.pathname.slice(directory.length))){
+        /^(?:index|clubs|library|competition|competitions|projects|profile|workspace|apply|publish|team|match|manage|feedback|guide|admin)\.html$/.test(url.pathname.slice(directory.length))){
         url.searchParams.set('lang',language);link.href=url.href;
       }
     });

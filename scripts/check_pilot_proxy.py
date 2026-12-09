@@ -20,7 +20,8 @@ PAGE_MODULES = {
     "workspace.html": "live-workspace.js", "publish.html": "live-publish.js", "apply.html": "live-apply.js",
     "team.html": "live-team.js", "clubs.html": "live-content.js", "library.html": "live-content.js",
     "feedback.html": "live-feedback.js", "manage.html": "live-manage.js", "match.html": "live-match.js",
-    "guide.html": "live-guide.js", "admin.html": "live-admin.js",
+    "guide.html": "live-guide.js", "admin.html": "live-admin.js", "competitions.html": "competitions.js",
+    "competition.html": "competitions.js",
 }
 SHARED_ROUTES = ("/", "/api/health", "/scriptchisel/", "/tongyan/")
 
@@ -37,6 +38,8 @@ def check_site(client):
     for name in {*PAGE_MODULES.values(), "live-ui.js", "catalog-client.js"}:
         response = client.get(f"{SITE}/{name}")
         assert response.status_code == 200 and "javascript" in response.headers["content-type"], name
+    data = client.get(f"{SITE}/competitions-data.json")
+    assert data.status_code == 200 and "application/json" in data.headers["content-type"]
     assert client.get(SITE+"/missing-script.js").status_code == 404
 
 
@@ -60,7 +63,7 @@ def check_release_files(client, archive):
     if not isinstance(manifest, dict) or manifest.get("kind") != "live-catalog":
         raise ValueError("Expected a live-catalog release archive.")
     files = manifest.get("files")
-    required = (set(PAGE_MODULES) - {""}) | {"index.html", *PAGE_MODULES.values()}
+    required = (set(PAGE_MODULES) - {""}) | {"index.html", *PAGE_MODULES.values(), "competitions-data.json", "competitions.css"}
     if not isinstance(files, dict) or not required <= files.keys():
         raise ValueError("The release manifest does not include all pilot pages and modules.")
     for name, expected in files.items():

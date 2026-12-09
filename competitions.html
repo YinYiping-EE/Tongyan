@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f8fbff">
+  <title>竞赛日历 · 同研 Tongyan</title>
+  <link rel="stylesheet" href="./styles.css?v=live">
+  <link rel="stylesheet" href="./work.css?v=live">
+  <link rel="stylesheet" href="./competitions.css?v=live">
+  <script defer src="./i18n.js?v=live"></script>
+  <script type="module" src="./competitions.js?v=live"></script>
+</head>
+<body data-page="competitions">
+  <a class="skip-link" href="#main">跳到主要内容</a>
+  <header class="site-header">
+    <div class="header-inner">
+      <a class="brand" href="./index.html" aria-label="同研 Tongyan 首页"><span class="logo-window"><img src="./assets/tongyan-logo.png" alt="同研 Tongyan" width="1774" height="887"></span></a>
+      <nav aria-label="主导航"><a href="./index.html" data-nav="discover">首页</a><a href="./projects.html" data-nav="projects">项目库</a><a href="./clubs.html" data-nav="clubs">社团</a><a href="./library.html" data-nav="library">经验库</a><a href="./competitions.html" data-nav="competitions" aria-current="page">竞赛</a></nav>
+      <div class="header-status"><button type="button" id="language-toggle" class="language-toggle" aria-label="Switch to English" lang="en">EN</button><a class="workspace-link" href="./workspace.html">工作台</a></div>
+    </div>
+  </header>
+  <main class="contest-main" id="main">
+    <header class="contest-intro">
+      <h1 data-copy="title">竞赛日历</h1>
+      <p data-copy="intro">查看大学生竞赛的报名与比赛时间，按方向筛选，并从原始公告核对最新安排。</p>
+    </header>
+    <form id="contest-filters" class="contest-filters" role="search" aria-label="筛选竞赛">
+      <div class="contest-period">
+        <label><span data-copy="year">年份</span><select name="year"></select></label>
+        <label><span data-copy="month">月份</span><select name="month"></select></label>
+        <label class="contest-search"><span data-copy="search">搜索竞赛</span><input type="search" name="q" placeholder="竞赛名称、简称或主办单位" maxlength="120"></label>
+      </div>
+      <div class="contest-facets">
+        <label><span data-copy="audience">参赛对象</span><select name="audience"></select></label>
+        <label><span data-copy="type">竞赛类型</span><select name="type"></select></label>
+        <label><span data-copy="level">竞赛级别</span><select name="level"></select></label>
+        <label><span data-copy="track">学科方向</span><select name="track"></select></label>
+        <button type="reset" class="text-button" data-copy="reset">查看全部竞赛</button>
+      </div>
+    </form>
+    <p id="contest-status" class="contest-status" role="status" aria-live="polite">正在读取竞赛日历…</p>
+    <div id="contest-results" aria-busy="true"></div>
+    <footer class="contest-footer">
+      <p id="contest-source-date"></p>
+      <a href="https://4m8k535c3cxr1.doubaoapps.com/app/app_17fvng89tsf" target="_blank" rel="noopener noreferrer" data-copy="source">查看来源日历</a>
+    </footer>
+  </main>
+</body>
+</html>

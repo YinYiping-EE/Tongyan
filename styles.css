@@ -37,3 +37,33 @@ html:lang(en) h1{font-size:40px;letter-spacing:-1px;text-wrap:balance}html:lang(
 @media(max-width:520px){.site-header nav{gap:0}.header-inner{gap:0}.site-header nav a{font-size:12px;padding:0 3px}.recommendation-section{margin-top:28px}.recommendation-section>.section-heading{gap:10px}.recommendation-section>.section-heading h2{font-size:20px}.recommendation-section .section-heading>.text-button{font-size:11px;white-space:nowrap}.club-preview{padding:19px;gap:13px}.club-preview>img{width:56px;height:56px}.club-preview h3{font-size:16px}.club-preview p{font-size:12px}.club-preview small{font-size:11px}.club-mark{width:44px;height:44px}.article-preview{display:block;padding:21px}.article-preview h2,.article-preview h3{font-size:20px}.article-preview p{font-size:14px}.article-preview>.secondary-button{margin-top:18px}.article-meta{font-size:11px;line-height:1.8}.directory-heading h1,.article-reader h1{font-size:27px!important}.directory-heading>p{font-size:14px}.partner-feature{padding:20px;gap:16px;align-items:flex-start}.partner-feature img{width:60px;height:60px}.partner-feature h2{font-size:19px}.directory-filters{flex-wrap:wrap}.directory-search{flex-basis:100%;max-width:none}.club-directory{grid-template-columns:1fr}.directory-club{padding:22px}.club-facts{grid-template-columns:80px 1fr;gap:9px 12px}.club-facts dd{margin:0}.article-provenance{grid-template-columns:75px 1fr;font-size:13px;gap:12px}.article-reader h2{font-size:21px}.article-reader>p{font-size:15px}}
 
 .partner-feature{align-items:flex-start}.partner-feature>div{min-width:0;flex:1}.partner-feature .team-summary{margin:12px 0}.team-resource-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:24px;margin:20px 0;padding:18px 0;border-top:1px solid #e7edf5;border-bottom:1px solid #e7edf5}.team-resource-grid h3{font-size:15px;margin:0 0 7px}.team-resource-grid p{font-size:13px}.team-links{display:flex;align-items:center;gap:20px;flex-wrap:wrap;margin-top:17px}.partner-feature .directory-note a:hover{text-decoration:underline}@media(max-width:800px){.team-resource-grid{grid-template-columns:1fr;gap:16px}}@media(max-width:520px){.partner-feature{display:block}.partner-feature>img{width:72px;height:72px;margin-bottom:12px}.team-links{gap:10px 17px}}
+
+@media (max-width: 940px) {
+  .site-header:has([data-nav="competitions"]) {
+    height: auto;
+  }
+  .site-header:has([data-nav="competitions"]) .header-inner {
+    height: auto;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: 0;
+  }
+  .site-header:has([data-nav="competitions"]) nav {
+    order: 3;
+    flex: 0 0 100%;
+    justify-content: space-between;
+    height: 44px;
+    gap: 0;
+    border-top: 1px solid #f0f3f7;
+  }
+  .site-header:has([data-nav="competitions"]) nav a {
+    white-space: normal;
+    text-align: center;
+    line-height: 1.2;
+  }
+}
+@media (min-width: 521px) and (max-width: 940px) {
+  .site-header:has([data-nav="competitions"]) .header-inner {
+    padding-top: 7px;
+  }
+}

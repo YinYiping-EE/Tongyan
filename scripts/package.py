@@ -60,9 +60,14 @@ def add_live_catalog(contents, compiler):
         'guide.html': 'live-guide.js',
         'admin.html': 'live-admin.js',
     }
+    for asset in ('competitions.html', 'competition.html', 'competitions.css'):
+        contents[asset] = (ROOT / asset).read_bytes()
+    data_file = 'competitions-data.json'
+    contents[data_file] = (ROOT / 'integration/live-catalog' / data_file).read_bytes()
     modules = ('live-ui.js', 'skill-tags.js', 'availability.js', 'team-collaboration.js', 'team-coverage.js', 'article-desk.js', 'guide-content.js', 'project-outline.js', 'admin-editors.js', 'project-covers.js',
-               *dict.fromkeys(pages.values()))
-    imports = {'catalog-client.js': hashlib.sha256(contents['catalog-client.js']).hexdigest()[:12]}
+               *dict.fromkeys(pages.values()), 'competitions.js')
+    imports = {asset: hashlib.sha256(contents[asset]).hexdigest()[:12]
+               for asset in ('catalog-client.js', data_file)}
     for module in modules:
         data = (ROOT / 'integration/live-catalog' / module).read_bytes()
         for dependency, digest in imports.items():
@@ -79,7 +84,15 @@ def add_live_catalog(contents, compiler):
         b'<title>', b'<meta name="robots" content="noindex"><title>').replace(
         '我的工作台 · 同研 Tongyan'.encode(), '管理员面板 · 同研 Tongyan'.encode())
     for page, module in pages.items():
-        contents[page] = switch_to_live_module(contents[page], page, module)
+        html = switch_to_live_module(contents[page], page, module)
+        contents[page] = insert_competitions_nav(html)
+
+
+def insert_competitions_nav(html):
+    anchor = '<a href="./library.html" data-nav="library">经验库</a>'.encode('utf-8')
+    if html.count(anchor) != 1:
+        raise ValueError('Could not identify the library entry in the main navigation.')
+    return html.replace(anchor, anchor + '<a href="./competitions.html" data-nav="competitions">竞赛</a>'.encode('utf-8'))
 
 
 def switch_to_live_module(content, page, module):

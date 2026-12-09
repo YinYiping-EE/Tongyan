@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f8fbff">
+  <title>竞赛详情 · 同研 Tongyan</title>
+  <link rel="stylesheet" href="./styles.css?v=live">
+  <link rel="stylesheet" href="./work.css?v=live">
+  <link rel="stylesheet" href="./competitions.css?v=live">
+  <script defer src="./i18n.js?v=live"></script>
+  <script type="module" src="./competitions.js?v=live"></script>
+</head>
+<body data-page="competitions">
+  <a class="skip-link" href="#main">跳到主要内容</a>
+  <header class="site-header">
+    <div class="header-inner">
+      <a class="brand" href="./index.html" aria-label="同研 Tongyan 首页"><span class="logo-window"><img src="./assets/tongyan-logo.png" alt="同研 Tongyan" width="1774" height="887"></span></a>
+      <nav aria-label="主导航"><a href="./index.html" data-nav="discover">首页</a><a href="./projects.html" data-nav="projects">项目库</a><a href="./clubs.html" data-nav="clubs">社团</a><a href="./library.html" data-nav="library">经验库</a><a href="./competitions.html" data-nav="competitions" aria-current="page">竞赛</a></nav>
+      <div class="header-status"><button type="button" id="language-toggle" class="language-toggle" aria-label="Switch to English" lang="en">EN</button><a class="workspace-link" href="./workspace.html">工作台</a></div>
+    </div>
+  </header>
+  <main class="contest-main contest-detail-main" id="main">
+    <a href="./competitions.html" class="text-button contest-back" id="contest-back">返回竞赛日历</a>
+    <div id="contest-detail-root" aria-busy="true">
+      <p class="contest-status" role="status">正在读取竞赛详情…</p>
+    </div>
+  </main>
+</body>
+</html>
