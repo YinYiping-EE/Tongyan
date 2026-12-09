@@ -1,0 +1,22 @@
+[Unit]
+Description=Tongyan pilot API
+After=network.target postgresql.service
+
+[Service]
+Type=simple
+User=tongyan-pilot
+Group=tongyan-pilot
+WorkingDirectory=/opt/tongyan-pilot/current/backend
+EnvironmentFile=/etc/tongyan-pilot/api.env
+ExecStart=/opt/tongyan-pilot/current/backend/.venv/bin/python -m uvicorn app.main:app --host 127.0.0.1 --port 8014 --workers 1
+Restart=on-failure
+RestartSec=3
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+UMask=0077
+Environment=PYTHONDONTWRITEBYTECODE=1
+
+[Install]
+WantedBy=multi-user.target

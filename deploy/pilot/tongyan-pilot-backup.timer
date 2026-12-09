@@ -1,0 +1,10 @@
+[Unit]
+Description=Daily Tongyan pilot database archive
+
+[Timer]
+OnCalendar=*-*-* 03:10:00
+Persistent=true
+Unit=tongyan-pilot-backup.service
+
+[Install]
+WantedBy=timers.target

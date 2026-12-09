@@ -3,6 +3,10 @@
 (() => {
   'use strict';
   const en = {
+    '首页':'Home','项目库':'Projects','浏览项目库':'Browse projects','推荐项目':'Recommended projects','工作台':'Workspace','我的工作台':'My workspace',
+    '已收藏，可在工作台继续查看。':'Saved. You can find it in your workspace.','已取消收藏。':'Removed from saved projects.',
+    '浏览器无法保存，请允许网站存储后重试。':'Unable to save. Allow browser storage and try again.',
+
     '嵌入式 · 机器视觉 · AI 边缘部署':'Embedded systems · Computer vision · Edge AI',
     '基础培训 · 设备场地 · 学长学姐答疑':'Training · Lab facilities · Student mentoring',
     '车队围绕智能汽车与电子设计竞赛开展实践，提供基础培训、实验设备与学长学姐答疑。':'The team works on smart-car and electronic-design competitions, with foundational training, lab equipment and mentoring from experienced students.',
@@ -27,6 +31,9 @@
     '返回经验库':'Back to the library', '基于本文提问':'Ask about this article',
     '输入你的问题，或点击下方建议':'Enter your question or choose a suggestion below',
     '描述你的基础与时间':'Describe your skills and available time', '输入项目名称与问题':'Enter a project name and your question',
+    '你想做什么项目？':'What kind of project would you like to join?', '你想问同研什么？':'What would you like to ask Tongyan?',
+    '可以说说兴趣或技能，每周投入时间选填。':'Describe your interests or skills. Weekly availability is optional.',
+    '可直接提问。登录后获取 AI 解答，回答下方可以继续追问。':'Ask a question in your own words. Sign in for an AI answer and follow up below it.',
     '项目招募':'Project openings', '经验资料':'Experience articles',
     '查看文章来源、版本与更新时间。':'Check article sources, versions and update dates.',
     '查看经验文章与引用来源':'Read articles and their sources',
@@ -41,6 +48,11 @@
     '同研 AI':'Tongyan AI', '说说你的兴趣、已有基础和每周可投入时间…':'Share your interests, skills and available hours per week…',
     '对话类型':'Conversation mode', '找项目':'Find projects', '问经验':'Ask a question', '开始探索':'Start exploring', '提问同研':'Ask Tongyan',
     '试试这样问':'Try a question', '示例数据 · 本地交互演示，输入不会发送至 AI 服务':'Sample data · Local demo. Your input is not sent to an AI service.',
+    '按方向、可投入时间和新手条件筛选项目库':'Filter the project catalog by focus, weekly hours and beginner options.',
+    '输入项目名称或经验问题':'Enter a project name or a question', '查询项目招募和经验出处':'Look up recruitment details and published advice.',
+    '数据项目怎么开始？':'Where do I start with a data project?', '第一次做数据类科研，应该怎么开始？':'How do I start my first data research project?',
+    'Web 新手做什么？':'What can beginners do on a web project?', '第一次加入 Web 项目，可以先做什么？':'What should I do first on a web project?',
+    '嵌入式项目怎么准备？':'How do I prepare for an embedded project?', '第一次参加嵌入式项目，要提前准备什么？':'How do I prepare for my first embedded project?',
     '同研 AI 回答':'Tongyan AI response', '从一个适合你的机会开始':'Start with an opportunity that fits', '发现你的第一个项目':'Discover your first project',
     '招募要求清晰，加入前心中有数':'Clear requirements. Know what to expect.', '项目筛选':'Project filters', '接收新手':'Beginner-friendly',
     '项目方向':'Project area', '全部方向':'All areas', '人工智能':'Artificial intelligence', '软件与 Web':'Software & Web', '嵌入式与硬件':'Embedded & hardware',
@@ -178,14 +190,14 @@
     const walker=document.createTreeWalker(root,NodeFilter.SHOW_TEXT);
     let node;
     while((node=walker.nextNode())){
-      if(node.parentElement?.closest('script,style,textarea,#language-toggle'))continue;
+      if(node.parentElement?.closest('script,style,textarea,#language-toggle,[data-original-text]'))continue;
       let record=texts.get(node);
       if(!record||node.nodeValue!==record.last)record={original:node.nodeValue};
       record.last=text(record.original);node.nodeValue=record.last;texts.set(node,record);
     }
     const elements=[...(root instanceof Element?[root]:[]),...root.querySelectorAll('[aria-label],[placeholder],[alt],[title]')];
     for(const element of elements){
-      if(element.id==='language-toggle')continue;
+      if(element.closest('#language-toggle,[data-original-text]'))continue;
       const records=attributes.get(element)||{};
       for(const attr of ['aria-label','placeholder','alt','title']){
         if(attr==='placeholder'&&element.hasAttribute('data-rotating-prompt'))continue;
@@ -205,9 +217,13 @@
     toggle.textContent=language==='en'?'中文':'EN';
     toggle.lang=language==='en'?'zh-CN':'en';
     toggle.setAttribute('aria-label',language==='en'?'切换为中文':'Switch to English');
+    const directory=new URL('./',location.href).pathname;
     document.querySelectorAll('a[href]').forEach(link=>{
       const url=new URL(link.getAttribute('href'),location.href);
-      if(/\/(?:index|clubs|library)\.html$/.test(url.pathname)){url.searchParams.set('lang',language);link.href=url.href;}
+      if(url.origin===location.origin && url.pathname.startsWith(directory) &&
+        /^(?:index|clubs|library|projects|profile|workspace|apply|publish|team|match|manage|feedback|guide|admin)\.html$/.test(url.pathname.slice(directory.length))){
+        url.searchParams.set('lang',language);link.href=url.href;
+      }
     });
     document.dispatchEvent(new Event('tongyan:languagechange'));
   }
@@ -215,7 +231,8 @@
     updatePage();
     document.getElementById('language-toggle').addEventListener('click',()=>{
       const input=document.getElementById('ai-input');
-      const example=input && Object.keys(en).find(key=>input.value===key||input.value===en[key]);
+      const example=input && !document.body.hasAttribute('data-live-home')
+        && Object.keys(en).find(key=>input.value===key||input.value===en[key]);
       language=language==='en'?'zh':'en';
       if(example)input.value=text(example);
       try{localStorage.setItem('tongyan-language',language);}catch{/* Optional persistence. */}

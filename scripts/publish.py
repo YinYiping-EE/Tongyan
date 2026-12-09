@@ -64,7 +64,7 @@ ln -s "$release" "$app/.current-$version"
 mv -Tf "$app/.current-$version" "$app/current"
 nginx -t
 systemctl reload nginx
-for path in /tongyan/ /tongyan/clubs.html /tongyan/library.html / /scriptchisel/ /api/health; do
+for path in /tongyan/ /tongyan/clubs.html /tongyan/library.html /tongyan/projects.html /tongyan/profile.html /tongyan/apply.html /tongyan/workspace.html /tongyan/publish.html /tongyan/team.html / /scriptchisel/ /api/health; do
   curl --retry 2 --fail --silent --show-error "https://47.117.170.115$path" -o /dev/null
 done
 test "$(curl --silent --output /dev/null --write-out '%{http_code}' https://47.117.170.115/tongyan/missing.js)" = 404

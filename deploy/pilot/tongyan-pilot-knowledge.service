@@ -1,0 +1,18 @@
+[Unit]
+Description=Tongyan public knowledge and recruitment indexes
+After=network-online.target postgresql.service
+
+[Service]
+Type=oneshot
+User=tongyan-pilot
+Group=tongyan-pilot
+WorkingDirectory=/opt/tongyan-pilot/current/backend
+EnvironmentFile=/etc/tongyan-pilot/api.env
+ExecStart=/opt/tongyan-pilot/current/backend/.venv/bin/python -m app.article_index --recruitment-batches 2
+TimeoutStartSec=165
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+UMask=0077
+Environment=PYTHONDONTWRITEBYTECODE=1
