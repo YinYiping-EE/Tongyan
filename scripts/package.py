@@ -37,6 +37,8 @@ class Links(HTMLParser):
                 raise ValueError(f'Unpackaged local resource: {value}')
 
 def add_live_catalog(contents, compiler):
+    for cover in sorted((ROOT / 'assets/projects/covers').glob('*.webp')):
+        contents[cover.relative_to(ROOT).as_posix()] = cover.read_bytes()
     source = ROOT / 'integration/tongyan-client'
     with TemporaryDirectory() as staging:
         subprocess.run(['node', str(compiler), '-p', str(source / 'tsconfig.json'),
@@ -58,7 +60,7 @@ def add_live_catalog(contents, compiler):
         'guide.html': 'live-guide.js',
         'admin.html': 'live-admin.js',
     }
-    modules = ('live-ui.js', 'skill-tags.js', 'availability.js', 'team-collaboration.js', 'team-coverage.js', 'article-desk.js', 'guide-content.js', 'project-outline.js', 'admin-editors.js',
+    modules = ('live-ui.js', 'skill-tags.js', 'availability.js', 'team-collaboration.js', 'team-coverage.js', 'article-desk.js', 'guide-content.js', 'project-outline.js', 'admin-editors.js', 'project-covers.js',
                *dict.fromkeys(pages.values()))
     imports = {'catalog-client.js': hashlib.sha256(contents['catalog-client.js']).hexdigest()[:12]}
     for module in modules:

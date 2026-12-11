@@ -366,8 +366,7 @@ body[data-page] .page-footer,body[data-page] .page-footer>span:first-child{color
   background: #0f233d;
   flex-shrink: 0;
 }
-.project-cover img,
-.project-cover svg.cover-illustration {
+.project-cover img {
   position: absolute;
   inset: 0;
   width: 100%;
@@ -376,8 +375,7 @@ body[data-page] .page-footer,body[data-page] .page-footer>span:first-child{color
   display: block;
   transition: transform .35s ease;
 }
-#project-grid .project-card:hover .project-cover img,
-#project-grid .project-card:hover .project-cover svg.cover-illustration {
+#project-grid .project-card:hover .project-cover img {
   transform: scale(1.03);
 }
 .cover-badge {
@@ -471,6 +469,11 @@ body[data-page] .page-footer,body[data-page] .page-footer>span:first-child{color
 [data-live-home] #live-home-clubs { display: contents; }
 [data-live-home] #project-grid > :is(.empty-state, .home-status) { grid-column: 1 / -1; }
 .catalog-project-content { padding-bottom: 18px; }
+.catalog-project-cover {
+  max-height: 190px;
+  margin-bottom: 14px;
+  border-radius: 10px;
+}
 .catalog-role-card { display: flex; flex-direction: column; gap: 16px; }
 .catalog-project-actions { margin-top: auto; }
 .catalog-project-actions :is(.primary-button, .secondary-button) { justify-content: center; white-space: nowrap; min-height: 42px; }

@@ -3,12 +3,13 @@ import { api, beijingDate, directions, escape, i18n, isUnauthorized, linkTo, ori
 import { guideTopics } from './guide-content.js'
 import { weeklyAvailability } from './availability.js'
 import { mentionedSkills } from './skill-tags.js'
+import { projectCoverImage } from './project-covers.js'
 
 const directionLabel = (value) => Object.hasOwn(directions, value) ? t(...directions[value]) : value
-const coverImages = {
-  ai: { file: 'plant', subject: /植物|plant/i },
-  web: { file: 'campus', subject: /活动|event/i },
-  hardware: { file: 'sensor', subject: /传感|sensor/i },
+const featuredSubjects = {
+  ai: /植物|plant/i,
+  web: /活动|event/i,
+  hardware: /传感|sensor/i,
 }
 const icon = (name) => `<span data-icon="${name}" aria-hidden="true"></span>`
 let favorites = new Set()
@@ -33,57 +34,9 @@ function syncFavoriteButtons() {
   }
 }
 
-function aiVisionCover(id) {
-  return `<svg class="cover-illustration" data-original-text viewBox="0 0 640 376" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
-    <defs>
-      <linearGradient id="cvBg-${id}" x1="0" y1="0" x2="1" y2="1">
-        <stop offset="0%" stop-color="#0a1f3d"/><stop offset="55%" stop-color="#123869"/><stop offset="100%" stop-color="#0f4c68"/>
-      </linearGradient>
-      <radialGradient id="cvGlow-${id}" cx="54%" cy="52%" r="48%">
-        <stop offset="0%" stop-color="#38bdf8" stop-opacity="0.32"/><stop offset="65%" stop-color="#14b8a6" stop-opacity="0.10"/><stop offset="100%" stop-color="#0a1f3d" stop-opacity="0"/>
-      </radialGradient>
-      <pattern id="cvGrid-${id}" width="28" height="28" patternUnits="userSpaceOnUse">
-        <path d="M 28 0 L 0 0 0 28" fill="none" stroke="rgba(148,210,255,0.09)" stroke-width="1"/>
-      </pattern>
-    </defs>
-    <rect width="640" height="376" fill="url(#cvBg-${id})"/>
-    <rect width="640" height="376" fill="url(#cvGrid-${id})"/>
-    <rect width="640" height="376" fill="url(#cvGlow-${id})"/>
-    <g stroke="#7dd3fc" stroke-width="2.2" fill="none" opacity="0.85">
-      <path d="M188 74 h-24 v24"/><path d="M452 74 h24 v24"/><path d="M188 308 h-24 v-24"/><path d="M452 308 h24 v-24"/>
-    </g>
-    <rect x="164" y="74" width="312" height="234" rx="8" fill="rgba(15,38,68,0.28)" stroke="rgba(125,211,252,0.18)" stroke-dasharray="5 5"/>
-    <path d="M292 286 C262 280 245 250 246 218 L247 174 C247 165 259 165 261 174 L263 204 L274 122 C275 112 290 112 291 123 L294 186 L310 104 C312 94 327 95 327 106 L326 186 L346 114 C349 104 363 107 361 118 L350 194 L374 148 C379 139 392 145 387 155 L358 232 C348 264 325 289 292 286 Z"
-      fill="rgba(56,189,248,0.13)" stroke="rgba(125,211,252,0.36)" stroke-width="1.5"/>
-    <g stroke="#5eead4" stroke-width="2.2" stroke-linecap="round" opacity="0.92">
-      <line x1="302" y1="272" x2="262" y2="226"/><line x1="302" y1="272" x2="286" y2="198"/><line x1="302" y1="272" x2="316" y2="194"/>
-      <line x1="302" y1="272" x2="342" y2="202"/><line x1="302" y1="272" x2="360" y2="220"/>
-      <polyline points="262,226 254,198 254,174" fill="none"/><polyline points="286,198 283,156 282,122" fill="none"/>
-      <polyline points="316,194 318,146 319,106" fill="none"/><polyline points="342,202 350,156 355,118" fill="none"/>
-      <polyline points="360,220 372,184 382,152" fill="none"/>
-    </g>
-    <g fill="#ffffff" stroke="#0ea5e9" stroke-width="2.4">
-      <circle cx="302" cy="272" r="5"/>
-      <circle cx="262" cy="226" r="4"/><circle cx="254" cy="198" r="3.8"/><circle cx="254" cy="174" r="4.2" fill="#5eead4"/>
-      <circle cx="286" cy="198" r="4"/><circle cx="283" cy="156" r="3.8"/><circle cx="282" cy="122" r="4.2" fill="#5eead4"/>
-      <circle cx="316" cy="194" r="4"/><circle cx="318" cy="146" r="3.8"/><circle cx="319" cy="106" r="4.2" fill="#5eead4"/>
-      <circle cx="342" cy="202" r="4"/><circle cx="350" cy="156" r="3.8"/><circle cx="355" cy="118" r="4.2" fill="#5eead4"/>
-      <circle cx="360" cy="220" r="4"/><circle cx="372" cy="184" r="3.8"/><circle cx="382" cy="152" r="4.2" fill="#5eead4"/>
-    </g>
-    <g transform="translate(384,254)">
-      <rect width="128" height="38" rx="8" fill="rgba(9,24,44,0.84)" stroke="rgba(94,234,212,0.45)"/>
-      <circle cx="17" cy="19" r="4.2" fill="#34d399"/>
-      <text x="28" y="16" fill="#93c5fd" font-size="9.5" font-family="Inter,Segoe UI,sans-serif" font-weight="600">AI · VISION</text>
-      <text x="28" y="29" fill="#ffffff" font-size="11" font-family="Inter,Segoe UI,sans-serif" font-weight="700">21 Keypoints</text>
-    </g>
-  </svg>`
-}
-
 function projectCard(project) {
   const minimum = Math.min(...project.roles.map((role) => role.min_hours))
   const title = escape(project.title)
-  const cover = coverImages[project.direction].file
-  const useVisionSvg = project.direction === 'ai' && !coverImages.ai.subject.test(project.title)
   const url = escape(linkTo('projects.html', { project: project.id }))
   const topic = Object.hasOwn(projectCategories, project.category) ? t(...projectCategories[project.category]) : project.category
   const skills = new Map()
@@ -97,7 +50,7 @@ function projectCard(project) {
   const urgent = msLeft > 0 && msLeft <= 48 * 3600000
   return `<article class="project-card">
     <a class="project-cover" href="${url}" aria-label="${t('查看项目', 'View project')} · ${title}">
-      ${useVisionSvg ? aiVisionCover(project.id) : `<img src="./assets/projects/${cover}.webp" alt="" width="640" height="480" decoding="async">`}
+      ${projectCoverImage(project)}
       <span class="cover-badge">${escape(directionLabel(project.direction))} · ${escape(topic)}</span>
     </a>
     <div class="recommendation-info">
@@ -164,10 +117,10 @@ function guideCard() {
 }
 
 async function recommendedProjects() {
-  const groups = await Promise.all(Object.entries(coverImages).map(async ([direction, cover]) => {
+  const groups = await Promise.all(Object.entries(featuredSubjects).map(async ([direction, subject]) => {
     const { items } = await api.projects.list({ direction })
     return items.filter((project) => project.roles.length).sort((left, right) =>
-      Number(cover.subject.test(right.title)) - Number(cover.subject.test(left.title)))
+      Number(subject.test(right.title)) - Number(subject.test(left.title)))
   }))
   projectGroups = groups.filter((group) => group.length)
   return currentProjects()

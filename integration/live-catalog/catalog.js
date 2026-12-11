@@ -3,6 +3,7 @@ import { api, directions, escape, i18n, isUnauthorized, linkTo, originalLanguage
   projectCategories, recruitmentText,
   projectStatus, readId, readWeeklyHours, reportLink, requestError, showMessage, t } from './live-ui.js'
 import { skillOptions } from './skill-tags.js'
+import { projectCoverImage } from './project-covers.js'
 
 const root = document.querySelector('#work-root')
 const params = new URLSearchParams(location.search)
@@ -79,6 +80,7 @@ function listCard(project) {
   const category = categoryLabel(project.category)
   const status = project.recruitment_status ?? project.status
   return `<article class="project-card catalog-project-card"><div class="catalog-project-content">
+    <div class="project-cover catalog-project-cover">${projectCoverImage(project, { lazy: true })}</div>
     <p class="project-category">${originalText(direction(project.direction))} · ${category} · ${projectStatus(status)}</p>
     <h2>${originalText(project.title)}</h2>
     ${originalLanguageNote(project.title, project.goal, project.roles.map((role) => [role.name, role.required_skills]))}
