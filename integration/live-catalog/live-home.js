@@ -448,7 +448,7 @@ function guideAnswer(question) {
 function experienceExcerpts(items, canFollowUp = true, verified = false) {
   return `<ul class="experience-results">${items.map((item) => `<li>
     <h3><a class="experience-title" data-experience-source href="${escape(experienceSource(item, verified))}">${originalText(item.title)}</a></h3>
-    <p>${originalText(item.excerpt)}</p>
+    <p class="experience-excerpt">${originalText(item.excerpt)}</p>
     <p class="article-meta">${originalText(item.source)} · v${item.revision} · ${beijingDate(item.updated_at)}</p>
     ${canFollowUp && !(currentContext?.kind === 'article' && currentContext.id === item.id)
       ? `<button type="button" class="text-button" data-followup-article="${item.id}"

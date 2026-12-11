@@ -21,6 +21,7 @@ html:lang(en) h1{font-size:40px;letter-spacing:-1px;text-wrap:balance}html:lang(
 .experience-results{list-style:none;margin:10px 0 14px;padding:0;overflow-wrap:anywhere}
 .experience-results li{border-top:1px solid #e0e9f2;padding:14px 0}
 .experience-results h3{font-size:15px;line-height:1.5}
+.experience-excerpt{white-space:pre-wrap}
 .experience-title{color:#245fb2;text-decoration:underline;text-underline-offset:3px}
 .experience-title:hover{color:var(--ink)}
 .ai-response .experience-results .article-meta{margin-bottom:0;color:#526b84}
