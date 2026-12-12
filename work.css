@@ -275,6 +275,16 @@ body[data-page] .page-footer,body[data-page] .page-footer>span:first-child{color
   -webkit-text-fill-color: transparent;
 }
 .hero-search { max-width: 800px; margin: 24px auto 0; }
+.hero-search .home-guide-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  color: #fff;
+  font-size: 14px;
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
 .hero-search .composer {
   background: white;
   max-width: none;

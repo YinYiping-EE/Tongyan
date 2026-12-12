@@ -139,7 +139,7 @@ export function beijingDate(value) {
 export function invitationTiming(expiresAt, confirmationDeadline) {
   const deadline = beijingDate(confirmationDeadline ?? expiresAt)
   return confirmationDeadline
-    ? t(`最晚确认时间（北京时间） · ${deadline}`, `Confirm by ${deadline} (China time)`)
+    ? t(`入队最晚确认时间（北京时间） · ${deadline}。请在邀请到期和招募截止两者中较早的时间前确认加入。`, `Confirm membership by ${deadline} (China time), before either the invitation expires or recruitment closes.`)
     : t(`邀请有效至 ${deadline}（北京时间）。请在招募截止前确认。`,
       `Invitation expires on ${deadline} (China time). Confirm before recruitment closes.`)
 }

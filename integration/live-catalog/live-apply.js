@@ -232,11 +232,11 @@ async function submit(action) {
       application = await api.applications.submit(project.id, {
         role_id: Number(draft.role_id), weekly_hours: Number(draft.weekly_hours), intent: draft.intent.trim(),
       })
-      notice = { text: t('申请已提交，等待负责人审核。', 'Application submitted for review.') }
+      notice = { text: t('申请已提交。请在“我的申请”查看审核结果，收到邀请后还需确认加入。', 'Application submitted. Check My applications for a decision and confirm your place if invited.') }
     } else if (action === 'accept') {
       await api.applications.accept(invitationId, project.recruitment_revision)
       application = { ...application, status: 'joined', membership_active: true }
-      notice = { text: t('已加入团队。', 'You joined the team.') }
+      notice = { text: t('已加入团队。进入团队后，打开任务看板查看分配给你的任务。', 'You joined the team. Open the task board to see your assignments.') }
     } else {
       await api.applications.decline(invitationId, draft.reason.trim())
       application = { ...application, status: 'rejected' }
