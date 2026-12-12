@@ -81,6 +81,37 @@ export function createCollaboration(projectId, view, params) {
   const link = (text, options = {}, style) => pageLink('team.html', text, { project: projectId, view, ...options }, style)
   const listTasks = () => api.tasks.list(projectId)
 
+  function checkLink(value) {
+    try {
+      const url = new URL(value)
+      if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) return null
+      return url
+    } catch { return null }
+  }
+
+  function preview(value) {
+    if (!value?.trim()) return ''
+    const url = checkLink(value)
+    if (!url) return '<p role="alert">' + t('请填写有效的 HTTP 或 HTTPS 链接。', 'Enter a valid HTTP or HTTPS link.') + '</p>'
+    const previous = tasks.find(item => item.id !== taskId && checkLink(item.output_url)?.href === url.href)
+    const same = tasksById.get(taskId)
+    const unchanged = same?.status === 'awaiting_review' && checkLink(same.output_url)?.href === url.href
+    const warn = unchanged ? t('与上次提交相同，请换成更正后的链接。', 'This is the previous submission. Enter the corrected link.')
+      : previous ? t('这个链接也用于另一项任务，请核对材料', 'This link was also used for another task. Check the deliverable') +
+        ' · ' + escape(previous.title) : ''
+    return externalLink(url.href, t('预览成果', 'Preview submission') + ' · ' + escape(url.host)) +
+      (warn ? '<p role="alert">' + warn + '</p>' : '')
+  }
+
+  function updatePreview(control) {
+    const panel = control.form.querySelector('[data-submission-preview]')
+    panel.innerHTML = preview(control.value)
+    const current = tasksById.get(taskId)
+    const url = checkLink(control.value)
+    const same = current?.status === 'awaiting_review' && checkLink(current.output_url)?.href === url?.href
+    control.form.querySelector('button[type="submit"]').disabled = !url || same
+  }
+
   async function load() {
     if (view === 'tasks') {
       const username = api.auth.account()?.username
@@ -302,7 +333,13 @@ export function createCollaboration(projectId, view, params) {
           : t('请打开链接，核对材料和访问权限后再提交。', 'Open the link and check its contents and access before submitting.')
         const field = input('output_url', t('本次应交', 'Required deliverable') + ' · ' + escape(item.deliverable),
           value('submit', 'output_url', item.output_url), 'type="url" maxlength="2048"')
-        action = form(label, 'submit', field + '<p class="work-note wide">' + hint + '</p>', saving, item.version)
+        const entered = value('submit', 'output_url', item.output_url)
+        const url = checkLink(entered)
+        const changed = !correcting || checkLink(item.output_url)?.href !== url?.href
+        const panel = '<div class="submission-preview wide" data-submission-preview aria-live="polite">' +
+          preview(entered) + '</div>'
+        action = form(label, 'submit', field + panel + '<p class="work-note wide">' + hint + '</p>',
+          saving, item.version, Boolean(url && changed))
       }
     }
     if (owner && item.status === 'awaiting_review') {
@@ -485,5 +522,5 @@ export function createCollaboration(projectId, view, params) {
     return null
   }
 
-  return { load, render, saveDraft, submit }
+  return { load, render, saveDraft, submit, updatePreview }
 }

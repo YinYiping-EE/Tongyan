@@ -1,4 +1,5 @@
 import { api, beijingDate, escape, originalText, pageLink, projectStatus, t } from './live-ui.js'
+import { skillFit } from './skill-fit.js'
 
 const LIMIT = 3
 const keyOf = ({project, role}) => project + '.' + role
@@ -12,7 +13,19 @@ function roleStatus(project, role) {
   return ['chip-ok', projectStatus(status)]
 }
 
-function roleFacts(project, role) {
+function profileFit(role, profile) {
+  if (!profile) return ''
+  const gap = +(role.min_hours - profile.weekly_hours).toFixed(2)
+  const {missing, training} = skillFit(profile.skills, role.required_skills)
+  const hours = gap > 0 ? t(`每周还差 ${gap} 小时`, `${gap} h/week short`)
+    : t('每周投入达标', 'Weekly time met')
+  return '<div class="role-fit"><span class="chip ' + (gap > 0 ? 'chip-warn' : 'chip-ok') + '">' + hours + '</span>' +
+    (missing.length ? '<p>' + t('资料中未列出', 'Not in your profile') + ' · ' + originalText(missing.join(', ')) + '</p>' : '') +
+    (training.length ? '<p>' + t('入组后培训', 'Training provided') + ' · ' + originalText(training.join(', ')) + '</p>' : '') +
+    '</div>'
+}
+
+function roleFacts(project, role, differences) {
   const skills = role.required_skills.map((skill) => '<span class="chip chip-skill">' + originalText(skill) + '</span>')
   const rows = [
     [t('每周最低投入', 'Minimum weekly time'), t(role.min_hours + ' 小时', role.min_hours + ' h')],
@@ -21,11 +34,13 @@ function roleFacts(project, role) {
     [t('剩余名额', 'Seats left'), escape(role.remaining_capacity)],
     [t('截止时间（北京时间）', 'Deadline (China time)'), escape(beijingDate(project.deadline))],
   ]
-  return '<dl class="role-compare-facts">' + rows.map(([label, value]) =>
-    '<div><dt>' + label + '</dt><dd>' + value + '</dd></div>').join('') + '</dl>'
+  return '<dl class="role-compare-facts">' + rows.map(([label, value], index) =>
+    '<div' + (differences[index] ? ' class="role-difference"' : '') + '><dt>' + label +
+    (differences[index] ? ' · ' + t('有差异', 'Differs') : '') + '</dt><dd>' + value + '</dd></div>').join('') + '</dl>'
 }
 
 export function createRoleComparison(root, render) {
+  let profile = null
   let saved = []
   let choices = []
   let records = new Map()
@@ -44,6 +59,7 @@ export function createRoleComparison(root, render) {
   }
 
   function clear() {
+    profile = null
     saved = []
     choices = []
     records = new Map()
@@ -58,7 +74,10 @@ export function createRoleComparison(root, render) {
       const [project, role] = key.split('.').map(Number)
       return {project, role}
     }).filter(({project}) => saved.some((item) => item.project_id === project))
-    await refresh()
+    const target = records
+    await Promise.all([refresh(), api.profile.get().then(data => {
+      if (records === target) profile = data
+    }).catch(() => { /* The public comparison remains usable without a profile. */ })])
   }
 
   async function refresh(target = records) {
@@ -96,7 +115,7 @@ export function createRoleComparison(root, render) {
       (message ? '<p class="work-note" role="status">' + message + '</p>' : '')
   }
 
-  function card(choice) {
+  function card(choice, differences) {
     const record = records.get(choice.project)
     const project = record?.data
     const role = project?.roles.find(({id}) => id === choice.role)
@@ -108,7 +127,7 @@ export function createRoleComparison(root, render) {
       (projectTitle ? '<p class="work-note">' + originalText(projectTitle) + '</p>' : '') +
       '<h3>' + title + '</h3></div>' +
       (record?.failed ? '' : '<span class="chip ' + tone + '">' + status + '</span>') + '</header>' +
-      (role ? roleFacts(project, role) : '') + '<div class="role-compare-actions">' +
+      (role ? profileFit(role, profile) + roleFacts(project, role, differences) : '') + '<div class="role-compare-actions">' +
       (role ? pageLink('projects.html', t('查看岗位详情', 'View role details'), choice) : '') +
       (record?.failed ? '<button type="button" class="secondary-button" data-compare-refresh>' + t('重试', 'Retry') + '</button>' : '') +
       '<button type="button" class="text-button" data-compare-remove="' + keyOf(choice) + '">' +
@@ -116,6 +135,13 @@ export function createRoleComparison(root, render) {
   }
 
   function html() {
+    const rows = choices.flatMap(choice => {
+      const data = records.get(choice.project)?.data
+      const role = data?.roles.find(item => item.id === choice.role)
+      return role ? [[role.min_hours, role.accepts_beginners, JSON.stringify([...role.required_skills].sort()),
+        role.remaining_capacity, data.deadline]] : []
+    })
+    const differences = rows[0]?.map((value, key) => rows.some(row => row[key] !== value)) ?? []
     return '<div class="work-shortcuts saved-project-tools">' +
       pageLink('workspace.html', t('返回我的收藏', 'Back to saved projects'), {tab: 'saved'}, 'text-button') + '</div>' +
       '<section class="work-panel role-compare-panel"><h2>' + t('岗位对比', 'Compare roles') + '</h2><p class="work-note">' +
@@ -124,8 +150,10 @@ export function createRoleComparison(root, render) {
       '<div class="role-compare-summary"><p class="work-note" role="status">' +
       t('已选择 ' + choices.length + ' / 3 个岗位', choices.length + ' of 3 roles selected') + '</p>' +
       (choices.length ? '<button type="button" class="text-button" data-compare-refresh>' + t('刷新岗位信息', 'Refresh role information') + '</button>' : '') + '</div>' +
+      (profile && choices.length ? '<p class="work-note">' + t('按个人资料核对', 'Compared with your profile') +
+        ' · ' + t(`每周可投入 ${profile.weekly_hours} 小时`, `${profile.weekly_hours} h/week available`) + '</p>' : '') +
       pickerHtml() + '</section>' +
-      (choices.length ? '<div class="role-comparison" data-count="' + choices.length + '">' + choices.map(card).join('') + '</div>' : '')
+      (choices.length ? '<div class="role-comparison" data-count="' + choices.length + '">' + choices.map(choice => card(choice, differences)).join('') + '</div>' : '')
   }
 
   function update(selection) {

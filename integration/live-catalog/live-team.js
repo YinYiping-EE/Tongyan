@@ -293,6 +293,9 @@ root.addEventListener('click', (event) => {
   if (remove) updateTeam('remove', Number(remove.dataset.removeMember))
   if (event.target.closest('[data-leave]')) updateTeam('leave')
 })
+root.addEventListener('input', ({target}) => {
+  if (target.matches('form[data-collab="submit"] input[name="output_url"]')) collaboration.updatePreview(target)
+})
 root.addEventListener('submit', (event) => {
   event.preventDefault()
   const form = event.target

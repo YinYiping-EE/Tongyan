@@ -1104,6 +1104,12 @@ fieldset[data-role] > legend, fieldset[data-activity] > legend {
 .role-compare-facts dt { margin-bottom: 4px; color: #4a647e; font-size: 13px; }
 .role-compare-facts dd { margin: 0; font-size: 14px; line-height: 1.55; }
 .role-compare-facts .chip-row { margin: 0; }
+.role-compare-facts .role-difference { background: #f0f9f7; padding-inline: 10px; }
+.role-compare-facts .role-difference dt { color: #10685f; font-weight: 600; }
+.role-fit, .submission-preview { overflow-wrap: anywhere; font-size: 14px; line-height: 1.55; }
+.role-fit p, .submission-preview p { margin: 6px 0; }
+.submission-preview a { max-width: 100%; white-space: normal; }
+.submission-preview [role="alert"] { color: #8b430a; font-weight: 600; }
 .role-compare-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: auto; }
 .role-compare-actions .text-button { justify-content: start; }
 @media (max-width: 620px) {
