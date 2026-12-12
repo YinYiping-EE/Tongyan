@@ -40,6 +40,11 @@ ROLE_QUESTION = re.compile(
     r"截止|所需基础|基础要求|需要(?:哪些|什么)(?:技能|基础)|每周|接收新手|"
     r"\b(?:deadline|prerequisites|hours per week|beginners welcome)\b", re.I,
 )
+LEARNING_QUESTION = re.compile(
+    r"学到|学会|先学|能学|学什么|学哪些|学习顺序|入门练习|如何入门|怎么入门|需要补|掌握哪些|"
+    r"\b(?:what (?:can|will|should|do) I (?:need to )?learn|learn first|learning path|get started)\b", re.I,
+)
+FIT_QUESTION = re.compile(r"适合|胜任|匹配度|够不够|能否申请|可以申请吗|\b(?:good fit|suitable|qualified|can I apply)\b", re.I)
 PROJECT_REFERENCE = re.compile(r"(?:这个|该|本|整个)(?:项目|团队)|\b(?:this|the current|the whole) project\b", re.I)
 ROLE_REFERENCE = re.compile(r"(?:这个|该|本)(?:岗位|角色)|\b(?:this|the current) role\b", re.I)
 FOLLOW_UP = re.compile(
@@ -153,7 +158,9 @@ def resolve_question(data: KnowledgeQuestion, db: Session, *, for_model=False):
     name = next((group.strip() for group in match.groups() if group), "") if match else data.question
     projects = public_recruitment_facts(db, data.question, name, data.project_id)
     project_reference = PROJECT_REFERENCE.search(data.question)
-    role_follow_up = FOLLOW_UP.fullmatch(data.question) or ROLE_REFERENCE.search(data.question)
+    learning = bool(LEARNING_QUESTION.search(data.question))
+    fit = bool(FIT_QUESTION.search(data.question))
+    role_follow_up = FOLLOW_UP.fullmatch(data.question) or ROLE_REFERENCE.search(data.question) or learning or fit
     follow_up = project_reference or role_follow_up
     recruitment = RECRUITMENT_QUESTION.search(data.question)
     if (not projects and data.project_id is None and data.context_project_id is not None
@@ -172,10 +179,21 @@ def resolve_question(data: KnowledgeQuestion, db: Session, *, for_model=False):
         role_ids = mentioned_roles(project, data.question, name) if match else []
         if not role_ids:
             role_ids = mentioned_roles(project, data.question)
+        if not role_ids and (learning or fit):
+            for subject in ("硬件", "软件", "前端", "后端", "设计", "测试"):
+                if re.search(subject + r"(?:开发)?(?:岗|成员|方向|角色)", data.question):
+                    role_ids = [role["id"] for role in project["roles"] if subject in role["name"]]
+                    if role_ids:
+                        break
         if (not role_ids and not match and role_follow_up and not project_reference
                 and data.context_project_id == project["id"]):
             role_ids = [role["id"] for role in project["roles"] if role["id"] == data.context_role_id]
-        return {"kind": "recruitment", "project": project, **({"role_ids": role_ids} if role_ids else {})}
+        result = {"kind": "recruitment", "project": project}
+        if role_ids:
+            result["role_ids"] = role_ids
+        if learning or fit:
+            result["guidance"] = {"learning": learning, "fit": fit}
+        return result
     if projects:
         return {"kind": "projects", "items": [{"id": p["id"], "title": p["title"]} for p in projects]}
     if data.project_id is not None or ((follow_up or recruitment) and not data.allow_general):

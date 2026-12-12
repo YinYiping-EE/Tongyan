@@ -205,6 +205,16 @@ function goToSignIn() {
   location.assign(linkTo('workspace.html', { return: homepage + location.search }))
 }
 
+const pilotGuide = document.createElement('a')
+pilotGuide.className = 'home-guide-link'
+document.querySelector('#ai-form').before(pilotGuide)
+
+function renderPilotGuide() {
+  pilotGuide.href = linkTo('guide.html')
+  pilotGuide.textContent = t('第一次使用？查看试用指南', 'New here? Open the pilot guide')
+}
+
+renderPilotGuide()
 const accountPanel = document.getElementById('home-ai-account')
 const accountEntry = document.querySelector('.header-status .workspace-link')
 let accountQuota
@@ -396,7 +406,41 @@ async function openArticleContext() {
   }
 }
 
-function recruitmentFacts(project, question, roleIds = []) {
+function roleGuidance(role, question, guidance) {
+  if (!guidance) return ''
+  const lines = []
+  if (guidance.learning) {
+    lines.push(t('先核对入门基础', 'Start with the prerequisites') + ' · ' + originalText(role.prerequisites))
+    lines.push(t('能练到什么', 'What you can practise') + ' · ' + originalText(role.responsibilities))
+    lines.push(t('入门练习：从上述职责中选一项，做一个最小示例，记录输入、结果和遇到的问题。进阶尝试请另与负责人确认。',
+      'Starter exercise: pick one duty above, try a small example and record its inputs, results and difficulties. Check optional extensions with the owner.'))
+  }
+  if (guidance.fit) {
+    const skills = mentionedSkills(question)
+    const requirements = role.required_skills ?? []
+    const known = new Set(skills.map((skill) => skill.toLowerCase()))
+    const common = requirements.filter((skill) => known.has(skill.toLowerCase()))
+    const related = mentionedSkills(role.prerequisites + '。' + role.responsibilities)
+      .filter((skill) => known.has(skill.toLowerCase()) && !common.includes(skill))
+    const uncertain = requirements.filter((skill) => !known.has(skill.toLowerCase()))
+    if (common.length) lines.push(t('与你提到的技能相符', 'Matching skills you mentioned') + ' · ' + originalText(common.join(', ')))
+    if (related.length) lines.push(t('你提到的技能也出现在岗位说明中', 'Also mentioned in the role description') + ' · ' + originalText(related.join(', ')))
+    if (uncertain.length) lines.push(t('还需核实', 'Check your experience with') + ' · ' + originalText(uncertain.join(', ')))
+    if (!requirements.length) lines.push(t('岗位未单列技能，请对照所需基础和职责确认。', 'No skill tags are listed. Compare the duties and prerequisites below.'))
+    if (!role.is_open || role.remaining_capacity === 0) lines.push(t('当前岗位没有可申请的名额。', 'There are no open places for this role.'))
+    const time = weeklyAvailability(question)
+    if (time) {
+      const enough = time.low >= role.min_hours
+      const possible = !enough && time.high >= role.min_hours
+      lines.push(possible ? t('投入范围跨过最低工时，请确认每周能稳定投入的时间。', 'Your range spans the minimum. Check your weekly commitment.')
+        : enough ? t(`每周 ${time.low} 小时，达到最低投入要求。`, `${time.low} hours a week meets the time requirement.`)
+          : t(`每周 ${time.low} 小时，低于该岗位最低投入。`, `${time.low} hours a week is below the minimum.`))
+    }
+  }
+  return lines.map((line) => '<p>' + line + '</p>').join('')
+}
+
+function recruitmentFacts(project, question, roleIds = [], guidance) {
   const scopedRoles = project.roles.filter((role) => roleIds.includes(role.id))
   const relevantRoles = scopedRoles.length ? scopedRoles : project.roles
   const roles = relevantRoles.slice(0, 4)
@@ -422,9 +466,10 @@ function recruitmentFacts(project, question, roleIds = []) {
         ? t(`剩余 ${role.remaining_capacity} 个名额`, `${role.remaining_capacity} places left`)
         : t('当前不可申请', 'Applications closed')
       return `<li><h3>${originalText(role.name)}</h3>
+        ${roleGuidance(role, question, guidance)}
         <p>${availability} · ${t(`每周至少 ${role.min_hours} 小时`, `At least ${role.min_hours} hours a week`)} ·
           ${role.accepts_beginners ? t('接收新手', 'Beginners welcome') : t('要求相关基础', 'Relevant experience required')}</p>
-        <p>${t('所需基础', 'Prerequisites')} · ${originalText(role.prerequisites)}</p></li>`
+        ${guidance?.learning ? '' : `<p>${t('所需基础', 'Prerequisites')} · ${originalText(role.prerequisites)}</p>`}</li>`
     }).join('')}</ul>
     <p class="article-meta">${t('招募版本', 'Recruitment version')} v${project.recruitment_revision}
       ${project.terms_updated_at ? ` · ${t('更新于', 'Updated')} ${beijingDate(project.terms_updated_at)}` : ''}
@@ -544,7 +589,8 @@ function renderExperience(experience) {
   const { element, id, collapsed, result, failed, question } = experience
   const guide = !libraryOnly && !experience.articleId && (failed || result?.kind === 'articles') ? guideAnswer(question) : ''
   const recruitment = experience.recruitmentOnly || experience.projectId || ['recruitment', 'projects'].includes(result?.kind)
-  const mode = recruitment ? t('招募查询', 'Recruitment lookup') : t('问经验', 'Ask Experience')
+  const mode = result?.guidance ? t('根据公开岗位要求整理', 'Based on the published role requirements')
+    : recruitment ? t('招募查询', 'Recruitment lookup') : t('问经验', 'Ask Experience')
   const title = question || (result?.kind === 'articles'
     ? t('经验库入门建议', 'Starter advice from the library') : t('查询结果', 'Search results'))
   const sources = new Set(sourceItems(experience).map(({ id, revision }) => `${id}:${revision}`)).size
@@ -555,7 +601,7 @@ function renderExperience(experience) {
     content = `<p>${t('暂时无法查询。', 'Search is temporarily unavailable.')}</p>
       <button class="text-button" type="button" data-retry-experience>${t('重试查询', 'Retry search')}</button>${libraryLink}`
   } else if (result?.kind === 'recruitment') {
-    content = recruitmentFacts(result.project, question, result.role_ids)
+    content = recruitmentFacts(result.project, question, result.role_ids, result.guidance)
   } else if (result?.kind === 'projects') {
     content = `<p>${t('找到多个项目，请选择要查询的项目。', 'Several projects matched. Choose the one you mean.')}</p>
       ${originalLanguageNote(result.items.map(({ title }) => title))}
@@ -913,6 +959,7 @@ const keys = Object.keys(sections)
 document.getElementById('home-next-projects').addEventListener('click', nextProjects)
 document.addEventListener('tongyan:languagechange', () => {
   keys.forEach(render)
+  renderPilotGuide()
   renderContext()
   clearConversation.textContent = t('清空对话', 'Clear conversation')
   experienceOutput.setAttribute('aria-label', t('问答记录', 'Question history'))

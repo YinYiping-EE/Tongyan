@@ -37,6 +37,8 @@ GENERAL_ANSWER_PROMPT = (
     "Do not cite the site, invent quotations or imply you searched the web. "
     "For school-specific, current or official facts such as an application deadline, state that you cannot confirm them "
     "and suggest where to verify them. Do not guess dates, policies, links or school names. "
+    "For learning questions, separate necessary foundations from optional extensions. Never present advanced "
+    "techniques as project requirements unless the user explicitly provided those requirements. "
     "For a vague or incomplete question, give a helpful starting point and ask one concise clarifying question. "
     "Return only JSON: {\"answer\":\"plain text, at most 600 characters\"}. Do not use Markdown."
 ) + TURN_INSTRUCTION

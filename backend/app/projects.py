@@ -373,7 +373,8 @@ def public_recruitment_facts(db: Session, question: str, name: str, project_id: 
         coalesce((SELECT jsonb_agg(jsonb_build_object(
             'id',r.id,'name',r.name,'min_hours',r.min_hours,'is_open',r.is_open,
             'remaining_capacity',r.remaining_capacity,'accepts_beginners',r.accepts_beginners,
-            'prerequisites',r.prerequisites) ORDER BY r.id)
+            'prerequisites',r.prerequisites,'responsibilities',r.responsibilities,
+            'required_skills',r.required_skills) ORDER BY r.id)
             FROM {ROLES_WITH_REMAINING} r WHERE r.project_id=p.id), '[]'::jsonb) AS roles
     FROM matches p LEFT JOIN recruitment_versions v
         ON v.project_id=p.id AND v.revision=p.recruitment_revision

@@ -167,6 +167,9 @@ def test_two_accounts_and_role_intersection():
     roles = reader.get(f"{PREFIX}/projects/{ids[0]}").json()["roles"]
     role_context = {"context_project_id": ids[0], "context_role_id": roles[0]["id"]}
     for question, expected in (
+        ("能学到什么？", [roles[0]["id"]]),
+        ("还需要先学什么？", [roles[0]["id"]]),
+        ("我会 Python，每周 4 小时，适合吗？", [roles[0]["id"]]),
         ("样本标注每周要多久？", [roles[0]["id"]]),
         ("“样本标注”还剩空位吗？", [roles[0]["id"]]),
         ("模型训练的基础要求是什么？", [roles[1]["id"]]),
@@ -176,6 +179,11 @@ def test_two_accounts_and_role_intersection():
     ):
         scoped = reader.post(PREFIX+"/knowledge/search", json={"question": question, **role_context}).json()
         assert scoped["project"]["id"] == ids[0] and scoped.get("role_ids", []) == expected
+    learning = reader.post(PREFIX+"/knowledge/search", json={"question": "我能学到什么？", **role_context}).json()
+    assert learning["guidance"] == {"learning": True, "fit": False}
+    assert learning["project"]["roles"][0]["responsibilities"] == roles[0]["responsibilities"]
+    assert learning["project"]["roles"][0]["required_skills"] == roles[0]["required_skills"]
+    assert "guidance" not in fresh.json()
     wrong_role = reader.post(PREFIX+"/knowledge/search", json={
         "question": "还剩几个名额？", "context_project_id": ids[0], "context_role_id": detail["roles"][0]["id"],
     }).json()
