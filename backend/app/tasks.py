@@ -368,8 +368,13 @@ def submit(task_id: int, data: Submission, user=Depends(identity), db: Session =
     _, member, task = task_access(db, task_id, user["id"], write=True)
     require_assignee(member, task)
     require_version(task, data.version)
-    if task["status"] != "in_progress":
-        raise RecruitmentError(409, "TASK_STATE", "只能提交进行中的任务")
+    if task["status"] == "awaiting_review":
+        if task["overdue"]:
+            raise RecruitmentError(409, "TASK_DEADLINE_PASSED", "任务已截止，无法更正待验收链接，请联系负责人")
+        if task["output_url"] == str(data.output_url):
+            return task
+    elif task["status"] != "in_progress":
+        raise RecruitmentError(409, "TASK_STATE", "只能提交进行中的任务或更正待验收的成果")
     return transition(db, task, user["id"], "submitted", "awaiting_review", str(data.output_url))
 
 

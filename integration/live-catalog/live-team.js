@@ -256,6 +256,8 @@ async function updateTeam(action, data) {
     }
     if (error.code === 'TASK_BATCH_UNCONFIRMED') {
       notice = null
+    } else if (error.code === 'TASK_DEADLINE_PASSED') {
+      notice = { text: t('任务已截止，无法更正待验收链接。请联系负责人。', 'The task deadline has passed. Contact the owner to discuss changes.'), error: true }
     } else if (error.code === 'VERSION_CONFLICT' || error.code === 'TASK_RISK_CHANGED') {
       try {
         await collaboration.load()

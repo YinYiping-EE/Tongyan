@@ -138,7 +138,7 @@ export function createCollaboration(projectId, view, params) {
       ${input('title', t('任务名称', 'Task name'), value('task', 'title', item?.title), 'minlength="2" maxlength="60"')}
       ${area('deliverable', t('交付成果', 'Deliverable'), value('task', 'deliverable', item?.deliverable))}
       ${area('criteria', t('验收标准', 'Acceptance criteria'), value('task', 'criteria', item?.criteria))}
-      ${input('deadline', t('截止（北京时间）', 'Deadline (China time)'), value('task', 'deadline', deadline), 'type="datetime-local"')}
+      ${input('deadline', t('任务截止（北京时间）', 'Task deadline (China time)'), value('task', 'deadline', deadline), 'type="datetime-local"')}
       <label class="field">${t('责任人', 'Assignee')}<select name="assignee" required>
         <option value="">${t('选择成员', 'Choose a member')}</option>
         ${team.members.map((member) => `<option value="${member.id}" ${String(member.id) === String(assignee) ? 'selected' : ''}>${escape(member.display_name)}</option>`).join('')}
@@ -183,7 +183,7 @@ export function createCollaboration(projectId, view, params) {
             ${item.assignee_departed ? t('（已离队）', ' (Departed)') : ''}</p>
           ${item.unfinished_prerequisite_ids.length ? `<p>${t('前置任务未完成', 'Unfinished prerequisites')} · ${prerequisiteLinks(item)}</p>` : ''}
         </div>
-        <time datetime="${escape(item.deadline)}">${t('截止（北京时间）', 'Deadline (China time)')} · ${beijingDate(item.deadline)}</time>
+        <time datetime="${escape(item.deadline)}">${t('任务截止（北京时间）', 'Task deadline (China time)')} · ${beijingDate(item.deadline)}</time>
         ${owner && riskExplanationAvailable ? `<div class="task-risk-actions">
           <button class="text-button" type="button" data-explain-task-risk="${item.id}"
             aria-label="${t('AI 解读风险', 'Explain risk with AI')} · ${escape(item.title)}" ${saving ? 'disabled' : ''}>
@@ -251,7 +251,7 @@ export function createCollaboration(projectId, view, params) {
           ${input(`title-${id}`, t('任务名称', 'Task name'), field('title', item.title), 'minlength="2" maxlength="60"')}
           ${area(`deliverable-${id}`, t('交付成果', 'Deliverable'), field('deliverable', item.deliverable))}
           ${area(`criteria-${id}`, t('验收标准', 'Acceptance criteria'), field('criteria', item.criteria))}
-          ${input(`deadline-${id}`, t('截止（北京时间）', 'Deadline (China time)'),
+          ${input(`deadline-${id}`, t('任务截止（北京时间）', 'Task deadline (China time)'),
             field('deadline', chinaMinute(item.deadline)), 'type="datetime-local"')}
           <label class="field">${t('责任人', 'Assignee')}
             <select required name="assignee-${id}"><option value="">${t('选择成员', 'Choose a member')}</option>
@@ -293,12 +293,20 @@ export function createCollaboration(projectId, view, params) {
     let action = ''
     if (item.assignee_membership_id === member.id) {
       if (item.status === 'todo') action = form(t('开始任务', 'Start task'), 'start', '', saving, item.version)
-      if (item.status === 'in_progress') action = form(t('提交成果', 'Submit deliverable'), 'submit',
-        input('output_url', t('成果链接', 'Deliverable URL'), value('submit', 'output_url', item.output_url), 'type="url" maxlength="2048"'),
-        saving, item.version)
+      const correcting = item.status === 'awaiting_review' && !item.overdue
+      if (item.status === 'in_progress' || correcting) {
+        const label = correcting ? t('更正成果链接', 'Update submission link') : t('提交成果', 'Submit deliverable')
+        const hint = correcting
+          ? t('任务截止前可以更正。负责人将验收最新链接，旧链接保留在任务记录中。',
+            'Update before the task deadline. The owner reviews the latest link. Earlier links stay in task history.')
+          : t('请打开链接，核对材料和访问权限后再提交。', 'Open the link and check its contents and access before submitting.')
+        const field = input('output_url', t('本次应交', 'Required deliverable') + ' · ' + escape(item.deliverable),
+          value('submit', 'output_url', item.output_url), 'type="url" maxlength="2048"')
+        action = form(label, 'submit', field + '<p class="work-note wide">' + hint + '</p>', saving, item.version)
+      }
     }
     if (owner && item.status === 'awaiting_review') {
-      action = form(t('提交验收结果', 'Submit review'), 'review', `
+      action += form(t('提交验收结果', 'Submit review'), 'review', `
         <label class="field">${t('验收结果', 'Decision')}<select name="decision">
           <option value="approve">${t('通过', 'Approve')}</option>
           <option value="return" ${value('review', 'decision') === 'return' ? 'selected' : ''}>${t('退回修改', 'Return for changes')}</option>
@@ -308,18 +316,24 @@ export function createCollaboration(projectId, view, params) {
     return `<section class="work-panel">
       <header><h2>${escape(item.title)}</h2><span class="work-status">${t(...taskStates[item.status])}</span></header>
       <p>${t('责任人', 'Assignee')} · ${escape(assigneeName)}${item.assignee_departed ? t('（已离队）', ' (Departed)') : ''}</p>
-      <p>${t('截止（北京时间）', 'Deadline (China time)')} · ${beijingDate(item.deadline)} ${item.overdue ? t('· 已逾期', '· Overdue') : ''}</p>
+      <p>${t('任务截止（北京时间）', 'Task deadline (China time)')} · ${beijingDate(item.deadline)} ${item.overdue ? t('· 已逾期', '· Overdue') : ''}</p>
       <p><strong>${t('交付成果', 'Deliverable')}</strong> · ${escape(item.deliverable)}</p>
       <p><strong>${t('验收标准', 'Acceptance criteria')}</strong> · ${escape(item.criteria)}</p>
       ${item.status !== 'completed' && item.unfinished_prerequisite_ids.length
         ? `<p><strong>${t('尚未完成的前置任务', 'Unfinished prerequisites')}</strong> · ${prerequisiteLinks(item)}</p>` : ''}
       ${externalLink(item.output_url, t('查看提交的成果', 'Open submitted deliverable'))}
+      ${item.status === 'awaiting_review' ? `<p class="work-note">${owner
+        ? t('请打开最新成果，按验收标准核对后通过或退回。', 'Check the latest work against the criteria, then approve or return it.')
+        : t('成果已提交，等待负责人验收。可在下方查看每次提交及验收意见。', 'Submitted for review. See submissions and review notes below.')}</p>` : ''}
+      ${item.status === 'completed' ? `<p class="work-note">${t('验收已通过。可查看下方记录，或返回看板继续其他任务。', 'Approved. Check the history below or return to the board for other tasks.')}</p>` : ''}
       ${action}
     </section>
     ${canEdit ? taskEditor(item, team, saving) : ''}
     <section class="work-panel"><h2>${t('任务记录', 'Task history')}</h2>
       <ol class="plain-list">${history.map((event) => {
-        const actionLabel = Object.hasOwn(taskEvents, event.action) ? t(...taskEvents[event.action]) : event.action
+        const correction = event.action === 'submitted' && event.before_state?.status === 'awaiting_review'
+        const actionLabel = correction ? t('更正成果链接', 'Updated submission link')
+          : Object.hasOwn(taskEvents, event.action) ? t(...taskEvents[event.action]) : event.action
         const assigneeChanged = event.action === 'reassigned' || event.action === 'assignee_departed'
         const unassigned = t('未分配', 'Unassigned')
         return `<li><strong>${escape(actionLabel)}</strong> · ${beijingDate(event.created_at)}

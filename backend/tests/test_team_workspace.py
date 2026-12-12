@@ -24,6 +24,38 @@ def task_input(assignee, **overrides):
     }, **overrides)
 
 
+def test_correct_pending_submission_before_deadline():
+    from sqlalchemy import text
+    from test_w2 import engine
+
+    owner, student = account(), account()
+    project_id, role_id = project(owner)
+    member = join(owner, student, project_id, role_id)
+    path = f"/projects/{project_id}/tasks"
+    task = request(owner, "POST", path, 201, json=task_input(member))
+    path = f"/tasks/{task['id']}"
+    request(student, "POST", path + "/start", json={"version": 1})
+    old = "https://example.com/plan"
+    new = "https://example.com/receipt"
+    request(student, "POST", path + "/submit", json={"version": 2, "output_url": old})
+    edit = {"version": 3, "output_url": new}
+    assert request(owner, "POST", path + "/submit", 403, json=edit)["code"] == "ASSIGNEE_REQUIRED"
+    result = request(student, "POST", path + "/submit", json=edit)
+    assert (result["status"], result["version"], result["output_url"]) == ("awaiting_review", 4, new)
+    assert request(student, "POST", path + "/submit", json=dict(edit, version=4))["version"] == 4
+    review = {"version": 3, "decision": "approve", "note": "核对回执"}
+    assert request(owner, "POST", path + "/review", 409, json=review)["code"] == "VERSION_CONFLICT"
+    history = request(owner, "GET", path + "/history")["items"]
+    assert [event["after_state"]["output_url"] for event in history[-2:]] == [old, new]
+    with engine.begin() as conn:
+        conn.execute(text("UPDATE team_tasks SET deadline=now()-interval '1 minute' WHERE id=:id"), {"id": task["id"]})
+    late = {"version": 4, "output_url": old}
+    assert request(student, "POST", path + "/submit", 409, json=late)["code"] == "TASK_DEADLINE_PASSED"
+    approved = request(owner, "POST", path + "/review", json=dict(review, version=4))
+    assert approved["output_url"] == new
+    assert request(student, "POST", path + "/submit", 409, json=dict(late, version=5))["code"] == "TASK_STATE"
+
+
 def test_task_batch_is_atomic_and_retry_safe():
     owner, student = account(), account()
     project_id, role_id = project(owner)
