@@ -2,7 +2,7 @@ import { api, beijingDate, directions, escape, i18n, isUnauthorized, linkTo, ori
   projectCategories, projectStatus, queueExperienceQuestion, readId, recruitmentText, t, takeExperienceQuestion } from './live-ui.js'
 import { guideTopics } from './guide-content.js'
 import { weeklyAvailability } from './availability.js'
-import { mentionedSkills } from './skill-tags.js'
+import { mentionedSkills, skillFit } from './skill-fit.js'
 import { projectCoverImage } from './project-covers.js'
 
 const directionLabel = (value) => Object.hasOwn(directions, value) ? t(...directions[value]) : value
@@ -247,6 +247,7 @@ function renderAccount() {
     <div class="home-account-actions">
       ${accountQuota ? `<p>${t(`剩余 ${accountQuota.remaining} 次`, `${accountQuota.remaining} remaining`)} · ${reset}</p>`
         : `<p>${t('正在读取今日额度，或暂时无法读取。', 'Daily allowance is loading or temporarily unavailable.')}</p>`}
+      ${pageLink('match.html', t('按个人资料推荐岗位', 'Match my profile'), {from:'profile'}, 'text-button')}
       ${pageLink('workspace.html', t('打开工作台', 'Open workspace'), {}, 'text-button')}
       <button type="button" class="text-button" data-home-sign-out>${t('退出登录', 'Sign out')}</button>
     </div>
@@ -291,7 +292,8 @@ document.addEventListener('tongyan:find-projects', (event) => {
     searchExperience(event.detail, null, true)
     return
   }
-  const skills = mentionedSkills(question)
+  const tags = projectGroups.flat().flatMap(project => project.roles.flatMap(role => role.required_skills ?? []))
+  const skills = mentionedSkills(question, tags)
   const availability = weeklyAvailability(question)
   const hours = availability?.low
   if (hours !== undefined && (hours < 0.5 || hours > 40)) {
@@ -406,26 +408,40 @@ async function openArticleContext() {
   }
 }
 
+function practiceSteps(role, missing) {
+  const duties = role.responsibilities.split(/[。；;\n，、,]/).map(part => part.trim()).filter(part => part.length > 3)
+  const subject = duties[0] || role.name
+  const first = missing.length
+    ? t('先确认自己能否独立使用', 'First check your experience with') + ' ' + originalText(missing[0])
+    : t('对照上面的基础要求，给自己列出一项需要复习的内容。', 'Pick one prerequisite above to review.')
+  const context = role.name + role.responsibilities
+  const exercise = /湿度|温度|传感器/.test(context)
+    ? t('用一组模拟读数，分别记录正常值、临界值和缺失值的处理结果。', 'Test simulated readings at normal, boundary and missing values.')
+    : /总线|串口|I2C|UART/i.test(context)
+      ? t('用一条模拟报文练习收发与解析，比较完整报文和缺失字段的结果。', 'Parse a sample message and compare complete and missing fields.')
+      : /前端|看板|页面|网页/.test(context)
+        ? t('先用一条样例数据完成展示，再检查空数据和加载失败时的提示。', 'Render one example, then check empty and failed states.')
+        : /标注|图像|数据集/.test(context)
+          ? t('选三条公开样例，记录处理前后的差异，再请同伴按相同规则复核。', 'Try three public samples and ask a peer to repeat the same checks.')
+          : t('选一个最小示例，记录输入、期望结果和实际结果。', 'Start with a small example, noting the input, expected result and actual result.')
+  const review = duties.length > 1 ? t('再尝试', 'Next try') + ' “' + originalText(duties[1]) + t('”。', '”. ') : ''
+  return '<strong>' + t('建议练习顺序', 'Suggested practice') + '</strong><ol class="role-practice"><li>' + first +
+    '</li><li>' + originalText(subject) + ' · ' + exercise + '</li><li>' + review +
+    t('把结果和卡点带给负责人，进阶尝试先确认范围。', 'Share results and blockers with the owner before extending the task.') + '</li></ol>'
+}
+
 function roleGuidance(role, question, guidance) {
   if (!guidance) return ''
   const lines = []
-  if (guidance.learning) {
-    lines.push(t('先核对入门基础', 'Start with the prerequisites') + ' · ' + originalText(role.prerequisites))
-    lines.push(t('能练到什么', 'What you can practise') + ' · ' + originalText(role.responsibilities))
-    lines.push(t('入门练习：从上述职责中选一项，做一个最小示例，记录输入、结果和遇到的问题。进阶尝试请另与负责人确认。',
-      'Starter exercise: pick one duty above, try a small example and record its inputs, results and difficulties. Check optional extensions with the owner.'))
-  }
+  const requirements = role.required_skills ?? []
+  const skills = mentionedSkills(question, requirements)
+  const fit = skillFit(skills, requirements)
+  const facts = role.prerequisites + '。' + role.responsibilities
+  const related = mentionedSkills(facts, skills).filter(skill => skills.includes(skill) && !fit.matched.includes(skill))
   if (guidance.fit) {
-    const skills = mentionedSkills(question)
-    const requirements = role.required_skills ?? []
-    const known = new Set(skills.map((skill) => skill.toLowerCase()))
-    const common = requirements.filter((skill) => known.has(skill.toLowerCase()))
-    const related = mentionedSkills(role.prerequisites + '。' + role.responsibilities)
-      .filter((skill) => known.has(skill.toLowerCase()) && !common.includes(skill))
-    const uncertain = requirements.filter((skill) => !known.has(skill.toLowerCase()))
-    if (common.length) lines.push(t('与你提到的技能相符', 'Matching skills you mentioned') + ' · ' + originalText(common.join(', ')))
+    if (fit.matched.length) lines.push(t('与你提到的技能相符', 'Matching skills you mentioned') + ' · ' + originalText(fit.matched.join(', ')))
     if (related.length) lines.push(t('你提到的技能也出现在岗位说明中', 'Also mentioned in the role description') + ' · ' + originalText(related.join(', ')))
-    if (uncertain.length) lines.push(t('还需核实', 'Check your experience with') + ' · ' + originalText(uncertain.join(', ')))
+    if (fit.missing.length) lines.push(t('还需核实', 'Check your experience with') + ' · ' + originalText(fit.missing.join(', ')))
     if (!requirements.length) lines.push(t('岗位未单列技能，请对照所需基础和职责确认。', 'No skill tags are listed. Compare the duties and prerequisites below.'))
     if (!role.is_open || role.remaining_capacity === 0) lines.push(t('当前岗位没有可申请的名额。', 'There are no open places for this role.'))
     const time = weeklyAvailability(question)
@@ -434,10 +450,32 @@ function roleGuidance(role, question, guidance) {
       const possible = !enough && time.high >= role.min_hours
       lines.push(possible ? t('投入范围跨过最低工时，请确认每周能稳定投入的时间。', 'Your range spans the minimum. Check your weekly commitment.')
         : enough ? t(`每周 ${time.low} 小时，达到最低投入要求。`, `${time.low} hours a week meets the time requirement.`)
-          : t(`每周 ${time.low} 小时，低于该岗位最低投入。`, `${time.low} hours a week is below the minimum.`))
+          : t(`每周 ${time.low} 小时，低于该岗位最低投入，还差 ${+(role.min_hours - time.low).toFixed(2)} 小时。`,
+              `${time.low} hours a week falls short by ${+(role.min_hours - time.low).toFixed(2)} hours.`))
     }
   }
-  return lines.map((line) => '<p>' + line + '</p>').join('')
+  if (fit.training.length) lines.push(t('入组后培训', 'Training provided') + ' · ' + originalText(fit.training.join(', ')))
+  if (guidance.learning) {
+    lines.push(t('先核对入门基础', 'Start with the prerequisites') + ' · ' + originalText(role.prerequisites))
+    lines.push(t('能练到什么', 'What you can practise') + ' · ' + originalText(role.responsibilities))
+  }
+  return lines.map(line => '<p>' + line + '</p>').join('') + (guidance.learning ? practiceSteps(role, fit.missing) : '')
+}
+
+function alternativeLink(project, roles, question, guidance) {
+  if (!guidance?.fit) return ''
+  const time = weeklyAvailability(question)
+  const hours = time?.high ?? time?.low
+  const tags = roles.flatMap(role => role.required_skills ?? [])
+  const skills = mentionedSkills(question, tags)
+  const query = new URLSearchParams({skills: skills.join(','), directions: project.direction ?? ''})
+  if (hours >= 0.5 && hours <= 40) {
+    query.set('hours', hours)
+    query.set('limit_hours', '1')
+  }
+  const label = query.has('hours') ? t(`查看每周 ${hours} 小时内的在招岗位`, `Find open roles within ${hours} h/week`)
+    : t('查看其他在招岗位', 'Find other open roles')
+  return '<a class="secondary-button" href="' + escape(linkTo('match.html', {from:'home', alternative:'1'}) + '#' + query) + '">' + label + '</a>'
 }
 
 function recruitmentFacts(project, question, roleIds = [], guidance) {
@@ -474,7 +512,8 @@ function recruitmentFacts(project, question, roleIds = [], guidance) {
     <p class="article-meta">${t('招募版本', 'Recruitment version')} v${project.recruitment_revision}
       ${project.terms_updated_at ? ` · ${t('更新于', 'Updated')} ${beijingDate(project.terms_updated_at)}` : ''}
       · ${t('查询于', 'Checked')} ${beijingDate(project.checked_at)}</p>
-  </div>${pageLink('projects.html', source, { project: project.id, ...(selectedRole && { role: selectedRole.id }) })}`
+  </div><div class="work-shortcuts">${pageLink('projects.html', source, { project: project.id, ...(selectedRole && { role: selectedRole.id }) })}
+    ${alternativeLink(project, relevantRoles, question, guidance)}</div>`
 }
 
 function guideAnswer(question) {

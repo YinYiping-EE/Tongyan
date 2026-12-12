@@ -275,6 +275,7 @@ export function createTongyanClient(options: ClientOptions = {}) {
         send<T.Resource>('PUT',`/resources/${id}/link-status`,{version,status}),
     },
     matching: {
+      skills: (signal?:AbortSignal) => send<string[]>('GET','/recommendations/skills',undefined,signal),
       recommend: (input:T.MatchInput={},signal?:AbortSignal) =>
         send<T.MatchResult>('POST','/recommendations/rules',input,signal),
       interpret: (description:string, signal?:AbortSignal) =>

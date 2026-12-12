@@ -1,34 +1,8 @@
 import { escape, t } from './live-ui.js'
+import { commonSkills } from './skill-fit.js'
 
-const commonSkills = [
-  'Arduino', 'C', 'C++', 'CSS', 'Docker', 'Excel', 'Figma', 'Git', 'HTML',
-  'Java', 'JavaScript', 'Linux', 'MATLAB', 'Node.js', 'OpenCV', 'Python', 'PyTorch',
-  'React', 'SQL', 'STM32', 'TypeScript', 'Verilog', 'Vue',
-]
 const standardSpelling = new Map(commonSkills.map((skill) => [skill.toLowerCase(), skill]))
-const skillWords = commonSkills.map((skill) => skill.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')
-const mentionedSkill = new RegExp(`(?<![a-z0-9_+#])(?:${skillWords})(?![a-z0-9_+#]|\\.[a-z0-9_])`, 'gi')
-const preference = /(?:偏好|倾向于?|更喜欢|喜欢|想做|希望做|想参加|\b(?:prefer|would prefer|interested in|looking for)\b)/i
-const skillContext = new RegExp(`${preference.source}|不太会|不太熟悉|不会|不懂|不熟悉|没有学过|没学过|未学过|没有用过|没用过|没有|零基础|想学|想入门|想找|想用|正在学|\\b(?:do not know|don['’]t know|never learned|no experience|no|want to learn|not familiar with)\\b|会|熟悉|学过|了解|掌握|用过|\\b(?:know|familiar with|learned|experienced in)\\b`, 'gi')
-const unfamiliar = /^(?:不|没|未|零基础|想|正在学)|^(?:do not|don['’]t|never|no\b|want to learn|not familiar)/i
-
 export const skillOptions = commonSkills.map((skill) => `<option value="${escape(skill)}">${escape(skill)}</option>`).join('')
-
-export function mentionedSkills(question) {
-  const detected = new Set()
-  const clauses = question.normalize('NFKC').split(/[。；;!?！？\n]|\.(?=\s|$)|但是|不过|但|\bbut\b/i)
-  for (const clause of clauses) {
-    for (const match of clause.matchAll(mentionedSkill)) {
-      const skill = standardSpelling.get(match[0].toLowerCase())
-      const markers = Array.from(clause.slice(0, match.index).matchAll(skillContext))
-      const context = markers.at(-1)?.[0] ?? ''
-      if (preference.test(context)) continue
-      if (unfamiliar.test(context)) detected.delete(skill)
-      else detected.add(skill)
-    }
-  }
-  return [...detected]
-}
 
 export function skillTags(value, existing) {
   if (existing && existing.join(', ') === value) return existing

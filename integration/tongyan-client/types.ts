@@ -304,6 +304,7 @@ export interface MatchResult {
     prerequisites: string
     responsibilities: string
     matched_skills: string[]
+    training_skills: string[]
     missing_skills: string[]
     coverage: number
     direction_overlap: number
@@ -397,6 +398,7 @@ export type KnowledgeUpdate = {kind:'progress'; stage:'searching'|'extracting'|'
   | {kind:'item'; item:KnowledgeExcerpt}
 export interface RecruitmentFacts {
   id: number
+  direction: string
   title: string
   goal: string
   deadline: string

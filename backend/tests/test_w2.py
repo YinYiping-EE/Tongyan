@@ -181,6 +181,10 @@ def test_two_accounts_and_role_intersection():
         assert scoped["project"]["id"] == ids[0] and scoped.get("role_ids", []) == expected
     learning = reader.post(PREFIX+"/knowledge/search", json={"question": "我能学到什么？", **role_context}).json()
     assert learning["guidance"] == {"learning": True, "fit": False}
+    plan = reader.post(PREFIX+"/knowledge/search", json={"question": "每周四小时合适吗？推荐学习路线", **role_context}).json()
+    assert plan["guidance"] == {"learning": True, "fit": True}
+    assert plan["role_ids"] == [roles[0]["id"]]
+    assert plan["project"]["direction"] == reader.get(f"{PREFIX}/projects/{ids[0]}").json()["direction"]
     assert learning["project"]["roles"][0]["responsibilities"] == roles[0]["responsibilities"]
     assert learning["project"]["roles"][0]["required_skills"] == roles[0]["required_skills"]
     assert "guidance" not in fresh.json()

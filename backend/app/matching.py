@@ -1,6 +1,8 @@
 """Deterministic project matching and team skills coverage."""
 from collections import Counter
 import json
+import re
+from unicodedata import normalize
 
 from fastapi import APIRouter, Depends
 from pydantic import Field
@@ -60,6 +62,47 @@ def match_criteria(db: Session, data: MatchInput, user_id: int):
     return dict(skills=skills, directions=directions, hours=hours, beginners=data.beginners,
                 limit_directions=data.limit_directions, flexible=data.flexible,
                 limit_hours=data.limit_hours, user_id=user_id, preferences=ranked_topics(data.description))
+
+
+TRAINING_LABEL = r"[(（]\s*(入组培训|入组后培训|training provided)\s*[)）]$"
+SKILL_ALIASES = {"c语言": "c", "c language": "c", "js": "javascript", "nodejs": "node.js"}
+
+
+def skill_key(tag):
+    name = normalize("NFKC", tag).strip().lower()
+    name = re.sub(r"(?<=[a-z0-9+#])(?:基础|入门)$", "", name).strip()
+    return SKILL_ALIASES.get(name, name)
+
+
+@router.get("/recommendations/skills")
+def open_skill_tags(db: Session = Depends(db_session)):
+    """Only labels already visible on active roles with remaining places."""
+    return db.execute(text(f"""
+        SELECT DISTINCT trim(label) AS tag
+        FROM projects p JOIN {ROLES_WITH_REMAINING} r ON r.project_id=p.id
+        CROSS JOIN LATERAL unnest(r.required_skills) AS label
+        WHERE p.status='published' AND p.hidden_at IS NULL AND p.deadline>statement_timestamp()
+            AND r.is_open AND r.remaining_capacity>0 AND trim(label)<>''
+        ORDER BY tag
+    """)).scalars().all()
+
+
+def matching_labels(skills, labels):
+    known = set()
+    for tag in skills:
+        known.add(skill_key(tag))
+        if not re.search(r"或|\sor\s", tag, re.I):
+            known.update(skill_key(part) for part in tag.split("/") if part.strip())
+    matched = skill_set(skills)
+    for label in labels:
+        if re.search(TRAINING_LABEL, label, re.I):
+            continue
+        for alternative in re.split(r"或者?|\s+or\s+", label, flags=re.I):
+            parts = [skill_key(part) for part in alternative.split("/") if part.strip()]
+            if parts and known.issuperset(parts):
+                matched.add(label.strip().lower())
+                break
+    return sorted(matched)
 
 
 @router.post("/recommendations/rules")
@@ -183,12 +226,16 @@ def rank_roles(db, skills, directions, hours, beginners, limit_directions, *, us
             ORDER BY tier DESC, label ASC LIMIT 1
         ) preference ON true"""
 
+    # Resolve alternatives before SQL ranking, retaining the original label for display.
+    known_labels = matching_labels(skills, open_skill_tags(db)) if skills else []
     matches = db.execute(text(f"""
         WITH candidates AS (
             SELECT p.id AS project_id,p.title,p.direction,p.deadline,p.recruitment_revision,p.goal,p.summary,
                 v.created_at AS terms_updated_at,r.id AS role_id,r.name AS role_name,
                 r.min_hours,r.accepts_beginners,r.remaining_capacity,r.prerequisites,r.responsibilities,r.required_skills,
                 tags.matched_skills,tags.missing_skills,tags.coverage,
+                ARRAY(SELECT trim(tag) FROM unnest(r.required_skills) AS tag
+                      WHERE trim(tag) ~* :training) AS training_skills,
                 CASE WHEN lower(trim(p.direction))=ANY(CAST(:directions AS text[]))
                 THEN CASE WHEN :flexible THEN 1.0 ELSE 1.0/cardinality(CAST(:directions AS text[])) END
                 ELSE 0::numeric END AS direction_overlap
@@ -206,7 +253,7 @@ def rank_roles(db, skills, directions, hours, beginners, limit_directions, *, us
                         (array_agg(trim(s.value) ORDER BY s.ordinality))[1] AS display,
                         lower(trim(s.value))=ANY(CAST(:skills AS text[])) AS known
                     FROM unnest(r.required_skills) WITH ORDINALITY AS s(value,ordinality)
-                    WHERE trim(s.value)<>'' GROUP BY lower(trim(s.value))
+                    WHERE trim(s.value)<>'' AND trim(s.value) !~* :training GROUP BY lower(trim(s.value))
                 ) requirements
             ) tags
             WHERE p.status='published' AND p.hidden_at IS NULL AND p.deadline>statement_timestamp()
@@ -244,13 +291,13 @@ def rank_roles(db, skills, directions, hours, beginners, limit_directions, *, us
         )
         SELECT project_id,title,direction,deadline,recruitment_revision,terms_updated_at,role_id,role_name,goal,summary,
             min_hours,accepts_beginners,remaining_capacity,prerequisites,responsibilities,required_skills,matched_skills,
-            missing_skills,coverage,direction_overlap,score,
+            missing_skills,training_skills,coverage,direction_overlap,score,
             CASE WHEN :flexible THEN skill_points END AS skill_points,
             CASE WHEN :flexible THEN direction_points END AS direction_points,
             CASE WHEN :flexible THEN time_points END AS time_points {select_model}
             {", preference_rank, matched_preference" if preferences else ""} FROM ranked WHERE place=1
         ORDER BY {order},terms_updated_at DESC NULLS LAST,project_id ASC LIMIT :limit
-    """), dict(directions=sorted(skill_set(directions)),skills=sorted(skill_set(skills)),hours=hours,
+    """), dict(directions=sorted(skill_set(directions)),skills=known_labels,training=TRAINING_LABEL,hours=hours,
                beginners=beginners,limit_directions=limit_directions,user=user_id,limit=limit,
                query_vector=query_vector,flexible=flexible,limit_hours=limit_hours,
                rule_weight=rule_weight,vector_weight=vector_weight,

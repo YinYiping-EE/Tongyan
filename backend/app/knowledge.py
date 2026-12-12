@@ -41,10 +41,10 @@ ROLE_QUESTION = re.compile(
     r"\b(?:deadline|prerequisites|hours per week|beginners welcome)\b", re.I,
 )
 LEARNING_QUESTION = re.compile(
-    r"学到|学会|先学|能学|学什么|学哪些|学习顺序|入门练习|如何入门|怎么入门|需要补|掌握哪些|"
+    r"学到|学会|先学|能学|学什么|学哪些|学习顺序|学习路线|学习路径|怎么学|如何学|入门练习|如何入门|怎么入门|需要补|掌握哪些|"
     r"\b(?:what (?:can|will|should|do) I (?:need to )?learn|learn first|learning path|get started)\b", re.I,
 )
-FIT_QUESTION = re.compile(r"适合|胜任|匹配度|够不够|能否申请|可以申请吗|\b(?:good fit|suitable|qualified|can I apply)\b", re.I)
+FIT_QUESTION = re.compile(r"适合|合适|胜任|匹配度|能申请吗|够不够|能否申请|可以申请吗|\b(?:good fit|suitable|qualified|can I apply)\b", re.I)
 PROJECT_REFERENCE = re.compile(r"(?:这个|该|本|整个)(?:项目|团队)|\b(?:this|the current|the whole) project\b", re.I)
 ROLE_REFERENCE = re.compile(r"(?:这个|该|本)(?:岗位|角色)|\b(?:this|the current) role\b", re.I)
 FOLLOW_UP = re.compile(

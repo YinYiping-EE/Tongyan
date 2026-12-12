@@ -1,6 +1,7 @@
 import { api, beijingDate, directions, drawPage, escape, isUnauthorized, originalLanguageNote, originalText, pageLink,
   requestError, setupPage, showMessage, signInLink, t } from './live-ui.js'
 import { bindSkillFields, skillField, skillTags } from './skill-tags.js'
+import { mentionedSkills } from './skill-fit.js'
 
 const root = document.querySelector('#work-root')
 const fromHome = new URLSearchParams(location.search).get('from') === 'home'
@@ -110,12 +111,13 @@ function matchCard(item, hours) {
     <p class="work-muted">${hours == null ? '' : `${t('你的时间', 'Your availability')} ${hours} ${t('小时 / 周', 'hours / week')} · `}${t('招募截止（北京时间）', 'Application deadline (China time)')} · ${beijingDate(item.deadline)}</p>
     <p><strong>${t('所需基础', 'Prerequisites')}</strong> · ${originalText(item.prerequisites)}</p>
     <p><strong>${t('岗位职责', 'Responsibilities')}</strong> · ${originalText(item.responsibilities)}</p>
+    ${item.training_skills?.length ? `<p><strong>${t('入组后培训', 'Training provided')}</strong> · ${join(item.training_skills)}</p>` : ''}
     <details>
       <summary>${t('查看排序依据', 'View ranking details')}</summary>
       <p><span class="work-status">${score}</span></p>
       ${hasSkills ? `<p><strong>${t('已匹配技能', 'Matched skills')}</strong> · ${join(item.matched_skills) || t('无', 'None')} (${percent(item.coverage)})</p>
         <p><strong>${t('可补充的技能', 'Skills to develop')}</strong> · ${join(item.missing_skills) || t('无', 'None')}</p>`
-        : `<p>${t('该岗位未填写技能标签。', 'This role has no skill tags.')}</p>`}
+        : `<p>${t('该岗位未列出需提前掌握的技能。', 'No prior skill tags listed.')}</p>`}
       <p><strong>${t('方向匹配度', 'Focus overlap')}</strong> · ${percent(item.direction_overlap)}</p>
       ${points ? `<p>${t('技能', 'Skills')} ${signedPoints(item.skill_points)} · ${t('方向', 'Focus')} ${signedPoints(item.direction_points)}
         ${item.time_points === undefined ? '' : ` · ${t('时间', 'Availability')} ${signedPoints(item.time_points)}`}
@@ -252,7 +254,20 @@ function store() {
 }
 
 async function load() {
-  if (fromHome) criteria.description = takeDescription() ?? ''
+  if (fromHome) {
+    criteria.description = new URLSearchParams(location.search).has('alternative') ? '' : takeDescription() ?? ''
+    // The homepage only loads featured projects. Resolve the full open-role
+    // vocabulary once, before the first match, without replacing later edits.
+    if (criteria.description) {
+      const controller = new AbortController()
+      const timer = setTimeout(() => controller.abort(), 1800)
+      try {
+        const tags = await api.matching.skills(controller.signal)
+        criteria.skills = mentionedSkills(criteria.description, tags).slice(0, 50).join(', ')
+      } catch { /* Keep the locally extracted tags if the catalog is unavailable. */ }
+      finally { clearTimeout(timer) }
+    }
+  }
   try {
     const account = await api.auth.restoreSession()
     if (fromHome) {
@@ -272,7 +287,7 @@ async function load() {
   } finally {
     draw()
   }
-  if (fromHome) match()
+  if (fromHome || (profile && new URLSearchParams(location.search).get('from') === 'profile')) match()
 }
 
 async function match() {

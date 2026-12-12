@@ -367,7 +367,7 @@ def public_recruitment_facts(db: Session, question: str, name: str, project_id: 
         FROM projects p WHERE {PUBLIC_PROJECT} AND {matches}
         ORDER BY exact DESC,p.id DESC LIMIT 4
     )
-    SELECT p.id,p.title,p.goal,p.deadline,p.recruitment_revision,p.exact,
+    SELECT p.id,p.title,p.direction,p.goal,p.deadline,p.recruitment_revision,p.exact,
         {PUBLIC_RECRUITMENT_STATUS} AS recruitment_status,
         v.created_at AS terms_updated_at,statement_timestamp() AS checked_at,
         coalesce((SELECT jsonb_agg(jsonb_build_object(
