@@ -97,6 +97,12 @@ export function pageLink(page, text, params = {}, style = 'secondary-button') {
   return `<a href="${escape(linkTo(page, params))}" class="${style}">${text}</a>`
 }
 
+export function guestSearchHint(limited = false) {
+  if (limited) return t('访客搜索已达上限，请登录后继续，或稍后再试。', 'Guest search limit reached. Sign in to continue or try again later.')
+  return t('访客仅显示基础结果，登录后可用完整 AI 推荐与问答。每台设备每 30 分钟限搜 10 次。',
+    'Guests see basic results. Sign in for full AI recommendations and answers. 10 guest searches per device every 30 minutes.')
+}
+
 export function signInLink() {
   return pageLink('workspace.html', t('登录同研', 'Sign in to Tongyan'),
     { return: location.pathname + location.search + location.hash }, 'primary-button')

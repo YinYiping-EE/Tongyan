@@ -35,7 +35,10 @@ async def check_origin(request: Request, call_next):
 
 @app.exception_handler(HTTPException)
 async def http_error(request, exc):
-    return error(request,exc.status_code,exc.detail,getattr(exc,"code",None))
+    response = error(request,exc.status_code,exc.detail,getattr(exc,"code",None))
+    if exc.headers and "Retry-After" in exc.headers:
+        response.headers["Retry-After"] = exc.headers["Retry-After"]
+    return response
 
 @app.exception_handler(RequestValidationError)
 async def validation_error(request,exc):

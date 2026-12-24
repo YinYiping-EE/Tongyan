@@ -4,12 +4,13 @@ import json
 import re
 from unicodedata import normalize
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Request, Response
 from pydantic import Field
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from .accounts import identity
+from .guest_search import charge_guest
 from .coverage_model import explain_groups, skill_set
 from .db import db_session, row
 from .embeddings import embed_texts, vector_installed
@@ -174,9 +175,10 @@ def interpret_intent(data: IntentInput, user=Depends(identity), db: Session = De
 
 
 @router.post("/recommendations/preview")
-def preview(data: MatchPreviewInput, db: Session = Depends(db_session)):
+def preview(data: MatchPreviewInput, request: Request, response: Response, db: Session = Depends(db_session)):
     if data.weekly_hours is None and not data.flexible:
         raise RecruitmentError(422, "AVAILABILITY_REQUIRED", "请填写每周可投入时间")
+    charge_guest(request, response, db)
     items = rank_roles(db, data.skills, data.directions, data.weekly_hours, data.beginners,
                        data.limit_directions, flexible=data.flexible, limit_hours=data.limit_hours,
                        preferences=ranked_topics(data.description))

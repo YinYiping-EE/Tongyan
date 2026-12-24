@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 from typing import Literal, NotRequired, TypedDict
 from unicodedata import normalize
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.encoders import jsonable_encoder
 from fastapi.responses import StreamingResponse
 from langgraph.graph import END, START, StateGraph
@@ -18,6 +18,7 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from .accounts import identity
+from .guest_search import charge_guest
 from .article_index import indexed_content_available, semantic_excerpts
 from .articles import (ExperienceQuestion, PUBLIC_ARTICLE, PUBLIC_FIELDS, PUBLIC_SOURCE,
                        relevant_excerpt, search_patterns, search_published_excerpts)
@@ -144,7 +145,8 @@ def mentioned_roles(project, question, quoted_name=None):
 
 
 @router.post("/knowledge/search")
-def search(data: KnowledgeQuestion, db: Session = Depends(db_session)):
+def search(data: KnowledgeQuestion, request: Request, response: Response, db: Session = Depends(db_session)):
+    charge_guest(request, response, db)
     return resolve_question(data, db)
 
 

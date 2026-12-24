@@ -1,4 +1,4 @@
-import { api, beijingDate, directions, drawPage, escape, isUnauthorized, originalLanguageNote, originalText, pageLink,
+import { guestSearchHint, api, beijingDate, directions, drawPage, escape, isUnauthorized, originalLanguageNote, originalText, pageLink,
   requestError, setupPage, showMessage, signInLink, t } from './live-ui.js'
 import { bindSkillFields, skillField, skillTags } from './skill-tags.js'
 import { mentionedSkills } from './skill-fit.js'
@@ -142,7 +142,7 @@ function signedPoints(value) {
 
 function semanticControls() {
   if (!api.auth.account()) {
-    if (!submittedCriteria?.description) return ''
+    if (!submittedCriteria?.description) return signInLink()
     const { skills, directions: areas, weekly_hours: hours, limit_hours: limit, beginners } = submittedCriteria
     const input = new URLSearchParams({ skills: skills.join(','), directions: areas.join(',') })
     if (hours != null) input.set('hours', hours)
@@ -164,11 +164,12 @@ function semanticControls() {
 }
 
 function resultBody() {
-  if (!result) return ''
+  if (!result) return submittedCriteria && !api.auth.account() ? semanticControls() : ''
   const hours = result.weekly_hours
   const range = promptHours >= 0.5 && promptMaxHours > promptHours && promptMaxHours <= 40
   const showUpper = fromHome && range && hours === promptHours
   const activeFilters = fromHome ? `
+    ${api.auth.account() ? '' : `<p class="work-note">${guestSearchHint()}</p>`}
     <p class="work-note">${[
       hours == null ? t('时间不限', 'Any weekly availability')
         : submittedCriteria.limit_hours ? t(`每周最多 ${hours} 小时`, `Up to ${hours} hours per week`)
@@ -183,6 +184,7 @@ function resultBody() {
   if (!result.items.length) return `<section class="work-panel work-empty">
     <h2>${t('当前条件下没有可推荐的岗位', 'No matching roles under these criteria')}</h2>
     ${activeFilters}
+    ${api.auth.account() ? '' : semanticControls()}
     <p>${t('可调整投入时间或新手筛选，再查看匹配。', 'Adjust availability or the beginner filter and try again.')}</p>
   </section>`
   const ranked = showSemantic ? semanticResult : result
@@ -318,7 +320,10 @@ async function match() {
     notice = null
   } catch (error) {
     if (isUnauthorized(error) && !fromHome) state = 'anonymous'
-    notice = { text: requestError(error, t('无法获取匹配结果，请重试。', 'Could not load matching results. Try again.')), error: true }
+    if (error.code === 'GUEST_SEARCH_LIMIT') {
+      submittedCriteria = query
+      notice = { text: guestSearchHint(true), error: true }
+    } else notice = { text: requestError(error, t('无法获取匹配结果，请重试。', 'Could not load matching results. Try again.')), error: true }
   } finally {
     busy = false
     draw()

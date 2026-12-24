@@ -1,4 +1,4 @@
-import { api, beijingDate, directions, escape, i18n, isUnauthorized, linkTo, originalLanguageNote, originalText, pageLink,
+import { guestSearchHint, api, beijingDate, directions, escape, i18n, isUnauthorized, linkTo, originalLanguageNote, originalText, pageLink,
   projectCategories, projectStatus, queueExperienceQuestion, readId, recruitmentText, t, takeExperienceQuestion } from './live-ui.js'
 import { guideTopics } from './guide-content.js'
 import { weeklyAvailability } from './availability.js'
@@ -221,7 +221,15 @@ let accountQuota
 let quotaVersion = 0
 let accountLoading = true
 
+const guestHint = document.createElement('p')
+guestHint.className = 'demo-note'
+guestHint.id = 'guest-search-hint'
+document.getElementById('ai-note').after(guestHint)
+document.getElementById('ai-input').setAttribute('aria-describedby', 'ai-note guest-search-hint')
+
 function renderAccount() {
+  guestHint.hidden = accountLoading || Boolean(api.auth.account())
+  guestHint.textContent = guestHint.hidden ? '' : guestSearchHint()
   const account = api.auth.account()
   accountEntry.hidden = Boolean(account)
   const label = accountLoading ? t('正在检查登录状态', 'Checking sign-in') : t('登录 / 注册', 'Sign in')
@@ -636,7 +644,10 @@ function renderExperience(experience) {
     + Number(Boolean(guide)) + Number(result?.kind === 'recruitment')
   const libraryLink = pageLink('library.html', t('浏览经验库', 'Browse the library') + icon('arrow-right'), {}, 'text-button experience-library-link')
   let content = `<p>${t('正在查询…', 'Searching…')}</p>`
-  if (failed) {
+  if (experience.guestLimited) {
+    content = `<p role="alert">${guestSearchHint(true)}</p>
+      <button type="button" class="text-button" data-sign-in-to-answer>${t('登录后继续搜索', 'Sign in to continue')}</button>`
+  } else if (failed) {
     content = `<p>${t('暂时无法查询。', 'Search is temporarily unavailable.')}</p>
       <button class="text-button" type="button" data-retry-experience>${t('重试查询', 'Retry search')}</button>${libraryLink}`
   } else if (result?.kind === 'recruitment') {
@@ -666,7 +677,8 @@ function renderExperience(experience) {
       ${experience.modelItems !== undefined || experience.modelError || experience.modelController ? '' : `<p>${t('没有找到相关片段。试试补充项目方向或任务关键词。',
       'No relevant articles found. Try a project topic or a specific task.')}</p>`}`
   }
-  if (guide) content += `<details class="experience-disclosure"${!result?.model_available ? ' open' : ''}>
+  if (result && !api.auth.account()) content = `<p class="article-meta">${guestSearchHint()}</p>` + content
+  if (guide && !experience.guestLimited) content += `<details class="experience-disclosure"${!result?.model_available ? ' open' : ''}>
     <summary>${t('相关试用指南', 'Related pilot guide')}</summary>${guide}</details>`
   if (result?.kind === 'articles') content += libraryLink
   if (result?.kind === 'articles') {
@@ -760,6 +772,7 @@ async function searchExperience(question, projectId = null, recruitmentOnly = fa
   state.searchController = controller
   const timeout = setTimeout(() => controller.abort(), 8000)
   try {
+    await accountReady
     const previousProject = scope?.kind === 'project' ? scope.id : undefined
     const result = await api.knowledge.search(question, projectId, controller.signal, previousProject, articleId,
       scope?.role?.id, Boolean(previousTurn) || (libraryOnly && !recruitmentOnly), !projectId && !recruitmentOnly)
@@ -775,7 +788,8 @@ async function searchExperience(question, projectId = null, recruitmentOnly = fa
     } else if (experience === state && (result.context_unavailable || result.article_context_unavailable || result.kind === 'projects')) {
       currentContext = null
     }
-  } catch {
+  } catch (error) {
+    state.guestLimited = error.code === 'GUEST_SEARCH_LIMIT'
     state.failed = true
   } finally {
     clearTimeout(timeout)
@@ -894,6 +908,7 @@ experienceOutput.addEventListener('click', (event) => {
   if (event.target.closest('[data-sign-in-to-answer]')) {
     const target = new URL(linkTo('index.html', { mode: 'knowledge' }), location.href)
     if (libraryOnly) target.searchParams.set('library_only', '1')
+    if (experience.scope?.kind === 'project') target.searchParams.set('about', experience.scope.id)
     if (experience.articleId) target.searchParams.set('about_article', experience.articleId)
     if (!experience.question) target.searchParams.set('ask', 'starter')
     else if (queueExperienceQuestion(experience.question)) target.searchParams.set('ask', '1')
