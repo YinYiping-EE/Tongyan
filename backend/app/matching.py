@@ -239,7 +239,7 @@ def rank_roles(db, skills, directions, hours, beginners, limit_directions, *, us
                 ARRAY(SELECT trim(tag) FROM unnest(r.required_skills) AS tag
                       WHERE trim(tag) ~* :training) AS training_skills,
                 CASE WHEN lower(trim(p.direction))=ANY(CAST(:directions AS text[]))
-                THEN CASE WHEN :flexible THEN 1.0 ELSE 1.0/cardinality(CAST(:directions AS text[])) END
+                THEN CASE WHEN :flexible THEN 1.0 ELSE 1.0/nullif(cardinality(CAST(:directions AS text[])),0) END
                 ELSE 0::numeric END AS direction_overlap
                 {similarity} {preference_fields}
             FROM projects p JOIN {ROLES_WITH_REMAINING} r ON r.project_id=p.id

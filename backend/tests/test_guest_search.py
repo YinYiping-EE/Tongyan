@@ -1,12 +1,13 @@
 """Exercise the two guest paths together through the packaged API."""
 from concurrent.futures import ThreadPoolExecutor
+import os
 import secrets
 
 import httpx
 from fastapi.testclient import TestClient
 from sqlalchemy import text
 
-from test_w2 import ORIGIN, PREFIX, account, app, engine, os
+from test_w2 import ORIGIN, PREFIX, account, app, engine
 from app.guest_search import COOKIE, digest
 
 
